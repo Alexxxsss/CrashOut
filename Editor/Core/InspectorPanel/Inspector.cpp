@@ -7,8 +7,9 @@
 #include "../HierarchyPanel/Hierarchy.h"
 #include <CrashOut/Core/AssetPath.h>
 
-Inspector::Inspector() = default;
-
+Inspector::Inspector(ResourceManager& resources) : myResources(resources)
+{
+}
 void Inspector::Init()
 {
 

@@ -27,6 +27,7 @@ int EditorApp::Init()
 	HWND hwnd = editorWindow.GetHwnd();
 
 	renderer.Initialize(hwnd, 1280, 720);
+	myGizmoSystem.Init(&renderer);
 
 	device = renderer.GetDevice();
 	context = renderer.GetContext();
@@ -37,7 +38,6 @@ int EditorApp::Init()
 	resterState.Init(&renderer);
 	
 	
-	ResourceManager resources(renderer);
 
 
 	lightingSystem.Init(renderer);
@@ -94,7 +94,6 @@ int EditorApp::Init()
 int EditorApp::Update()
 {
 	
-	
 
 	if (editorWindow.WasResized())
 	{
@@ -105,7 +104,6 @@ int EditorApp::Update()
 	}
 
 	renderer.BeginFrame(0.1f, 0.2f, 0.4f, 1.0f);
-
 	resterState.Use();
 
 
@@ -132,13 +130,15 @@ int EditorApp::Update()
 		);
 		std::cout << "SAVED! \n";
 	}
-
+	
 	///
 	/// Starting
 	///
 	ImGui::Begin("Scene");
 
 	ImGui::Checkbox("Game Camera", &useGameCamera);
+	ImGui::SameLine();
+	ImGui::Checkbox("Gizmos", &useGizmos);
 
 	ImVec2 size = ImGui::GetContentRegionAvail();
 
@@ -202,6 +202,12 @@ int EditorApp::Update()
 			shadowSystem
 		);
 
+		if (useGizmos && !useGameCamera)
+		{
+			auto& registry = scene->GetRegistry();
+			myGizmoSystem.RenderColliders(registry, editorCamera);
+		}
+
 		auto* backBuffer = renderer.GetRenderTargetView();
 
 		context->OMSetRenderTargets(
@@ -236,13 +242,12 @@ int EditorApp::Update()
 
 
 
-
 	//Resized();
 
 	renderer.EndFrame();
 	
 
-
+	
 
 	
 

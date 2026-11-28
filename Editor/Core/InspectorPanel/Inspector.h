@@ -4,11 +4,16 @@
 #include <vector>
 #include <CrashOut/Scene/SceneSerializer.h>
 #include <CrashOut/Scene/Scene.h>
-
+#include <Resources/ResourceManager.h>
 class Inspector
 {
 public:
-	Inspector();
+	explicit Inspector(ResourceManager& resources);
+
+	ResourceManager& GetResources()
+	{
+		return myResources;
+	}
 	~Inspector() = default;
 
 
@@ -18,6 +23,7 @@ public:
 	bool SaveInspector(CrashOut::Scene& scene);
 
 private:
+	ResourceManager& myResources;
 	std::vector<Component> allComponents;
 	
 };

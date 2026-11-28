@@ -108,7 +108,7 @@ namespace PropertyDrawer
         {
             if (name == "assetPath" || name == "texturePath")
             {
-                ImGui::TextWrapped("%s: %s", text, value.c_str());
+                //ImGui::TextWrapped("%s: %s", text, value.c_str());
             
                 return {};
             }

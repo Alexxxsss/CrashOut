@@ -1,8 +1,12 @@
 #pragma once
 #include <CrashOut/Core/Engine.h>
 #include <CrashOut/Scene/Scene.h>
+#include <CrashOut/Renderer/DebugDraw/GizmoSystem.h>
 #include "EditorWindow.h"
-
+#include <Resources/ResourceManager.h>
+#include <Renderer/SceneRenderTarget.h>
+#include "InspectorPanel/Inspector.h"
+#include "HierarchyPanel/Hierarchy.h"
 class EditorApp
 {
 public:
@@ -25,9 +29,10 @@ private:
 	const UINT myScreenHeight = 720;
 	EditorWindow editorWindow;
 	Renderer renderer;
+	ResourceManager resources{ renderer };
 	Camera editorCamera;
 	Camera gameCamera;
-	Inspector inspector;
+	Inspector inspector{ resources };
 	Hierarchy hierarchy;
 	RenderSystem renderSystem;
 	LightingSystem lightingSystem;
@@ -42,8 +47,11 @@ private:
 	ID3D11DeviceContext* context;
 	IDXGISwapChain* swapChain;
 	ImGuiIO* io;
+	GizmoSystem myGizmoSystem;
+
 
 	Entity selectedEntity = 0;
 	bool useGameCamera = false;
+	bool useGizmos = false;
 	CommonUtilities::InputHandler* inputHandler;
 };
