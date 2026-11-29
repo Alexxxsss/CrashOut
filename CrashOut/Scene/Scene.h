@@ -40,6 +40,16 @@ namespace CrashOut
         Entity GetPrimaryCamera() const;
         bool BuildPrimaryCamera(Camera& camera, int width, int height) const;
 
+
+        Entity GetParent(Entity entity) const;
+
+        std::vector<Entity> GetChildren(Entity entity) const;
+
+        bool SetParent(Entity child, Entity parent,
+            bool keepWorldTransform = true);
+
+        std::vector<Entity> GetSubtree(Entity root) const;
+
         DirectX::XMFLOAT3 ambientColor = {1, 1, 1};
         float ambientIntensity = 0.15f;
 

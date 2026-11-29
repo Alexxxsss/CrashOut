@@ -9,7 +9,7 @@
 
 #include "../Ecs/Registry.h"
 #include "../Ecs/Components.h"
-
+#include "Ecs/TransformSystem.h"
 #include <DirectXMath.h>
 
 using namespace DirectX;
@@ -49,7 +49,7 @@ void RenderSystem::Render(
         if (!transform)
             continue;
 
-        XMMATRIX world = transform->GetWorldMatrix();
+        XMMATRIX world = CrashOut::TransformSystem::GetWorldMatrix(aRegistry, entity);
         XMMATRIX mvp = world * viewProjection;
 
         aShader.UpdateObjectBuffer(world, mvp);

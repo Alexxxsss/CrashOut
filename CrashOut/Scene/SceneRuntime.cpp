@@ -28,7 +28,8 @@ namespace CrashOut
             myScriptSystem.Start(
                 *myScene,
                 registry,
-                input
+                input,
+                resources
             );
         }
         catch (...)
@@ -74,9 +75,11 @@ namespace CrashOut
 
         physics.EnsureBodies(registry);
 
-        myScriptSystem.Update(deltaTime);
+        myScriptSystem.FlushNewScripts();
 
         myScriptSystem.FlushDestruction();
+
+        myScriptSystem.Update(deltaTime);
 
         myAccumulator += deltaTime;
 

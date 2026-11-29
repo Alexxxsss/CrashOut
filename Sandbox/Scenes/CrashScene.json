@@ -54,7 +54,8 @@
         }
       },
       "entity_id": 1,
-      "name": "Player"
+      "name": "Player",
+      "parent_id": 0
     },
     {
       "components": {
@@ -102,7 +103,8 @@
         }
       },
       "entity_id": 2,
-      "name": "Floor"
+      "name": "Floor",
+      "parent_id": 0
     },
     {
       "components": {
@@ -150,7 +152,8 @@
         }
       },
       "entity_id": 3,
-      "name": "Back Wall"
+      "name": "Back Wall",
+      "parent_id": 0
     },
     {
       "components": {
@@ -198,7 +201,8 @@
         }
       },
       "entity_id": 4,
-      "name": "Left Pillar"
+      "name": "Left Pillar",
+      "parent_id": 0
     },
     {
       "components": {
@@ -246,7 +250,8 @@
         }
       },
       "entity_id": 5,
-      "name": "Right Pillar"
+      "name": "Right Pillar",
+      "parent_id": 0
     },
     {
       "components": {
@@ -294,7 +299,8 @@
         }
       },
       "entity_id": 6,
-      "name": "Step"
+      "name": "Step",
+      "parent_id": 0
     },
     {
       "components": {
@@ -342,7 +348,8 @@
         }
       },
       "entity_id": 7,
-      "name": "Raised Platform"
+      "name": "Raised Platform",
+      "parent_id": 0
     },
     {
       "components": {
@@ -390,7 +397,8 @@
         }
       },
       "entity_id": 8,
-      "name": "Physics Cube 01"
+      "name": "Physics Cube 01",
+      "parent_id": 0
     },
     {
       "components": {
@@ -438,7 +446,8 @@
         }
       },
       "entity_id": 9,
-      "name": "Physics Cube 02"
+      "name": "Physics Cube 02",
+      "parent_id": 0
     },
     {
       "components": {
@@ -486,7 +495,8 @@
         }
       },
       "entity_id": 10,
-      "name": "Physics Cube 03"
+      "name": "Physics Cube 03",
+      "parent_id": 0
     },
     {
       "components": {
@@ -525,7 +535,8 @@
         }
       },
       "entity_id": 11,
-      "name": "Sun"
+      "name": "Sun",
+      "parent_id": 0
     },
     {
       "components": {
@@ -559,7 +570,8 @@
         }
       },
       "entity_id": 12,
-      "name": "Blue Point Light"
+      "name": "Blue Point Light",
+      "parent_id": 0
     },
     {
       "components": {
@@ -580,9 +592,9 @@
             1.0
           ],
           "rotation": [
+            -0.0,
             0.0,
-            0.0,
-            0.0,
+            -0.0,
             1.0
           ],
           "scale": [
@@ -593,7 +605,8 @@
         }
       },
       "entity_id": 13,
-      "name": "Warm Point Light"
+      "name": "Warm Point Light",
+      "parent_id": 0
     },
     {
       "components": {
@@ -610,9 +623,9 @@
           ],
           "enabled": true,
           "inner_angle": 12.399999618530273,
-          "intensity": 4.699999809265137,
+          "intensity": 0.699999988079071,
           "outer_angle": 30.0,
-          "range": 14.100000381469727
+          "range": 16.600000381469727
         },
         "Transform": {
           "position": [
@@ -634,7 +647,8 @@
         }
       },
       "entity_id": 14,
-      "name": "Center Spotlight"
+      "name": "Center Spotlight",
+      "parent_id": 0
     },
     {
       "components": {
@@ -664,7 +678,8 @@
         }
       },
       "entity_id": 15,
-      "name": "Main Camera"
+      "name": "Main Camera",
+      "parent_id": 0
     }
   ],
   "scene": "TemplateScene",

@@ -1,5 +1,5 @@
 #include "ShadowSystem.h"
-
+#include "Ecs/TransformSystem.h"
 #include "Renderer.h"
 #include "Model.h"
 #include "DXError.h"
@@ -267,8 +267,9 @@ void ShadowSystem::RenderDepth(Registry& registry)
                 continue;
 
             ShadowObjectConstants object = {};
-            object.worldLightViewProjection = XMMatrixTranspose(
-                transform->GetWorldMatrix() * myLightViewProjection);
+
+            object.worldLightViewProjection = XMMatrixTranspose(CrashOut::TransformSystem::GetWorldMatrix(registry, entity) * myLightViewProjection);
+
             context->UpdateSubresource(
                 myDepthObjectBuffer.Get(), 0, nullptr, &object, 0, 0);
             mesh.model->Render();

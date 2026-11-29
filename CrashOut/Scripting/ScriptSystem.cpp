@@ -8,20 +8,46 @@ namespace CrashOut
     void ScriptSystem::Start(
         Scene& scene,
         const ScriptRegistry& registry,
-        CommonUtilities::InputHandler* input)
+        CommonUtilities::InputHandler* input,
+        ResourceManager& resources)
     {
         Stop();
 
         myScene = &scene;
+        myScriptRegistry = &registry;
+        myInput = input;
+        myResources = &resources;
 
-        auto& ecs = scene.GetRegistry();
+        FlushNewScripts();
 
-        for (Entity entity : scene.GetEntities())
+        FlushDestruction();
+    }
+
+
+
+
+    void ScriptSystem::FlushNewScripts()
+    {
+        if (!myScene || !myScriptRegistry)
+            return;
+
+        auto& ecs = myScene->GetRegistry();
+
+        size_t firstNewScript = myScripts.size();
+
+        for (Entity entity : myScene->GetEntities())
         {
+            if (IsPendingDestruction(entity))
+                continue;
+
             auto* component =
                 ecs.GetComponent<ScriptComponent>(entity);
 
             if (!component)
+                continue;
+
+            // Skip entities that have already been initialized.
+            if (!myInitializedEntities.insert(entity).second)
                 continue;
 
             for (const auto& entry : component->scripts)
@@ -29,7 +55,8 @@ namespace CrashOut
                 if (!entry.enabled)
                     continue;
 
-                const auto* type = registry.Find(entry.type);
+                const auto* type =
+                    myScriptRegistry->Find(entry.type);
 
                 if (!type)
                 {
@@ -42,13 +69,16 @@ namespace CrashOut
                 auto instance = type->create();
 
                 instance->myEntity = entity;
-                instance->myScene = &scene;
-                instance->myInput = input;
+                instance->myScene = myScene;
+                instance->myInput = myInput;
+
+                // New!
+                instance->myResources = myResources;
 
                 instance->myPendingDestruction =
                     &myPendingDestruction;
 
-                // Apply values saved in the Inspector.
+                // Apply exposed properties.
                 for (const auto& field : type->fields)
                 {
                     auto it =
@@ -70,23 +100,21 @@ namespace CrashOut
             }
         }
 
-        // Create every instance before calling OnStart.
-        for (auto& script : myScripts)
+        // Only call OnStart on the new scripts.
+        for (size_t i = firstNewScript;
+            i < myScripts.size();
+            ++i)
         {
-            if (myPendingDestruction.contains(script.entity))
+            auto& script = myScripts[i];
+
+            if (IsPendingDestruction(script.entity))
                 continue;
 
             script.started = true;
+
             script.instance->OnStart();
         }
-
-        FlushDestruction();
     }
-
-
-
-
-
 
 
 
@@ -97,8 +125,10 @@ namespace CrashOut
     {
         return myScene &&
             script.started &&
-            myScene->GetRegistry().HasEntity(script.entity) &&
-            !myPendingDestruction.contains(script.entity);
+            myScene->GetRegistry().HasEntity(
+                script.entity
+            ) &&
+            !IsPendingDestruction(script.entity);
     }
 
     void ScriptSystem::Update(float deltaTime)
@@ -204,24 +234,57 @@ namespace CrashOut
 
         while (!myPendingDestruction.empty())
         {
-            Entity entity = *myPendingDestruction.begin();
+            Entity entity =
+                *myPendingDestruction.begin();
+
             myPendingDestruction.erase(entity);
 
-            for (auto& script : myScripts)
+            auto subtree =
+                myScene->GetSubtree(entity);
+
+            if (subtree.empty())
+                continue;
+
+            std::set<Entity> destroyed(
+                subtree.begin(),
+                subtree.end()
+            );
+
+            for (Entity child : subtree)
             {
-                if (script.entity == entity)
-                    DestroyInstance(script);
+                myPendingDestruction.insert(child);
+            }
+
+            for (auto it = subtree.rbegin();
+                it != subtree.rend();
+                ++it)
+            {
+                for (auto& script : myScripts)
+                {
+                    if (script.entity == *it)
+                    {
+                        DestroyInstance(script);
+                    }
+                }
             }
 
             std::erase_if(
                 myScripts,
-                [entity](const RunningScript& script)
+                [&](const RunningScript& script)
                 {
-                    return script.entity == entity;
+                    return destroyed.contains(
+                        script.entity
+                    );
                 }
             );
 
             myScene->DestroyEntity(entity);
+
+            for (Entity child : subtree)
+            {
+                myInitializedEntities.erase(child);
+                myPendingDestruction.erase(child);
+            }
         }
     }
 
@@ -238,5 +301,21 @@ namespace CrashOut
         myPendingDestruction.clear();
 
         myScene = nullptr;
+    }
+
+
+
+    bool ScriptSystem::IsPendingDestruction(
+        Entity entity) const
+    {
+        while (entity != 0)
+        {
+            if (myPendingDestruction.contains(entity))
+                return true;
+
+            entity = myScene->GetParent(entity);
+        }
+
+        return false;
     }
 }

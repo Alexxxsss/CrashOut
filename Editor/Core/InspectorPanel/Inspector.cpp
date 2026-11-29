@@ -10,6 +10,73 @@
 #include "PropertyDrawer.h"
 #include "EditorScenePath.h"
 #include "Scripting/ScriptGenerator.h"
+#include <commdlg.h>
+#include <filesystem>
+#include <optional>
+#include <stdexcept>
+
+
+static std::optional<std::filesystem::path>
+SavePrefabDialog()
+{
+    namespace fs = std::filesystem;
+
+    fs::path assetsDirectory =
+        fs::path(CRASHOUT_SOURCE_DIR) /
+        "Sandbox" /
+        "Assets";
+
+    fs::path prefabDirectory =
+        assetsDirectory / "Prefabs";
+
+    fs::create_directories(prefabDirectory);
+
+    std::wstring directory =
+        prefabDirectory.wstring();
+
+    wchar_t filename[32768] = L"NewPrefab.prefab";
+
+    OPENFILENAMEW dialog{};
+
+    dialog.lStructSize = sizeof(dialog);
+
+    dialog.hwndOwner = static_cast<HWND>(
+        ImGui::GetWindowViewport()->PlatformHandleRaw
+        );
+
+    dialog.lpstrFile = filename;
+    dialog.nMaxFile = 32768;
+
+    dialog.lpstrInitialDir = directory.c_str();
+
+    dialog.lpstrFilter =
+        L"CrashOut Prefab (*.prefab)\0*.prefab\0";
+
+    dialog.nFilterIndex = 1;
+
+    dialog.lpstrDefExt = L"prefab";
+
+    dialog.lpstrTitle = L"Create Prefab";
+
+    dialog.Flags =
+        OFN_OVERWRITEPROMPT |
+        OFN_PATHMUSTEXIST |
+        OFN_NOCHANGEDIR |
+        OFN_EXPLORER;
+
+    if (!GetSaveFileNameW(&dialog))
+    {
+        if (CommDlgExtendedError() != 0)
+            throw std::runtime_error(
+                "Could not open prefab save dialog");
+
+        return std::nullopt;
+    }
+
+    return fs::path(filename);
+}
+
+
 
 template<typename T>
 void DrawAddComponentItem(const char* name, Registry& registry, Entity entity)
@@ -82,6 +149,10 @@ void Inspector::Update(CrashOut::Scene& scene, Entity& selectedEntity, const Cra
             selectedEntity,
             scriptRegistry
         );
+        DrawPrefab(
+            scene,
+            selectedEntity
+        );
     }
 
     ImGui::End();
@@ -96,8 +167,10 @@ void Inspector::LoadInspectorComponents(CrashOut::Scene& scene, Entity& selected
     for (const auto& type :
         registry.GetComponentTypes(selectedEntity))
     {
-        if (type == typeid(CrashOut::ScriptComponent))
+        if (type == typeid(CrashOut::ScriptComponent) || type == typeid(RelationshipComponent))
+        {
             continue;
+        }
 
         allComponents.emplace_back(type);
     }
@@ -424,5 +497,107 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
         }
 
         ImGui::PopID();
+    }
+}
+
+
+
+
+
+
+
+
+
+
+void Inspector::DrawPrefab(
+    CrashOut::Scene& scene,
+    Entity entity)
+{
+    namespace fs = std::filesystem;
+
+    ImGui::Separator();
+
+    if (ImGui::Button(
+        "Create Prefab...",
+        ImVec2(-1, 0)))
+    {
+        try
+        {
+            auto path = SavePrefabDialog();
+
+            if (!path)
+                return;
+
+            if (path->extension() != L".prefab")
+            {
+                throw std::runtime_error(
+                    "Expected a .prefab file");
+            }
+
+            fs::path assetsDirectory =
+                fs::path(CRASHOUT_SOURCE_DIR) /
+                "Sandbox" /
+                "Assets";
+
+            fs::path relativePath = fs::relative(
+                *path,
+                assetsDirectory
+            );
+
+            if (relativePath.empty() ||
+                relativePath.has_root_path() ||
+                *relativePath.begin() == L"..")
+            {
+                throw std::runtime_error(
+                    "Save the prefab inside Sandbox/Assets");
+            }
+
+            CrashOut::SceneSerializer::SavePrefab(
+                scene,
+                entity,
+                *path
+            );
+
+            fs::path assetPath =
+                fs::path("Assets") / relativePath;
+
+            fs::path runtimePath =
+                CrashOut::AssetPath(assetPath);
+
+            fs::create_directories(
+                runtimePath.parent_path()
+            );
+
+            fs::copy_file(
+                *path,
+                runtimePath,
+                fs::copy_options::overwrite_existing
+            );
+
+            auto utf8 = assetPath.generic_u8string();
+
+            myPrefabStatus =
+                "Created: " +
+                std::string(utf8.begin(), utf8.end());
+        }
+        catch (const std::exception& e)
+        {
+            myPrefabStatus =
+                std::string("Prefab error: ") +
+                e.what();
+        }
+    }
+
+    if (!myPrefabStatus.empty())
+    {
+        ImGui::TextWrapped(
+            "%s",
+            myPrefabStatus.c_str()
+        );
+
+        if (ImGui::Button("Dismiss Prefab Message"))
+        {
+            myPrefabStatus.clear();
+        }
     }
 }

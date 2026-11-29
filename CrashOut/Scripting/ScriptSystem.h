@@ -17,7 +17,8 @@ namespace CrashOut
         void Start(
             Scene& scene,
             const ScriptRegistry& registry,
-            CommonUtilities::InputHandler* input
+            CommonUtilities::InputHandler* input,
+            ResourceManager& resources
         );
 
         void Update(float deltaTime);
@@ -27,7 +28,7 @@ namespace CrashOut
 
         void RequestDestroy(Entity entity);
         void FlushDestruction();
-
+        void FlushNewScripts();
         void Stop() noexcept;
 
     private:
@@ -47,5 +48,15 @@ namespace CrashOut
 
         std::vector<RunningScript> myScripts;
         std::set<Entity> myPendingDestruction;
+
+        const ScriptRegistry* myScriptRegistry = nullptr;
+
+        CommonUtilities::InputHandler* myInput = nullptr;
+
+        ResourceManager* myResources = nullptr;
+
+        std::set<Entity> myInitializedEntities;
+
+        bool IsPendingDestruction(Entity entity) const;
     };
 }

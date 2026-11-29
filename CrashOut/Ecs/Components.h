@@ -4,6 +4,7 @@
 #include <box3d/box3d.h>
 #include <memory>
 #include <string>
+#include "Registry.h"
 
 class Material;
 class Model;
@@ -27,7 +28,7 @@ struct TransformComponent
     DirectX::XMFLOAT4 rotation = { 0.0f, 0.0f, 0.0f, 1.0f };
     DirectX::XMFLOAT3 scale = { 1.0f, 1.0f, 1.0f };
 
-    DirectX::XMMATRIX GetWorldMatrix() const
+    DirectX::XMMATRIX GetLocalMatrix() const
     {
         using namespace DirectX;
         XMMATRIX s = XMMatrixScaling(scale.x, scale.y, scale.z);
@@ -92,4 +93,9 @@ struct BoxColliderComponent
     b3BodyId bodyId = b3_nullBodyId;
     b3ShapeId shapeId = b3_nullShapeId;
     bool isInitialized = false;
+};
+
+struct RelationshipComponent
+{
+    Entity parent = 0;
 };

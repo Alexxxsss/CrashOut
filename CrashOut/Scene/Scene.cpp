@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <stdexcept>
 #include <utility>
+#include "Ecs/TransformSystem.h"
+#include <cmath>
 
 namespace CrashOut
 {
@@ -48,6 +50,7 @@ namespace CrashOut
         {
             myRegistry.AddComponent<NameComponent>(entity, name);
             myRegistry.AddComponent<TransformComponent>(entity);
+            myRegistry.AddComponent<RelationshipComponent>(entity);
         }
         catch (...)
         {
@@ -69,7 +72,14 @@ namespace CrashOut
 
     void Scene::DestroyEntity(Entity entity)
     {
-        myRegistry.DestroyEntity(entity);
+        auto subtree = GetSubtree(entity);
+
+        for (auto it = subtree.rbegin();
+            it != subtree.rend();
+            ++it)
+        {
+            myRegistry.DestroyEntity(*it);
+        }
     }
 
     std::vector<Entity> Scene::GetEntities() const
@@ -140,8 +150,193 @@ namespace CrashOut
         auto* lens = myRegistry.GetComponent<CameraComponent>(entity);
         auto* transform = myRegistry.GetComponent<TransformComponent>(entity);
         if (!lens || !transform || width <= 0 || height <= 0) return false;
-        camera.SetFromTransform(transform->position, transform->rotation,
-            lens->fov, lens->nearPlane, lens->farPlane, width, height);
+
+        camera.SetFromTransform(
+            TransformSystem::GetWorldPosition(myRegistry, entity),
+            TransformSystem::GetWorldRotation(myRegistry, entity),
+            lens->fov,
+            lens->nearPlane,
+            lens->farPlane,
+            width,
+            height);
+
         return true;
+    }
+
+
+
+
+
+
+
+    Entity Scene::GetParent(Entity entity) const
+    {
+        const auto* relationship = myRegistry.GetComponent<RelationshipComponent>(entity);
+
+        return relationship ? relationship->parent : 0;
+    }
+
+
+
+    std::vector<Entity> Scene::GetChildren(Entity entity) const
+    {
+        std::vector<Entity> children;
+
+        for (Entity other : GetEntities())
+        {
+            if (GetParent(other) == entity)
+            {
+                children.push_back(other);
+            }
+        }
+
+        return children;
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+    bool Scene::SetParent(Entity child, Entity parent, bool keepWorldTransform)
+    {
+        using namespace DirectX;
+
+        if (!myRegistry.HasEntity(child))
+            return false;
+
+        if (parent != 0 && !myRegistry.HasEntity(parent))
+            return false;
+
+        if (child == parent)
+            return false;
+
+        auto* relationship =
+            myRegistry.GetComponent<RelationshipComponent>(child);
+
+        auto* transform =
+            myRegistry.GetComponent<TransformComponent>(child);
+
+        if (!relationship || !transform)
+            return false;
+
+        if (parent != 0 &&
+            !myRegistry.HasComponent<TransformComponent>(parent))
+            return false;
+
+        if (relationship->parent == parent)
+            return true;
+
+        if (parent != 0 &&
+            myRegistry.HasComponent<BoxColliderComponent>(child))
+            return false;
+
+        std::unordered_set<Entity> visited;
+
+        Entity ancestor = parent;
+
+        while (ancestor != 0)
+        {
+            if (ancestor == child ||
+                !visited.insert(ancestor).second)
+                return false;
+
+            ancestor = GetParent(ancestor);
+        }
+
+        if (keepWorldTransform)
+        {
+            XMMATRIX oldWorld =
+                TransformSystem::GetWorldMatrix(myRegistry, child);
+
+            XMMATRIX parentWorld = XMMatrixIdentity();
+
+            if (parent != 0)
+            {
+                parentWorld =
+                    TransformSystem::GetWorldMatrix(myRegistry, parent);
+            }
+
+            float determinant = XMVectorGetX(
+                XMMatrixDeterminant(parentWorld));
+
+            if (!std::isfinite(determinant) ||
+                std::abs(determinant) < 0.00000001f)
+                return false;
+
+            XMMATRIX local =
+                oldWorld * XMMatrixInverse(nullptr, parentWorld);
+
+            XMVECTOR scale;
+            XMVECTOR rotation;
+            XMVECTOR position;
+
+            if (!XMMatrixDecompose(
+                &scale, &rotation, &position, local))
+                return false;
+
+            TransformComponent result = *transform;
+
+            XMStoreFloat3(&result.position, position);
+            XMStoreFloat4(&result.rotation, rotation);
+            XMStoreFloat3(&result.scale, scale);
+
+            XMFLOAT4X4 expected, reconstructed;
+
+            XMStoreFloat4x4(&expected, local);
+            XMStoreFloat4x4(
+                &reconstructed, result.GetLocalMatrix());
+
+            for (int r = 0; r < 4; ++r)
+            {
+                for (int c = 0; c < 4; ++c)
+                {
+                    float a = expected.m[r][c];
+                    float b = reconstructed.m[r][c];
+
+                    if (!std::isfinite(a) || !std::isfinite(b) ||
+                        std::abs(a - b) >
+                        0.0001f * (1.0f + std::abs(a)))
+                        return false;
+                }
+            }
+
+            *transform = result;
+        }
+
+        relationship->parent = parent;
+
+        return true;
+    }
+
+
+
+    std::vector<Entity> Scene::GetSubtree(Entity root) const
+    {
+        if (!myRegistry.HasEntity(root))
+            return {};
+
+        std::vector<Entity> result;
+        std::vector<Entity> pending = { root };
+
+        while (!pending.empty())
+        {
+            Entity entity = pending.back();
+            pending.pop_back();
+
+            result.push_back(entity);
+
+            for (Entity child : GetChildren(entity))
+                pending.push_back(child);
+        }
+
+        return result;
     }
 }

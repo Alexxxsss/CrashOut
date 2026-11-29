@@ -6,6 +6,7 @@
 #include <CrashOut/Scene/Scene.h>
 #include <Resources/ResourceManager.h>
 #include "Scripting/ScriptRegistry.h"
+#include <string>
 
 class Inspector
 {
@@ -32,6 +33,13 @@ public:
 		return requested;
 	}
 private:
+	void DrawPrefab(
+		CrashOut::Scene& scene,
+		Entity entity);
+
+	std::string myPrefabStatus;
+
+
 	void DrawAddComponent(CrashOut::Scene& scene, Entity entity, const CrashOut::ScriptRegistry& scriptRegistry);
 
 	void DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOut::ScriptRegistry& scriptRegistry);

@@ -1,0 +1,76 @@
+{
+  "ambient": {
+    "color": [
+      0.800000011920929,
+      0.8700000047683716,
+      1.0
+    ],
+    "intensity": 0.25
+  },
+  "entities": [
+    {
+      "components": {
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 16,
+      "name": "P1",
+      "parent_id": 0
+    },
+    {
+      "components": {
+        "Material": {
+          "texture_path": "Assets/Textures/brick.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            1.0,
+            1.100000023841858,
+            0.0
+          ],
+          "rotation": [
+            -0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 17,
+      "name": "P2",
+      "parent_id": 16
+    }
+  ],
+  "prefab_root": 16,
+  "scene": "TemplateScene",
+  "version": 1
+}

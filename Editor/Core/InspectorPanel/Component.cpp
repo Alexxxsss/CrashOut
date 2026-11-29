@@ -272,14 +272,17 @@ void Component::Update(Entity& entityId, CrashOut::Scene& scene, Inspector& aIns
 	if (ImGui::BeginPopup("ComponentSettings"))
 	{
 		ImGui::TextColored(ImVec4(0, 0, 0, 1), myComponentName.data());
-		if (ImGui::MenuItem("Remove Component"))
+		bool removable =
+			myComponentType != typeid(NameComponent) &&
+			myComponentType != typeid(TransformComponent) &&
+			myComponentType != typeid(RelationshipComponent);
+
+		if (ImGui::MenuItem("Remove Component", nullptr, false, removable))
 		{
-			registry.RemoveComponent(entityId, myComponentType);
-			//aInspector.LoadInspectorComponents(scene, entityId);
+			registry.RemoveComponent(
+				entityId, myComponentType);
+
 			aInspector.SaveInspector(scene);
-		}
-		if (ImGui::MenuItem("Edit Component"))
-		{
 		}
 
 		ImGui::EndPopup();

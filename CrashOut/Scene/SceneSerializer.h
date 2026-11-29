@@ -15,5 +15,10 @@ namespace CrashOut
             ResourceManager& resources);
         static std::unique_ptr<Scene> Clone(const Scene& scene,
             ResourceManager& resources);
+
+
+        static void SavePrefab(const Scene& scene, Entity root, const std::filesystem::path& path);
+
+        static Entity InstantiatePrefab(Scene& scene, const std::filesystem::path& path, ResourceManager& resources, Entity parent = 0);
     };
 }

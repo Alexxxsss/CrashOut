@@ -8,6 +8,7 @@
 #include <limits>
 #include <system_error>
 #include "Scripting/ScriptComponent.h"
+#include <unordered_map>
 
 namespace CrashOut
 {
@@ -16,6 +17,53 @@ namespace CrashOut
         using Json = nlohmann::json;
         using namespace DirectX;
         constexpr int Version = 1;
+
+
+
+
+        void WriteJsonFile(const Json& root, const std::filesystem::path& path)
+        {
+            auto data = root.dump(2);
+            auto temp = path;
+
+            temp += L".tmp";
+
+            {
+                std::ofstream file(
+                    temp,
+                    std::ios::binary | std::ios::trunc);
+
+                if (!file)
+                    throw std::runtime_error(
+                        "Cannot open temporary file");
+
+                file << data << '\n';
+                file.close();
+
+                if (!file)
+                    throw std::runtime_error(
+                        "Cannot write file");
+            }
+
+            if (!MoveFileExW(
+                temp.c_str(),
+                path.c_str(),
+                MOVEFILE_REPLACE_EXISTING |
+                MOVEFILE_WRITE_THROUGH))
+            {
+                throw std::system_error(
+                    GetLastError(),
+                    std::system_category(),
+                    "Cannot replace file");
+            }
+        }
+
+
+
+
+
+
+
 
         void Require(bool condition, const char* message)
         {
@@ -92,12 +140,13 @@ namespace CrashOut
                 "Invalid collider material");
         }
 
-        Json Encode(const Scene& scene)
+        Json Encode(const Scene& scene, const std::vector<Entity>* selection = nullptr)
         {
             const auto& registry = scene.GetRegistry();
             Json entities = Json::array();
             int primaryCount = 0;
-            for (Entity id : scene.GetEntities())
+            const auto entityIds = selection ? *selection : scene.GetEntities();
+            for (Entity id : entityIds)
             {
                 auto* name = registry.GetComponent<NameComponent>(id);
                 auto* t = registry.GetComponent<TransformComponent>(id);
@@ -127,6 +176,10 @@ namespace CrashOut
                 }
                 if (auto* b = registry.GetComponent<BoxColliderComponent>(id))
                 {
+                    Require(
+                        scene.GetParent(id) == 0,
+                        "Parented colliders are not supported");
+
                     ValidateCollider(*b, *t);
                     c["BoxCollider"] = {{"half_extents", Write3(b->halfExtents)},
                         {"local_offset", Write3(b->localOffset)}, {"is_static", b->isStatic},
@@ -165,7 +218,12 @@ namespace CrashOut
                             });
                     }
                 }
-                entities.push_back({{"entity_id", id}, {"name", name->name}, {"components", c}});
+                entities.push_back({
+                    {"entity_id", id},
+                    {"parent_id", scene.GetParent(id)},
+                    {"name", name->name},
+                    {"components", c}
+                    });
             }
             Require(primaryCount <= 1, "Multiple primary cameras");
             return {{"version", Version}, {"scene", scene.GetName()},
@@ -302,27 +360,214 @@ namespace CrashOut
                     else throw std::runtime_error("Unsupported scene component: " + key);
                 }
             }
+
+            // Second pass: restore parent-child relationships.
+            for (const auto& e : entities)
+            {
+                Entity child = ReadId(e.at("entity_id"));
+
+                Entity parent = 0;
+
+                if (e.contains("parent_id"))
+                {
+                    const auto& value = e.at("parent_id");
+
+                    Require(
+                        value.is_number_integer(),
+                        "Invalid parent ID");
+
+                    if (value != 0)
+                        parent = ReadId(value);
+                }
+
+                Require(
+                    scene->SetParent(child, parent, false),
+                    "Invalid entity relationship");
+            }
+
+
             scene->SetPrimaryCamera(primary);
+
             return scene;
         }
     }
 
     void SceneSerializer::Save(const Scene& scene, const std::filesystem::path& path)
     {
-        auto data = Encode(scene).dump(2);
-        auto temp = path;
-        temp += L".tmp";
-        {
-            std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-            if (!file) throw std::runtime_error("Cannot open temporary scene file");
-            file << data << '\n';
-            file.close();
-            if (!file) throw std::runtime_error("Cannot write scene file");
-        }
-        // Same-directory replacement: do not truncate the existing scene first.
-        if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-            throw std::system_error(GetLastError(), std::system_category(), "Cannot replace scene file");
+        WriteJsonFile(Encode(scene), path);
     }
+
+
+    void SceneSerializer::SavePrefab(
+        const Scene& scene,
+        Entity root,
+        const std::filesystem::path& path)
+    {
+        auto entities = scene.GetSubtree(root);
+
+        Require(
+            !entities.empty(),
+            "Invalid prefab root");
+
+        Json data = Encode(scene, &entities);
+
+        data["prefab_root"] = root;
+
+        for (auto& entity : data["entities"])
+        {
+            if (ReadId(entity.at("entity_id")) == root)
+            {
+                entity["parent_id"] = 0;
+            }
+
+            auto& components = entity["components"];
+
+            if (components.contains("Camera"))
+            {
+                components["Camera"]["is_primary"] = false;
+            }
+        }
+
+        WriteJsonFile(data, path);
+    }
+
+
+
+    Entity SceneSerializer::InstantiatePrefab(
+        Scene& scene,
+        const std::filesystem::path& path,
+        ResourceManager& resources,
+        Entity parent)
+    {
+        std::ifstream file(path, std::ios::binary);
+
+        if (!file)
+            throw std::runtime_error(
+                "Cannot open prefab");
+
+        Json data = Json::parse(file);
+
+        Entity oldRoot =
+            ReadId(data.at("prefab_root"));
+
+        // Reuse the scene decoder.
+        auto source = Decode(data, resources);
+
+        Require(
+            source->GetRegistry().HasEntity(oldRoot),
+            "Invalid prefab root");
+
+        auto roots = source->GetChildren(0);
+
+        Require(
+            roots.size() == 1 && roots[0] == oldRoot,
+            "Prefab must have exactly one root");
+
+        if (parent != 0)
+        {
+            Require(
+                scene.GetRegistry().HasEntity(parent),
+                "Invalid destination parent");
+        }
+
+        const auto& src = source->GetRegistry();
+        auto& dst = scene.GetRegistry();
+
+        std::unordered_map<Entity, Entity> idMap;
+        std::vector<Entity> created;
+
+        auto oldEntities = source->GetEntities();
+
+        idMap.reserve(oldEntities.size());
+        created.reserve(oldEntities.size());
+
+        try
+        {
+            for (Entity oldId : oldEntities)
+            {
+                const auto* name =
+                    src.GetComponent<NameComponent>(oldId);
+
+                Entity newId =
+                    scene.CreateEntity(name->name);
+
+                created.push_back(newId);
+                idMap.emplace(oldId, newId);
+
+                *dst.GetComponent<TransformComponent>(newId) =
+                    *src.GetComponent<TransformComponent>(oldId);
+
+                auto copy = [&]<typename T>()
+                {
+                    if (const auto* component =
+                        src.GetComponent<T>(oldId))
+                    {
+                        dst.AddComponent<T>(
+                            newId, *component);
+                    }
+                };
+
+                copy.operator() < MeshComponent > ();
+                copy.operator() < MaterialComponent > ();
+                copy.operator() < CameraComponent > ();
+                copy.operator() < DirectionalLightComponent > ();
+                copy.operator() < PointLightComponent > ();
+                copy.operator() < SpotLightComponent > ();
+                copy.operator() < BoxColliderComponent > ();
+                copy.operator() < ScriptComponent > ();
+
+                if (auto* camera =
+                    dst.GetComponent<CameraComponent>(newId))
+                {
+                    camera->primary = false;
+                }
+
+                if (auto* collider =
+                    dst.GetComponent<BoxColliderComponent>(newId))
+                {
+                    collider->bodyId = b3_nullBodyId;
+                    collider->shapeId = b3_nullShapeId;
+                    collider->isInitialized = false;
+                }
+            }
+
+            for (Entity oldId : oldEntities)
+            {
+                Entity oldParent =
+                    source->GetParent(oldId);
+
+                Entity newId = idMap.at(oldId);
+
+                Entity newParent =
+                    oldParent == 0
+                    ? parent
+                    : idMap.at(oldParent);
+
+                Require(
+                    scene.SetParent(
+                        newId, newParent, false),
+                    "Cannot restore prefab relationship");
+            }
+
+            return idMap.at(oldRoot);
+        }
+        catch (...)
+        {
+            for (Entity entity : created)
+            {
+                scene.DestroyEntity(entity);
+            }
+
+            throw;
+        }
+    }
+
+
+
+
+
+
+
 
     std::unique_ptr<Scene> SceneSerializer::Load(const std::filesystem::path& path,
         ResourceManager& resources)

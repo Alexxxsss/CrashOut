@@ -3,6 +3,8 @@
 #include "Scene/Scene.h"
 #include "Input/InputSystem.h"
 #include <set>
+#include "Scene/SceneSerializer.h"
+#include "Core/AssetPath.h"
 
 namespace CrashOut
 {
@@ -25,6 +27,18 @@ namespace CrashOut
         virtual void OnTriggerExit(Entity other) {}
 
     protected:
+        Entity InstantiatePrefab(const std::filesystem::path& assetPath, Entity parent = 0)
+        {
+            if (!myScene || !myResources)
+            {
+                throw std::runtime_error(
+                    "Script is not initialized");
+            }
+
+            return SceneSerializer::InstantiatePrefab(*myScene, AssetPath(assetPath), *myResources, parent);
+        }
+
+
 
         Entity GetEntity() const
         {
@@ -77,6 +91,7 @@ namespace CrashOut
 
         Entity myEntity = 0;
         Scene* myScene = nullptr;
+        ResourceManager* myResources = nullptr;
 
         CommonUtilities::InputHandler* myInput = nullptr;
 

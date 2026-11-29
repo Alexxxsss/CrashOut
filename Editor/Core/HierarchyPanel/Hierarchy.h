@@ -20,5 +20,8 @@ public:
 
 private:
 	CrashOut::SceneSerializer ss;
+	void DrawEntityNode(CrashOut::Scene& scene, Entity entity, Entity& selectedEntity, Inspector& inspector);
 
+	Entity myPendingChild = 0;
+	Entity myPendingParent = 0;
 };

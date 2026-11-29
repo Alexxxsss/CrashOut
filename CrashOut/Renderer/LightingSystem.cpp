@@ -2,7 +2,7 @@
 #include "Renderer.h"
 #include "../Ecs/Components.h"
 #include "../Ecs/Registry.h"
-
+#include "Ecs/TransformSystem.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -116,8 +116,21 @@ void LightingSystem::UpdateAndBind(Registry& registry)
                 continue;
 
             auto& dst = gpu.point[gpu.pointCount++];
-            dst.positionRange = { transform->position.x, transform->position.y,
-                                  transform->position.z, light.range };
+
+
+            auto position =
+                CrashOut::TransformSystem::GetWorldPosition(
+                    registry, entity);
+
+            dst.positionRange = {
+                position.x,
+                position.y,
+                position.z,
+                light.range
+            };
+
+
+
             dst.colorIntensity = { light.color.x, light.color.y,
                                    light.color.z, (std::max)(0.0f, light.intensity) };
         }
@@ -145,10 +158,21 @@ void LightingSystem::UpdateAndBind(Registry& registry)
             const float outerCos = std::cos(XMConvertToRadians(outer));
 
             auto& dst = gpu.spot[gpu.spotCount++];
-            dst.positionRange = { transform->position.x, transform->position.y,
-                                  transform->position.z, light.range };
-            dst.directionInner = { worldDirection.x, worldDirection.y,
-                                   worldDirection.z, innerCos };
+
+
+            auto position = CrashOut::TransformSystem::GetWorldPosition(registry, entity);
+
+            dst.positionRange = {
+                position.x,
+                position.y,
+                position.z,
+                light.range
+            };
+
+
+            auto rotation = CrashOut::TransformSystem::GetWorldRotation(registry, entity);
+            dst.directionInner = { rotation.x, rotation.y,
+                                   rotation.z, innerCos };
             dst.colorOuter = { light.color.x, light.color.y,
                                light.color.z, outerCos };
             dst.intensityPad = { (std::max)(0.0f, light.intensity), 0.0f, 0.0f, 0.0f };
