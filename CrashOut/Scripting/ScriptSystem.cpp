@@ -299,6 +299,7 @@ namespace CrashOut
 
         myScripts.clear();
         myPendingDestruction.clear();
+        myInitializedEntities.clear(); // FIX
 
         myScene = nullptr;
     }

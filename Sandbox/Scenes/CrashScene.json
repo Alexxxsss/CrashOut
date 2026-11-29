@@ -14,42 +14,42 @@
           "density": 1.0,
           "friction": 0.30000001192092896,
           "half_extents": [
-            1.0,
-            1.0,
-            1.0
+            51.599998474121094,
+            45.20000076293945,
+            179.1999969482422
           ],
           "is_sensor": false,
           "is_static": false,
           "local_offset": [
             0.0,
-            0.0,
+            45.20000076293945,
             0.0
           ],
           "restitution": 0.20000000298023224
         },
         "Material": {
-          "texture_path": "Assets/Textures/brick.png"
+          "texture_path": "Assets/Models/saab-35-draken-fighter-jet/textures/Saab-35_Draken.jpg"
         },
         "Mesh": {
-          "asset_path": "Assets/Models/Basic.obj",
+          "asset_path": "Assets/Models/saab-35-draken-fighter-jet/source/SAAB-35 DRAKEN FIGHTER JET.obj",
           "cast_shadows": true
         },
         "Transform": {
           "position": [
             0.0,
-            0.019999999552965164,
+            -0.9800000190734863,
             -5.0
           ],
           "rotation": [
-            0.19664731621742249,
             0.0,
             0.0,
-            0.9804742932319641
+            0.0,
+            1.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            0.019999999552965164,
+            0.019999999552965164,
+            0.019999999552965164
           ]
         }
       },
@@ -86,7 +86,7 @@
         "Transform": {
           "position": [
             0.0,
-            -1.25,
+            -2.9000000953674316,
             0.0
           ],
           "rotation": [
@@ -97,7 +97,7 @@
           ],
           "scale": [
             10.0,
-            0.25,
+            1.9500000476837158,
             10.0
           ]
         }
@@ -251,251 +251,6 @@
       },
       "entity_id": 5,
       "name": "Right Pillar",
-      "parent_id": 0
-    },
-    {
-      "components": {
-        "BoxCollider": {
-          "density": 1.0,
-          "friction": 0.30000001192092896,
-          "half_extents": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "is_sensor": false,
-          "is_static": true,
-          "local_offset": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "restitution": 0.20000000298023224
-        },
-        "Material": {
-          "texture_path": "Assets/Textures/PrototypeTexture.png"
-        },
-        "Mesh": {
-          "asset_path": "Assets/Models/Cube.obj",
-          "cast_shadows": true
-        },
-        "Transform": {
-          "position": [
-            -4.0,
-            -0.75,
-            0.0
-          ],
-          "rotation": [
-            0.0,
-            0.0,
-            0.0,
-            1.0
-          ],
-          "scale": [
-            1.649999976158142,
-            0.25,
-            1.25
-          ]
-        }
-      },
-      "entity_id": 6,
-      "name": "Step",
-      "parent_id": 0
-    },
-    {
-      "components": {
-        "BoxCollider": {
-          "density": 1.0,
-          "friction": 0.30000001192092896,
-          "half_extents": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "is_sensor": false,
-          "is_static": true,
-          "local_offset": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "restitution": 0.20000000298023224
-        },
-        "Material": {
-          "texture_path": "Assets/Textures/PrototypeTexture.png"
-        },
-        "Mesh": {
-          "asset_path": "Assets/Models/Cube.obj",
-          "cast_shadows": true
-        },
-        "Transform": {
-          "position": [
-            -4.0,
-            -0.25,
-            2.5
-          ],
-          "rotation": [
-            0.0,
-            0.0,
-            0.0,
-            1.0
-          ],
-          "scale": [
-            1.649999976158142,
-            0.75,
-            1.25
-          ]
-        }
-      },
-      "entity_id": 7,
-      "name": "Raised Platform",
-      "parent_id": 0
-    },
-    {
-      "components": {
-        "BoxCollider": {
-          "density": 1.0,
-          "friction": 0.5,
-          "half_extents": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "is_sensor": false,
-          "is_static": false,
-          "local_offset": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "restitution": 0.10000000149011612
-        },
-        "Material": {
-          "texture_path": "Assets/Textures/brick.png"
-        },
-        "Mesh": {
-          "asset_path": "Assets/Models/Cube.obj",
-          "cast_shadows": true
-        },
-        "Transform": {
-          "position": [
-            3.25,
-            -0.30000001192092896,
-            1.0
-          ],
-          "rotation": [
-            0.0,
-            0.0,
-            0.0,
-            1.0
-          ],
-          "scale": [
-            0.699999988079071,
-            0.699999988079071,
-            0.699999988079071
-          ]
-        }
-      },
-      "entity_id": 8,
-      "name": "Physics Cube 01",
-      "parent_id": 0
-    },
-    {
-      "components": {
-        "BoxCollider": {
-          "density": 1.0,
-          "friction": 0.5,
-          "half_extents": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "is_sensor": false,
-          "is_static": false,
-          "local_offset": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "restitution": 0.10000000149011612
-        },
-        "Material": {
-          "texture_path": "Assets/Textures/PrototypeTexture.png"
-        },
-        "Mesh": {
-          "asset_path": "Assets/Models/Cube.obj",
-          "cast_shadows": true
-        },
-        "Transform": {
-          "position": [
-            4.75,
-            -0.30000001192092896,
-            1.0
-          ],
-          "rotation": [
-            0.0,
-            0.0,
-            0.0,
-            1.0
-          ],
-          "scale": [
-            0.699999988079071,
-            0.699999988079071,
-            0.699999988079071
-          ]
-        }
-      },
-      "entity_id": 9,
-      "name": "Physics Cube 02",
-      "parent_id": 0
-    },
-    {
-      "components": {
-        "BoxCollider": {
-          "density": 1.0,
-          "friction": 0.5,
-          "half_extents": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "is_sensor": false,
-          "is_static": false,
-          "local_offset": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "restitution": 0.10000000149011612
-        },
-        "Material": {
-          "texture_path": "Assets/Textures/brick.png"
-        },
-        "Mesh": {
-          "asset_path": "Assets/Models/Cube.obj",
-          "cast_shadows": true
-        },
-        "Transform": {
-          "position": [
-            4.0,
-            1.1200000047683716,
-            1.0
-          ],
-          "rotation": [
-            0.0,
-            0.0,
-            0.0,
-            1.0
-          ],
-          "scale": [
-            0.699999988079071,
-            0.699999988079071,
-            0.699999988079071
-          ]
-        }
-      },
-      "entity_id": 10,
-      "name": "Physics Cube 03",
       "parent_id": 0
     },
     {
@@ -654,21 +409,21 @@
       "components": {
         "Camera": {
           "far_plane": 100.0,
-          "fov": 44.900001525878906,
-          "is_primary": true,
+          "fov": 40.0,
+          "is_primary": false,
           "near_plane": 0.009999999776482582
         },
         "Transform": {
           "position": [
-            0.0,
-            10.0,
-            -23.0
+            7.400000095367432,
+            3.4000000953674316,
+            -21.799999237060547
           ],
           "rotation": [
-            0.19764281809329987,
-            0.0,
-            0.0,
-            0.9802741408348083
+            0.10511739552021027,
+            -0.19936589896678925,
+            0.020202357321977615,
+            0.9740613102912903
           ],
           "scale": [
             1.0,
@@ -689,7 +444,7 @@
           "half_extents": [
             1.0,
             1.0,
-            0.5
+            1.0
           ],
           "is_sensor": false,
           "is_static": false,
@@ -701,14 +456,21 @@
           "restitution": 0.20000000298023224
         },
         "Mesh": {
-          "asset_path": "Assets/Models/Basic.obj",
+          "asset_path": "Assets/Models/Cube.obj",
           "cast_shadows": true
         },
+        "Scripts": [
+          {
+            "enabled": true,
+            "properties": {},
+            "type": "PlayerMovement"
+          }
+        ],
         "Transform": {
           "position": [
-            -7.800000190734863,
-            3.799999952316284,
-            -2.9000000953674316
+            6.5,
+            0.0,
+            -6.900000095367432
           ],
           "rotation": [
             0.0,
@@ -717,39 +479,28 @@
             1.0
           ],
           "scale": [
+            0.5,
             1.0,
-            1.0,
-            1.0
+            0.5
           ]
         }
       },
       "entity_id": 16,
-      "name": "Player",
+      "name": "CCPlayer",
       "parent_id": 0
     },
     {
       "components": {
-        "Mesh": {
-          "asset_path": "Assets/Models/Cube.obj",
-          "cast_shadows": true
-        },
-        "StandaloneBoxCollider": {
-          "half_extents": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "is_sensor": false,
-          "local_offset": [
-            0.0,
-            0.0,
-            0.0
-          ]
+        "Camera": {
+          "far_plane": 100.0,
+          "fov": 50.0,
+          "is_primary": true,
+          "near_plane": 0.009999999776482582
         },
         "Transform": {
           "position": [
-            -0.8999999761581421,
-            -1.2999999523162842,
+            0.0,
+            0.800000011920929,
             0.0
           ],
           "rotation": [
@@ -759,14 +510,14 @@
             1.0
           ],
           "scale": [
+            2.0,
             1.0,
-            1.0,
-            1.0
+            2.0
           ]
         }
       },
       "entity_id": 17,
-      "name": "Other",
+      "name": "Camera",
       "parent_id": 16
     }
   ],
