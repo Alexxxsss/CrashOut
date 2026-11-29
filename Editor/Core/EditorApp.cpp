@@ -17,8 +17,9 @@
 #include "Renderer/Texture.h"
 #include "Core/AssetPath.h"
 #include "EditorApp.h"
-
-
+#include "EditorScenePath.h"
+#include "Scripting/ScriptBuildManager.h"
+#include <string>
 
 int EditorApp::Init()
 {
@@ -28,6 +29,21 @@ int EditorApp::Init()
 
 	renderer.Initialize(hwnd, 1280, 720);
 	myGizmoSystem.Init(&renderer);
+
+	try
+	{
+		scriptModule.Load(
+			CrashOut::AssetPath(L"GameScripts.dll")
+		);
+	}
+	catch (const std::exception& e)
+	{
+		std::cerr
+			<< "[Scripts] "
+			<< e.what()
+			<< '\n';
+	}
+
 
 	device = renderer.GetDevice();
 	context = renderer.GetContext();
@@ -63,7 +79,7 @@ int EditorApp::Init()
 	);
 
 	scene = CrashOut::SceneSerializer::Load(
-		CrashOut::AssetPath(L"Scenes/StartScene.json"),
+		EditorScenePath(),
 		resources
 	);
 
@@ -113,9 +129,273 @@ int EditorApp::Update()
 
 	ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
-	hierarchy.Update(*scene, selectedEntity, inspector);
+	if (auto result = scriptBuildManager.Update();
+		result.has_value())
+	{
+		if (*result)
+		{
+			try
+			{
+				scriptModule.Reload(
+					CRASHOUT_SCRIPT_DLL
+				);
 
-	inspector.Update(*scene, selectedEntity);
+				scriptBuildStatus =
+					"Scripts compiled and reloaded successfully!";
+			}
+			catch (const std::exception& e)
+			{
+				scriptBuildStatus =
+					std::string("Reload failed: ") +
+					e.what();
+			}
+		}
+		else
+		{
+			scriptBuildStatus =
+				"Compilation failed. Check ScriptBuild.log.";
+		}
+	}
+
+	if (!runtime.IsPlaying() &&
+		!scriptBuildManager.IsBuilding() &&
+		inspector.ConsumeBuildRequest())
+	{
+		try
+		{
+			scriptBuildManager.StartBuild();
+
+			scriptBuildStatus =
+				"Compiling new script...";
+		}
+		catch (const std::exception& e)
+		{
+			scriptBuildStatus = e.what();
+		}
+	}
+
+	// Check whether the script build has finished.
+	if (auto result = scriptBuildManager.Update();
+		result.has_value())
+	{
+		if (*result)
+		{
+			try
+			{
+				scriptModule.Reload(CRASHOUT_SCRIPT_DLL);
+
+				scriptBuildStatus =
+					"Scripts compiled and reloaded successfully!";
+			}
+			catch (const std::exception& e)
+			{
+				scriptBuildStatus =
+					std::string("Reload failed: ") + e.what();
+			}
+		}
+		else
+		{
+			scriptBuildStatus =
+				"Compilation failed. Check ScriptBuild.log.";
+		}
+	}
+
+
+	// Check if the Inspector has requested a script build.
+	if (!runtime.IsPlaying() &&
+		!scriptBuildManager.IsBuilding() &&
+		inspector.ConsumeBuildRequest())
+	{
+		try
+		{
+			scriptBuildManager.StartBuild();
+
+			scriptBuildStatus = "Compiling new script...";
+		}
+		catch (const std::exception& e)
+		{
+			scriptBuildStatus = e.what();
+		}
+	}
+
+
+	// Toolbar.
+	ImGui::Begin("Toolbar");
+
+	ImGui::Checkbox("Game Camera", &useGameCamera);
+	ImGui::SameLine();
+
+	ImGui::Checkbox("Gizmos", &useGizmos);
+	ImGui::SameLine();
+
+
+	// Play / Stop.
+	if (!runtime.IsPlaying())
+	{
+		ImGui::BeginDisabled(
+			scriptBuildManager.IsBuilding()
+		);
+
+		if (ImGui::Button("Play"))
+		{
+			try
+			{
+				runtime.Start(
+					*scene,
+					resources,
+					scriptModule.GetRegistry(),
+					inputHandler
+				);
+			}
+			catch (const std::exception& e)
+			{
+				std::cerr << e.what() << '\n';
+			}
+		}
+
+		ImGui::EndDisabled();
+	}
+	else
+	{
+		if (ImGui::Button("Stop"))
+		{
+			runtime.Stop();
+		}
+	}
+
+	ImGui::SameLine();
+
+
+	// Disable script compilation and reloading
+	// while playing or already compiling.
+	ImGui::BeginDisabled(
+		runtime.IsPlaying() ||
+		scriptBuildManager.IsBuilding()
+	);
+
+
+	// Build and automatically reload scripts.
+	if (ImGui::Button("Build & Reload Scripts"))
+	{
+		try
+		{
+			scriptBuildManager.StartBuild();
+
+			scriptBuildStatus = "Compiling GameScripts...";
+		}
+		catch (const std::exception& e)
+		{
+			scriptBuildStatus = e.what();
+		}
+	}
+
+	ImGui::SameLine();
+
+
+	// Manually reload an already compiled DLL.
+	if (ImGui::Button("Reload Scripts"))
+	{
+		try
+		{
+			scriptModule.Reload(CRASHOUT_SCRIPT_DLL);
+
+			scriptBuildStatus =
+				"Scripts reloaded successfully!";
+		}
+		catch (const std::exception& e)
+		{
+			scriptBuildStatus =
+				std::string("Reload failed: ") + e.what();
+
+			std::cerr << scriptBuildStatus << '\n';
+		}
+	}
+
+	ImGui::EndDisabled();
+
+
+	// Display script build status.
+	ImGui::Separator();
+
+	if (scriptBuildManager.IsBuilding())
+	{
+		ImGui::TextColored(
+			ImVec4(1.0f, 0.8f, 0.2f, 1.0f),
+			"Building scripts..."
+		);
+	}
+	else
+	{
+		ImGui::TextWrapped(
+			"%s",
+			scriptBuildStatus.c_str()
+		);
+	}
+
+	ImGui::End();
+
+
+	auto& activeScene = runtime.IsPlaying() ? runtime.GetScene() : *scene;
+
+
+	if (runtime.IsPlaying())
+	{
+		try
+		{
+			runtime.Tick(ImGui::GetIO().DeltaTime);
+		}
+		catch (const std::exception& e)
+		{
+			std::cerr << e.what() << '\n';
+			runtime.Stop();
+		}
+	}
+
+
+
+
+
+
+
+	if (!runtime.IsPlaying())
+	{
+		hierarchy.Update(
+			*scene,
+			selectedEntity,
+			inspector
+		);
+
+		inspector.Update(
+			*scene,
+			selectedEntity,
+			scriptModule.GetRegistry()
+		);
+	}
+	else
+	{
+		ImGui::Begin("Hierarchy");
+		ImGui::TextUnformatted("Game is running");
+
+		for (Entity entity : activeScene.GetEntities())
+		{
+			auto* name =
+				activeScene.GetRegistry()
+				.GetComponent<NameComponent>(entity);
+
+			if (name)
+				ImGui::TextUnformatted(name->name.c_str());
+		}
+
+		ImGui::End();
+
+		ImGui::Begin("Inspector");
+		ImGui::TextUnformatted("Stop Play to edit components.");
+		ImGui::End();
+	}
+
+
+
+
 
 	ImGui::Begin("Assets");
 	ImGui::Text("Properties go here");
@@ -126,7 +406,7 @@ int EditorApp::Update()
 	{
 		CrashOut::SceneSerializer::Save(
 			*scene,
-			CrashOut::AssetPath(L"Scenes/StartScene.json")
+			EditorScenePath()
 		);
 		std::cout << "SAVED! \n";
 	}
@@ -136,9 +416,7 @@ int EditorApp::Update()
 	///
 	ImGui::Begin("Scene");
 
-	ImGui::Checkbox("Game Camera", &useGameCamera);
-	ImGui::SameLine();
-	ImGui::Checkbox("Gizmos", &useGizmos);
+	
 
 	ImVec2 size = ImGui::GetContentRegionAvail();
 
@@ -156,15 +434,14 @@ int EditorApp::Update()
 
 		Camera* activeCamera = &editorCamera;
 
-		if (useGameCamera &&
-			scene->BuildPrimaryCamera(gameCamera, width, height))
+		if ((runtime.IsPlaying() || useGameCamera) && activeScene.BuildPrimaryCamera(gameCamera, width, height))
 		{
 			activeCamera = &gameCamera;
 		}
 
 		lightingSystem.SetAmbient(
-			scene->ambientColor,
-			scene->ambientIntensity
+			activeScene.ambientColor,
+			activeScene.ambientIntensity
 		);
 
 		float speed = 5.0f;
@@ -172,29 +449,34 @@ int EditorApp::Update()
 
 		float movement = speed * deltaTime;
 
-		if (ImGui::IsWindowHovered() && !useGameCamera)
+
+		if (ImGui::IsWindowHovered() && !useGameCamera && !runtime.IsPlaying())
 		{
-			if (inputHandler->IsKeyDown('W'))
-				editorCamera.Move(0, 0, movement);
+			if (ImGui::IsWindowHovered() && !useGameCamera)
+			{
+				if (inputHandler->IsKeyDown('W'))
+					editorCamera.Move(0, 0, movement);
 
-			if (inputHandler->IsKeyDown('S'))
-				editorCamera.Move(0, 0, -movement);
+				if (inputHandler->IsKeyDown('S'))
+					editorCamera.Move(0, 0, -movement);
 
-			if (inputHandler->IsKeyDown('A'))
-				editorCamera.Move(-movement, 0, 0);
+				if (inputHandler->IsKeyDown('A'))
+					editorCamera.Move(-movement, 0, 0);
 
-			if (inputHandler->IsKeyDown('D'))
-				editorCamera.Move(movement, 0, 0);
+				if (inputHandler->IsKeyDown('D'))
+					editorCamera.Move(movement, 0, 0);
 
-			if (inputHandler->IsKeyDown('E'))
-				editorCamera.Move(0, movement, 0);
+				if (inputHandler->IsKeyDown('E'))
+					editorCamera.Move(0, movement, 0);
 
-			if (inputHandler->IsKeyDown('Q'))
-				editorCamera.Move(0, -movement, 0);
+				if (inputHandler->IsKeyDown('Q'))
+					editorCamera.Move(0, -movement, 0);
+			}
 		}
+		
 
 		renderSystem.Render(
-			scene->GetRegistry(),
+			activeScene.GetRegistry(),
 			*activeCamera,
 			*shader,
 			*defaultMaterial,
@@ -254,8 +536,13 @@ int EditorApp::Update()
 	return 0;
 	
 }
+
 void EditorApp::Shutdown()
 {
+	runtime.Stop();
+
+	scriptModule.Unload();
+
 	ImGui_ImplDX11_Shutdown();
 	ImGui_ImplWin32_Shutdown();
 	ImGui::DestroyContext();

@@ -8,8 +8,11 @@ add_executable(Sandbox
 )
 
 
-target_link_libraries(Sandbox PRIVATE CrashOut)
+target_link_libraries(Sandbox PRIVATE
+    CrashOut
+)
 
+add_dependencies(Sandbox GameScripts)
 target_include_directories(Sandbox PRIVATE 
     ${CMAKE_CURRENT_SOURCE_DIR}/Src
     ${CMAKE_CURRENT_SOURCE_DIR}/../../CrashOut

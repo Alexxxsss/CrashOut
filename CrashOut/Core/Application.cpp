@@ -68,34 +68,23 @@ namespace CrashOut
 
     void Application::Update(float deltaTime)
     {
-        constexpr float maxDeltaTime = 0.25f;
-        constexpr float fixedTimeStep = 1.0f / 60.0f;
+        deltaTime = std::clamp(deltaTime, 0.0f, 0.25f);
 
-        // Prevent large simulation jumps.
-        deltaTime = std::clamp(
-            deltaTime,
-            0.0f,
-            maxDeltaTime
-        );
-
-        // Editor UI and variable-time gameplay both use this hook.
         OnUpdate(deltaTime);
-        if (!IsPlaying()) return;
 
-        auto& scene = GetScene();
-        auto& registry = scene.GetRegistry();
-        auto& physics = scene.GetPhysics();
-        physics.EnsureBodies(registry);
-        myPhysicsAccumulator += deltaTime;
-        while (myPhysicsAccumulator >= fixedTimeStep)
-        {
-            physics.EnsureBodies(registry);
-            OnFixedUpdate(fixedTimeStep);
-            physics.UpdateTransforms(registry, fixedTimeStep);
-            for (const auto& event : physics.GetCollisionEvents())
+        myRuntime.Tick(
+            deltaTime,
+
+            [this](float dt)
+            {
+                OnFixedUpdate(dt);
+            },
+
+            [this](const CollisionEvent& event)
+            {
                 OnCollision(event);
-            myPhysicsAccumulator -= fixedTimeStep;
-        }
+            }
+        );
     }
 
 
@@ -127,37 +116,45 @@ namespace CrashOut
 
     void Application::CleanUp()
     {
-        myRuntimeScene.reset();
+        StopPlay();
+
+        myScriptModule.Unload();
+
         myEditScene.reset();
+
         myRenderer.CleanUp();
     }
 
     Scene& Application::GetScene()
     {
-        return IsPlaying() ? *myRuntimeScene : *myEditScene;
+        return IsPlaying() ? myRuntime.GetScene() : *myEditScene;
     }
 
     void Application::SetScene(std::unique_ptr<Scene> scene)
     {
         if (IsPlaying() || !scene)
-            throw std::runtime_error("Stop Play before replacing the scene");
+        {
+            throw std::runtime_error(
+                "Stop Play before replacing the scene"
+            );
+        }
+
         myEditScene = std::move(scene);
-        myPhysicsAccumulator = 0.0f;
     }
 
     void Application::StartPlay()
     {
-        if (IsPlaying()) return;
-        auto runtime = SceneSerializer::Clone(*myEditScene, myResourceManager);
-        runtime->GetPhysics().EnsureBodies(runtime->GetRegistry());
-        myRuntimeScene = std::move(runtime);
-        myPhysicsAccumulator = 0.0f;
+        myRuntime.Start(
+            *myEditScene,
+            myResourceManager,
+            myScriptModule.GetRegistry(),
+            myWindow.GetInputHandler()
+        );
     }
 
     void Application::StopPlay()
     {
-        myRuntimeScene.reset();
-        myPhysicsAccumulator = 0.0f;
+        myRuntime.Stop();
     }
 
     void Application::RenderScene(Camera& camera, Material& defaultMaterial)
@@ -170,6 +167,27 @@ namespace CrashOut
 
     void Application::DestroyEntity(Entity entity)
     {
-        GetScene().DestroyEntity(entity);
+        if (IsPlaying())
+            myRuntime.DestroyEntity(entity);
+        else
+            myEditScene->DestroyEntity(entity);
+    }
+
+
+
+
+
+
+    void Application::LoadGameScripts(
+        const std::filesystem::path& path)
+    {
+        if (IsPlaying())
+        {
+            throw std::runtime_error(
+                "Stop Play before loading scripts"
+            );
+        }
+
+        myScriptModule.Load(path);
     }
 }

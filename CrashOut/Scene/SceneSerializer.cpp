@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <system_error>
+#include "Scripting/ScriptComponent.h"
 
 namespace CrashOut
 {
@@ -144,6 +145,26 @@ namespace CrashOut
                         {"intensity", Number(l->intensity)}, {"range", Number(l->range)},
                         {"inner_angle", Number(l->innerAngleDegrees)}, {"outer_angle", Number(l->outerAngleDegrees)},
                         {"enabled", l->enabled}};
+                if (auto* scripts = registry.GetComponent<ScriptComponent>(id))
+                {
+                    c["Scripts"] = Json::array();
+
+                    for (const auto& entry : scripts->scripts)
+                    {
+                        Require(!entry.type.empty(), "Empty script type");
+
+                        Require(
+                            entry.properties.is_object(),
+                            "Expected script properties object"
+                        );
+
+                        c["Scripts"].push_back({
+                            {"type", entry.type},
+                            {"enabled", entry.enabled},
+                            {"properties", entry.properties}
+                            });
+                    }
+                }
                 entities.push_back({{"entity_id", id}, {"name", name->name}, {"components", c}});
             }
             Require(primaryCount <= 1, "Multiple primary cameras");
@@ -247,6 +268,36 @@ namespace CrashOut
                         l.innerAngleDegrees = Number(d.at("inner_angle"));
                         l.outerAngleDegrees = Number(d.at("outer_angle"));
                         l.enabled = d.at("enabled").get<bool>();
+                    }
+                    else if (key == "Scripts")
+                    {
+                        Require(d.is_array(), "Expected scripts array");
+
+                        auto& scripts =
+                            registry.AddComponent<ScriptComponent>(id);
+
+                        for (const auto& value : d)
+                        {
+                            ScriptEntry entry;
+
+                            entry.type =
+                                value.at("type").get<std::string>();
+
+                            entry.enabled =
+                                value.at("enabled").get<bool>();
+
+                            entry.properties =
+                                value.at("properties");
+
+                            Require(!entry.type.empty(), "Empty script type");
+
+                            Require(
+                                entry.properties.is_object(),
+                                "Expected script properties object"
+                            );
+
+                            scripts.scripts.push_back(std::move(entry));
+                        }
                     }
                     else throw std::runtime_error("Unsupported scene component: " + key);
                 }

@@ -1,0 +1,672 @@
+{
+  "ambient": {
+    "color": [
+      0.800000011920929,
+      0.8700000047683716,
+      1.0
+    ],
+    "intensity": 0.25
+  },
+  "entities": [
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.30000001192092896,
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "is_static": false,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.20000000298023224
+        },
+        "Material": {
+          "texture_path": "Assets/Textures/brick.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Basic.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.019999999552965164,
+            -5.0
+          ],
+          "rotation": [
+            0.19664731621742249,
+            0.0,
+            0.0,
+            0.9804742932319641
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 1,
+      "name": "Player"
+    },
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.30000001192092896,
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "is_static": true,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.20000000298023224
+        },
+        "Material": {
+          "texture_path": "Assets/Textures/PrototypeTexture.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            -1.25,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            10.0,
+            0.25,
+            10.0
+          ]
+        }
+      },
+      "entity_id": 2,
+      "name": "Floor"
+    },
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.30000001192092896,
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "is_static": true,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.20000000298023224
+        },
+        "Material": {
+          "texture_path": "Assets/Textures/brick.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            -1.2000000476837158,
+            8.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            9.0,
+            9.0,
+            0.5
+          ]
+        }
+      },
+      "entity_id": 3,
+      "name": "Back Wall"
+    },
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.30000001192092896,
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "is_static": true,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.20000000298023224
+        },
+        "Material": {
+          "texture_path": "Assets/Textures/brick.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            -8.100000381469727,
+            1.0,
+            5.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            2.0,
+            2.0,
+            2.0
+          ]
+        }
+      },
+      "entity_id": 4,
+      "name": "Left Pillar"
+    },
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.30000001192092896,
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "is_static": true,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.20000000298023224
+        },
+        "Material": {
+          "texture_path": "Assets/Textures/brick.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            6.0,
+            0.0,
+            5.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 5,
+      "name": "Right Pillar"
+    },
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.30000001192092896,
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "is_static": true,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.20000000298023224
+        },
+        "Material": {
+          "texture_path": "Assets/Textures/PrototypeTexture.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            -4.0,
+            -0.75,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.649999976158142,
+            0.25,
+            1.25
+          ]
+        }
+      },
+      "entity_id": 6,
+      "name": "Step"
+    },
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.30000001192092896,
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "is_static": true,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.20000000298023224
+        },
+        "Material": {
+          "texture_path": "Assets/Textures/PrototypeTexture.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            -4.0,
+            -0.25,
+            2.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.649999976158142,
+            0.75,
+            1.25
+          ]
+        }
+      },
+      "entity_id": 7,
+      "name": "Raised Platform"
+    },
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.5,
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "is_static": false,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.10000000149011612
+        },
+        "Material": {
+          "texture_path": "Assets/Textures/brick.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            3.25,
+            -0.30000001192092896,
+            1.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.699999988079071,
+            0.699999988079071,
+            0.699999988079071
+          ]
+        }
+      },
+      "entity_id": 8,
+      "name": "Physics Cube 01"
+    },
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.5,
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "is_static": false,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.10000000149011612
+        },
+        "Material": {
+          "texture_path": "Assets/Textures/PrototypeTexture.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            4.75,
+            -0.30000001192092896,
+            1.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.699999988079071,
+            0.699999988079071,
+            0.699999988079071
+          ]
+        }
+      },
+      "entity_id": 9,
+      "name": "Physics Cube 02"
+    },
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.5,
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "is_static": false,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.10000000149011612
+        },
+        "Material": {
+          "texture_path": "Assets/Textures/brick.png"
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            4.0,
+            1.1200000047683716,
+            1.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.699999988079071,
+            0.699999988079071,
+            0.699999988079071
+          ]
+        }
+      },
+      "entity_id": 10,
+      "name": "Physics Cube 03"
+    },
+    {
+      "components": {
+        "DirectionalLight": {
+          "casts_shadows": true,
+          "color": [
+            0.8970588445663452,
+            0.7493079304695129,
+            0.5276816487312317
+          ],
+          "direction": [
+            -0.550000011920929,
+            -1.0,
+            0.3499999940395355
+          ],
+          "enabled": true,
+          "intensity": 0.699999988079071
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 11,
+      "name": "Sun"
+    },
+    {
+      "components": {
+        "PointLight": {
+          "color": [
+            0.20000000298023224,
+            0.44999998807907104,
+            1.0
+          ],
+          "enabled": true,
+          "intensity": 4.0,
+          "range": 10.0
+        },
+        "Transform": {
+          "position": [
+            -5.0,
+            2.799999952316284,
+            1.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 12,
+      "name": "Blue Point Light"
+    },
+    {
+      "components": {
+        "PointLight": {
+          "color": [
+            1.0,
+            0.44999998807907104,
+            0.1599999964237213
+          ],
+          "enabled": true,
+          "intensity": 4.0,
+          "range": 10.0
+        },
+        "Transform": {
+          "position": [
+            5.0,
+            3.0,
+            1.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 13,
+      "name": "Warm Point Light"
+    },
+    {
+      "components": {
+        "SpotLight": {
+          "color": [
+            1.0,
+            0.8999999761581421,
+            0.75
+          ],
+          "direction": [
+            0.0,
+            -1.0,
+            0.0
+          ],
+          "enabled": true,
+          "inner_angle": 12.399999618530273,
+          "intensity": 4.699999809265137,
+          "outer_angle": 30.0,
+          "range": 14.100000381469727
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            5.5,
+            -3.700000047683716
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 14,
+      "name": "Center Spotlight"
+    },
+    {
+      "components": {
+        "Camera": {
+          "far_plane": 100.0,
+          "fov": 44.900001525878906,
+          "is_primary": true,
+          "near_plane": 0.009999999776482582
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            10.0,
+            -23.0
+          ],
+          "rotation": [
+            0.19764281809329987,
+            0.0,
+            0.0,
+            0.9802741408348083
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 15,
+      "name": "Main Camera"
+    }
+  ],
+  "scene": "TemplateScene",
+  "version": 1
+}

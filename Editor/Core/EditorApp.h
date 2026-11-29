@@ -7,6 +7,11 @@
 #include <Renderer/SceneRenderTarget.h>
 #include "InspectorPanel/Inspector.h"
 #include "HierarchyPanel/Hierarchy.h"
+#include "Scene/SceneRuntime.h"
+#include "Scripting/ScriptRegistry.h"
+#include "Scripting/ScriptModule.h"
+#include "Scripting/ScriptBuildManager.h"
+#include <string>
 class EditorApp
 {
 public:
@@ -54,4 +59,11 @@ private:
 	bool useGameCamera = false;
 	bool useGizmos = false;
 	CommonUtilities::InputHandler* inputHandler;
+
+	CrashOut::ScriptModule scriptModule;
+	CrashOut::SceneRuntime runtime;
+
+	ScriptBuildManager scriptBuildManager;
+
+	std::string scriptBuildStatus = "Ready";
 };

@@ -8,6 +8,7 @@
 #include <CrashOut/Core/AssetPath.h>
 #include <CrashOut/Scene/Scene.h>
 #include "../InspectorPanel/Inspector.h"
+#include "EditorScenePath.h"
 
 Hierarchy::Hierarchy()
 {
@@ -66,7 +67,6 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity &selectedEntity, Inspector
 	if (ImGui::Button("Del")) 
 	{ 
 		ImGui::OpenPopup("Delete Entity");
-
 	}
 	if (ImGui::BeginPopupModal("Delete Entity", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 	{
@@ -76,6 +76,7 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity &selectedEntity, Inspector
 			scene.DestroyEntity(selectedEntity);
 			ImGui::CloseCurrentPopup();
 			SaveHierarchy(scene);
+			selectedEntity = 0;
 		}
 
 		ImGui::SameLine();
@@ -136,7 +137,7 @@ bool Hierarchy::SaveHierarchy(CrashOut::Scene& scene)
 	{
 		CrashOut::SceneSerializer::Save(
 			scene,
-			CrashOut::AssetPath(L"Scenes/StartScene.json")
+			EditorScenePath()
 		);
 		std::cout << "SAVED! \n";
 		return true;

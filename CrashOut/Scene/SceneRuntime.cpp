@@ -1,0 +1,109 @@
+#include "SceneRuntime.h"
+#include "SceneSerializer.h"
+
+#include <algorithm>
+
+namespace CrashOut
+{
+    void SceneRuntime::Start(
+        const Scene& editScene,
+        ResourceManager& resources,
+        const ScriptRegistry& registry,
+        CommonUtilities::InputHandler* input)
+    {
+        if (IsPlaying())
+            return;
+
+        try
+        {
+            myScene =
+                SceneSerializer::Clone(editScene, resources);
+
+            myAccumulator = 0.0f;
+
+            myScene->GetPhysics().EnsureBodies(
+                myScene->GetRegistry()
+            );
+
+            myScriptSystem.Start(
+                *myScene,
+                registry,
+                input
+            );
+        }
+        catch (...)
+        {
+            Stop();
+            throw;
+        }
+    }
+
+    void SceneRuntime::Stop() noexcept
+    {
+        myScriptSystem.Stop();
+
+        myScene.reset();
+
+        myAccumulator = 0.0f;
+    }
+
+    void SceneRuntime::DestroyEntity(Entity entity)
+    {
+        if (IsPlaying())
+            myScriptSystem.RequestDestroy(entity);
+    }
+
+
+    void SceneRuntime::Tick(
+        float deltaTime,
+        const std::function<void(float)>& onFixedUpdate,
+        const std::function<void(const CollisionEvent&)>&
+        onCollision)
+    {
+        if (!IsPlaying())
+            return;
+
+        constexpr float fixedStep = 1.0f / 60.0f;
+
+        deltaTime = std::clamp(deltaTime, 0.0f, 0.25f);
+
+        auto& registry = myScene->GetRegistry();
+        auto& physics = myScene->GetPhysics();
+
+        myScriptSystem.FlushDestruction();
+
+        physics.EnsureBodies(registry);
+
+        myScriptSystem.Update(deltaTime);
+
+        myScriptSystem.FlushDestruction();
+
+        myAccumulator += deltaTime;
+
+        while (myAccumulator >= fixedStep)
+        {
+            physics.EnsureBodies(registry);
+
+            if (onFixedUpdate)
+                onFixedUpdate(fixedStep);
+
+            myScriptSystem.FixedUpdate(fixedStep);
+
+            myScriptSystem.FlushDestruction();
+
+            physics.UpdateTransforms(registry, fixedStep);
+
+            for (const auto& event : physics.GetCollisionEvents())
+            {
+                if (onCollision)
+                    onCollision(event);
+
+                myScriptSystem.DispatchCollision(event);
+            }
+
+            myScriptSystem.FlushDestruction();
+
+            myAccumulator -= fixedStep;
+        }
+    }
+}

@@ -245,6 +245,8 @@ void Component::Init(std::type_index aComponentType)
 
 void Component::Update(Entity& entityId, CrashOut::Scene& scene, Inspector& aInspector)
 {
+	aInspector.LoadInspectorComponents(scene, entityId);
+
 	auto& registry = scene.GetRegistry();
 
 	ImGui::Begin("Inspector");
@@ -273,7 +275,7 @@ void Component::Update(Entity& entityId, CrashOut::Scene& scene, Inspector& aIns
 		if (ImGui::MenuItem("Remove Component"))
 		{
 			registry.RemoveComponent(entityId, myComponentType);
-			aInspector.LoadInspectorComponents(scene, entityId);
+			//aInspector.LoadInspectorComponents(scene, entityId);
 			aInspector.SaveInspector(scene);
 		}
 		if (ImGui::MenuItem("Edit Component"))

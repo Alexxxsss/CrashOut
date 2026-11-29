@@ -13,10 +13,14 @@
 #include "../Renderer/LightingSystem.h"
 #include "../Renderer/ShadowSystem.h"
 #include "../Scene/Scene.h"
+#include "Scene/SceneRuntime.h"
+#include "Scripting/ScriptRegistry.h"
+#include "Core/EngineAPI.h"
+#include "Scripting/ScriptModule.h"
 
 namespace CrashOut
 {
-    class Application
+    class CRASHOUT_API Application
     {
     public:
         Application();
@@ -37,7 +41,11 @@ namespace CrashOut
         void SetScene(std::unique_ptr<Scene> scene);
         void StartPlay();
         void StopPlay();
-        bool IsPlaying() const { return bool(myRuntimeScene); }
+        bool IsPlaying() const { return myRuntime.IsPlaying(); }
+        const ScriptRegistry& GetScriptRegistry() const
+        {
+            return myScriptModule.GetRegistry();
+        }
         void RenderScene(Camera& camera, Material& defaultMaterial);
 
         void DestroyEntity(Entity entity);
@@ -63,6 +71,9 @@ namespace CrashOut
         virtual void OnCollision(const CollisionEvent& event) {}
 
         virtual void OnResize(UINT width, UINT height) {}
+        void LoadGameScripts(
+            const std::filesystem::path& path
+        );
 
     protected:
         const UINT myScreenWidth = 1280;
@@ -80,9 +91,9 @@ namespace CrashOut
 
     private:
         std::unique_ptr<Scene> myEditScene;
-        std::unique_ptr<Scene> myRuntimeScene;
+        ScriptModule myScriptModule;
 
-        float myPhysicsAccumulator = 0.0f;
+        SceneRuntime myRuntime;
     };
 
     // Forward declaration for client factory function

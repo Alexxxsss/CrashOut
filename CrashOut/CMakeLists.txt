@@ -9,7 +9,14 @@ list(FILTER CRASHOUT_SOURCES EXCLUDE REGEX "/External/DirectXTK/")
 list(FILTER CRASHOUT_SOURCES EXCLUDE REGEX "/External/nlohmann/")
 
 # Create engine library
-add_library(CrashOut STATIC ${CRASHOUT_SOURCES})
+add_library(CrashOut SHARED ${CRASHOUT_SOURCES})
+
+set_target_properties(CrashOut PROPERTIES
+    WINDOWS_EXPORT_ALL_SYMBOLS ON
+)
+target_compile_definitions(CrashOut PRIVATE
+    CRASHOUT_BUILD_DLL
+)
 
 # Box3D
 add_subdirectory(External/box3d-main)

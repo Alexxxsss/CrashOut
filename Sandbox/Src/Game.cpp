@@ -10,6 +10,7 @@
 #include "Renderer/DebugDraw/GizmoSystem.h"
 #include "Renderer/Texture.h"
 #include <cassert>
+#include "Scripting/ScriptComponent.h"
 
 class SandboxApp : public CrashOut::Application
 {
@@ -33,13 +34,56 @@ public:
         auto& resources = GetResourceManager();
         auto defaultTexture = resources.LoadTexture(CrashOut::AssetPath(L"Assets/Textures/PrototypeTexture.png").wstring());
         defaultMaterial = resources.CreateMaterial("DefaultMaterial", defaultTexture);
-        SetScene(CrashOut::SceneSerializer::Load(
-            CrashOut::AssetPath(L"Scenes/StartScene.json"), resources));
+        
         entity1 = GetScene().FindEntityByName("Player");
         entity2 = GetScene().FindEntityByName("Cube");
         floor = GetScene().FindEntityByName("Floor");
-       
+        LoadGameScripts(
+            CrashOut::AssetPath(L"GameScripts.dll")
+        );
+
+        SetScene(CrashOut::SceneSerializer::Load(
+            CrashOut::AssetPath(L"Scenes/StartScene.json"), resources));
+
+        Entity player = GetScene().FindEntityByName("Player");
+
+        auto& registry = GetScene().GetRegistry();
+
+        if (registry.HasEntity(player))
+        {
+            auto* scripts =
+                registry.GetComponent<CrashOut::ScriptComponent>(
+                    player
+                );
+
+            if (!scripts)
+            {
+                scripts =
+                    &registry.AddComponent<
+                    CrashOut::ScriptComponent
+                    >(player);
+            }
+
+            bool exists = false;
+
+            for (const auto& entry : scripts->scripts)
+            {
+                if (entry.type == "PlayerController")
+                    exists = true;
+            }
+
+            if (!exists)
+            {
+                scripts->scripts.push_back({
+                    "PlayerController",
+                    true,
+                    { {"movementSpeed", 3.0f} }
+                    });
+            }
+        }
+
         StartPlay();
+
     }
 
     void OnUpdate(float deltaTime) override
@@ -86,10 +130,7 @@ public:
         float x = 0.0f;
         float z = 0.0f;
 
-        if (input->IsKeyDown('W')) z += 1.0f;
-        if (input->IsKeyDown('S')) z -= 1.0f;
-        if (input->IsKeyDown('A')) x -= 1.0f;
-        if (input->IsKeyDown('D')) x += 1.0f;
+
 
         float lengthSq = x * x + z * z;
 
@@ -140,8 +181,7 @@ public:
             }
             auto next = CrashOut::SceneSerializer::Load(
                 "Scenes/EmberCitadel.json", GetResourceManager());
-            StopPlay();
-            SetScene(std::move(next));
+
         }
     }
 
