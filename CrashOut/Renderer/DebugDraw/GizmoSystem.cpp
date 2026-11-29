@@ -7,6 +7,7 @@
 
 #include "../../Ecs/Registry.h"
 #include "../../Ecs/Components.h"
+#include "../../Ecs/TransformSystem.h"
 
 using namespace DirectX;
 
@@ -54,7 +55,8 @@ void GizmoSystem::RenderColliders(
 
     auto* pool = registry.GetPool<BoxColliderComponent>();
 
-    if (!pool)
+    auto* standalone = registry.GetPool<StandaloneBoxColliderComponent>();
+    if (!pool && !standalone)
         return;
 
     auto* context = myRenderer->GetContext();
@@ -100,7 +102,7 @@ void GizmoSystem::RenderColliders(
 
     myBatch->Begin();
 
-    for (auto& [entity, collider] : pool->data)
+    if (pool) for (auto& [entity, collider] : pool->data)
     {
         auto* transform = registry.GetComponent<TransformComponent>(entity);
         if (!transform) continue;
@@ -131,6 +133,28 @@ void GizmoSystem::RenderColliders(
             color = Colors::Yellow;
 
         Draw(myBatch.get(), box, color);
+    }
+
+    if (standalone) for (const auto& [entity, collider] : standalone->data)
+    {
+        if (!registry.HasComponent<TransformComponent>(entity)) continue;
+        const auto& h = collider.halfExtents;
+        const auto& o = collider.localOffset;
+        const XMMATRIX matrix = XMMatrixScaling(h.x, h.y, h.z) *
+            XMMatrixTranslation(o.x, o.y, o.z) *
+            CrashOut::TransformSystem::GetWorldMatrix(registry, entity);
+        VertexPositionColor vertices[8];
+        const XMVECTOR color = collider.isSensor ? Colors::Yellow : Colors::Cyan;
+        for (int i = 0; i < 8; ++i)
+        {
+            XMStoreFloat3(&vertices[i].position, XMVector3TransformCoord(XMVectorSet(
+                i & 1 ? 1.f : -1.f, i & 2 ? 1.f : -1.f,
+                i & 4 ? 1.f : -1.f, 1.f), matrix));
+            XMStoreFloat4(&vertices[i].color, color);
+        }
+        for (int i = 0; i < 8; ++i)
+            for (int bit = 1; bit <= 4; bit <<= 1)
+                if (!(i & bit)) myBatch->DrawLine(vertices[i], vertices[i | bit]);
     }
 
     myBatch->End();

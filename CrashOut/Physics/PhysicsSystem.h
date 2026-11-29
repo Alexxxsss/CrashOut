@@ -4,6 +4,7 @@
 #include <vector>
 #include <unordered_map>
 #include <cstdint>
+#include <array>
 
 class Registry;
 struct TransformComponent;
@@ -44,6 +45,7 @@ public:
     }
 
     void EnsureBodies(Registry& registry);
+    void DestroyStandaloneBoxCollider(Entity entity);
 
     bool SetHorizontalVelocity(
         Registry& registry,
@@ -59,6 +61,16 @@ public:
     );
 
 private:
+    struct StandaloneBoxState
+    {
+        b3BodyId bodyId = b3_nullBodyId;
+        b3ShapeId shapeId = b3_nullShapeId;
+        bool ownsBody = false;
+        bool isSensor = false;
+        std::array<float, 16> geometry{};
+    };
+    std::unordered_map<Entity, StandaloneBoxState> m_StandaloneBoxes;
+    void EnsureStandaloneBoxes(Registry& registry);
     void SyncPhysicsToECS(Registry& registry);
     void SyncECSToPhysics(Registry& registry);
     b3WorldId m_worldId = b3_nullWorldId;

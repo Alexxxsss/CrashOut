@@ -32,10 +32,16 @@ namespace CrashOut
             {
                 myPhysics.DestroyBoxCollider(collider);
             });
+        myRegistry.SetOnRemove<StandaloneBoxColliderComponent>(
+            [this](Entity entity, StandaloneBoxColliderComponent&)
+            {
+                myPhysics.DestroyStandaloneBoxCollider(entity);
+            });
         myRegistry.SetOnRemove<TransformComponent>(
             [this](Entity entity, TransformComponent&)
             {
                 myRegistry.RemoveComponent<BoxColliderComponent>(entity);
+                myRegistry.RemoveComponent<StandaloneBoxColliderComponent>(entity);
             });
     }
 

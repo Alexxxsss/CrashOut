@@ -167,7 +167,8 @@ namespace PropertyDrawer
                 float max = 0.0f;
 
                 if constexpr (
-                    std::is_same_v<T, BoxColliderComponent>)
+                    std::is_same_v<T, BoxColliderComponent> ||
+                    std::is_same_v<T, StandaloneBoxColliderComponent>)
                 {
                     if (name == "halfExtents" ||
                         name == "density")

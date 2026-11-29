@@ -221,6 +221,8 @@ static const std::unordered_map<std::type_index, DrawFunction> componentDrawers 
 
 	{ typeid(BoxColliderComponent), DrawAutoComponent<BoxColliderComponent> },
 
+	{ typeid(StandaloneBoxColliderComponent), DrawAutoComponent<StandaloneBoxColliderComponent> },
+
 	{ typeid(PointLightComponent), DrawAutoComponent<PointLightComponent> },
 
 	{ typeid(DirectionalLightComponent), DrawAutoComponent<DirectionalLightComponent> },
@@ -233,6 +235,8 @@ static const std::unordered_map<std::type_index, DrawFunction> componentDrawers 
 
 Component::Component(std::type_index type) : myComponentType(type), myComponentName(type.name())
 {
+	if (type == typeid(StandaloneBoxColliderComponent))
+		myComponentName = "Box Collider (No Physics)";
 	if (myComponentName.rfind("struct ", 0) == 0)
 		myComponentName.erase(0, 7);
 }

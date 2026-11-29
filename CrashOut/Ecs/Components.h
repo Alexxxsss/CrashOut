@@ -95,6 +95,15 @@ struct BoxColliderComponent
     bool isInitialized = false;
 };
 
+// Collision geometry only. The physics system owns all runtime handles.
+// On a hierarchy with a physics body, this becomes an extra shape on that body.
+struct StandaloneBoxColliderComponent
+{
+    DirectX::XMFLOAT3 halfExtents = { 0.5f, 0.5f, 0.5f };
+    DirectX::XMFLOAT3 localOffset = { 0.0f, 0.0f, 0.0f };
+    bool isSensor = false;
+};
+
 struct RelationshipComponent
 {
     Entity parent = 0;

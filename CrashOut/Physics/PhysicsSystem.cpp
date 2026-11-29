@@ -1,6 +1,9 @@
 #include "PhysicsSystem.h"
 #include "../Ecs/Components.h"
 #include "../Ecs/Registry.h"
+#include "../Ecs/TransformSystem.h"
+#include <cmath>
+#include <memory>
 
 PhysicsSystem::PhysicsSystem()
 {
@@ -156,12 +159,10 @@ void PhysicsSystem::DestroyBoxCollider(BoxColliderComponent& collider)
 
 void PhysicsSystem::EnsureBodies(Registry& registry)
 {
+    if (!b3World_IsValid(m_worldId)) return;
     auto* pool = registry.GetPool<BoxColliderComponent>();
 
-    if (!pool)
-        return;
-
-    for (auto& [entity, collider] : pool->data)
+    if (pool) for (auto& [entity, collider] : pool->data)
     {
         auto* transform =
             registry.GetComponent<TransformComponent>(entity);
@@ -179,8 +180,295 @@ void PhysicsSystem::EnsureBodies(Registry& registry)
             m_ShapeOwners[b3StoreShapeId(collider.shapeId)] = entity;
         }
     }
+
+    EnsureStandaloneBoxes(registry);
 }
 
+namespace
+{
+    using namespace DirectX;
+
+    b3Quat ToPhysicsRotation(FXMVECTOR q)
+    {
+        XMFLOAT4 value;
+        XMStoreFloat4(&value, q);
+        return {{value.x, value.y, value.z}, value.w};
+    }
+
+    bool Near(float a, float b)
+    {
+        return std::abs(a - b) <= 0.00001f;
+    }
+
+    // Express the unit box in the owning body's local coordinates. Ordinary
+    // TRS boxes use the native box hull; a sheared hierarchy uses its 8 corners.
+    template<class Apply>
+    bool WithBoxHull(FXMMATRIX matrix, Apply apply)
+    {
+        XMVECTOR scale, rotation, position;
+        bool decomposed = XMMatrixDecompose(&scale, &rotation, &position, matrix);
+        if (decomposed)
+        {
+            // XMMatrixDecompose can accept mild shear. Only use the native box
+            // if recomposing really reproduces its three transformed axes.
+            rotation = XMQuaternionNormalize(rotation);
+            XMMATRIX rebuilt = XMMatrixScalingFromVector(scale) *
+                XMMatrixRotationQuaternion(rotation) * XMMatrixTranslationFromVector(position);
+            XMFLOAT4X4 a, b;
+            XMStoreFloat4x4(&a, matrix);
+            XMStoreFloat4x4(&b, rebuilt);
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c)
+                    decomposed &= Near(a.m[r][c], b.m[r][c]);
+        }
+        if (decomposed)
+        {
+            XMFLOAT3 s, p;
+            XMStoreFloat3(&s, scale);
+            XMStoreFloat3(&p, position);
+            auto hull = b3MakeTransformedBoxHull(
+                std::abs(s.x), std::abs(s.y), std::abs(s.z),
+                b3Transform{{p.x, p.y, p.z}, ToPhysicsRotation(rotation)});
+            return apply(&hull.base);
+        }
+
+        b3Vec3 points[8];
+        for (int i = 0; i < 8; ++i)
+        {
+            XMFLOAT3 p;
+            XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorSet(
+                i & 1 ? 1.f : -1.f, i & 2 ? 1.f : -1.f,
+                i & 4 ? 1.f : -1.f, 1.f), matrix));
+            points[i] = {p.x, p.y, p.z};
+        }
+        std::unique_ptr<b3HullData, decltype(&b3DestroyHull)> hull(
+            b3CreateHull(points, 8, 8), b3DestroyHull);
+        return hull && apply(hull.get());
+    }
+}
+
+void PhysicsSystem::DestroyStandaloneBoxCollider(Entity entity)
+{
+    auto it = m_StandaloneBoxes.find(entity);
+    if (it == m_StandaloneBoxes.end()) return;
+    auto& state = it->second;
+    if (b3StoreShapeId(state.shapeId) != b3StoreShapeId(b3_nullShapeId))
+        m_RetiredShapes.push_back(b3StoreShapeId(state.shapeId));
+
+    if (state.ownsBody && b3Body_IsValid(state.bodyId))
+        b3DestroyBody(state.bodyId);
+    else if (b3Shape_IsValid(state.shapeId))
+        b3DestroyShape(state.shapeId, true);
+
+    m_StandaloneBoxes.erase(it);
+}
+
+void PhysicsSystem::EnsureStandaloneBoxes(Registry& registry)
+{
+    using namespace DirectX;
+    using CrashOut::TransformSystem;
+
+    // Also support callers that use Registry directly without Scene callbacks.
+    for (auto it = m_StandaloneBoxes.begin(); it != m_StandaloneBoxes.end();)
+    {
+        Entity entity = it++->first;
+        if (!registry.HasComponent<StandaloneBoxColliderComponent>(entity) ||
+            !registry.HasComponent<TransformComponent>(entity))
+            DestroyStandaloneBoxCollider(entity);
+    }
+
+    auto* pool = registry.GetPool<StandaloneBoxColliderComponent>();
+    if (!pool) return;
+
+    for (const auto& [entity, collider] : pool->data)
+    {
+        if (!registry.HasComponent<TransformComponent>(entity)) continue;
+        const auto& h = collider.halfExtents;
+        if (!std::isfinite(h.x) || !std::isfinite(h.y) || !std::isfinite(h.z) ||
+            h.x <= 0 || h.y <= 0 || h.z <= 0)
+        {
+            DestroyStandaloneBoxCollider(entity);
+            continue;
+        }
+
+        // Find the nearest existing physics body (including our own entity).
+        // Keep the geometry in that body's frame so a falling parent carries
+        // the child shape without a separate body or self-collisions.
+        Entity owner = 0;
+        b3BodyId ownerBody = b3_nullBodyId;
+        XMMATRIX relative = XMMatrixIdentity();
+        std::unordered_set<Entity> visited;
+        bool hierarchyValid = true;
+        for (Entity current = entity; current != 0;
+             current = TransformSystem::GetParent(registry, current))
+        {
+            if (!visited.insert(current).second)
+                throw std::runtime_error("Hierarchy cycle");
+            const auto* t = registry.GetComponent<TransformComponent>(current);
+            if (!t)
+            {
+                hierarchyValid = false;
+                break;
+            }
+            const auto* body = registry.GetComponent<BoxColliderComponent>(current);
+            if (body && b3Body_IsValid(body->bodyId))
+            {
+                owner = current;
+                ownerBody = body->bodyId;
+                relative = relative * XMMatrixScaling(t->scale.x, t->scale.y, t->scale.z);
+                break;
+            }
+            relative = relative * t->GetLocalMatrix();
+        }
+
+        if (!hierarchyValid)
+        {
+            DestroyStandaloneBoxCollider(entity);
+            continue;
+        }
+
+        // Without an ancestor body use a static proxy driven by the ECS pose.
+        // No gravity, velocity, or physics-to-transform writeback is involved.
+        b3Pos position{};
+        b3Quat rotation{{0, 0, 0}, 1};
+        if (!owner)
+        {
+            XMFLOAT3 p;
+            XMStoreFloat3(&p, relative.r[3]);
+            position = {p.x, p.y, p.z};
+            auto q = TransformSystem::GetWorldRotation(registry, entity);
+            XMVECTOR orientation = XMLoadFloat4(&q);
+            rotation = ToPhysicsRotation(orientation);
+            relative.r[3] = XMVectorSet(0, 0, 0, 1);
+            relative = relative * XMMatrixRotationQuaternion(XMQuaternionConjugate(orientation));
+        }
+
+        XMMATRIX geometry = XMMatrixScaling(h.x, h.y, h.z) *
+            XMMatrixTranslation(collider.localOffset.x, collider.localOffset.y, collider.localOffset.z) * relative;
+        XMFLOAT4X4 values;
+        XMStoreFloat4x4(&values, geometry);
+        std::array<float, 16> key{};
+        bool valid = true;
+        for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c)
+        {
+            key[r * 4 + c] = values.m[r][c];
+            valid = valid && std::isfinite(values.m[r][c]);
+        }
+        const float determinant = XMVectorGetX(XMMatrixDeterminant(geometry));
+        if (!valid || !std::isfinite(determinant) || determinant == 0 ||
+            (!owner && (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+                !std::isfinite(rotation.v.x) || !std::isfinite(rotation.v.y) ||
+                !std::isfinite(rotation.v.z) || !std::isfinite(rotation.s))))
+        {
+            DestroyStandaloneBoxCollider(entity);
+            continue;
+        }
+
+        auto it = m_StandaloneBoxes.find(entity);
+        if (it != m_StandaloneBoxes.end())
+        {
+            const auto& state = it->second;
+            if (!b3Body_IsValid(state.bodyId) || !b3Shape_IsValid(state.shapeId) ||
+                state.ownsBody != (owner == 0) || state.isSensor != collider.isSensor ||
+                (owner && b3StoreBodyId(state.bodyId) != b3StoreBodyId(ownerBody)))
+            {
+                DestroyStandaloneBoxCollider(entity);
+                it = m_StandaloneBoxes.end();
+            }
+        }
+
+        if (it == m_StandaloneBoxes.end())
+        {
+            StandaloneBoxState state;
+            state.ownsBody = owner == 0;
+            state.bodyId = ownerBody;
+            state.isSensor = collider.isSensor;
+            if (state.ownsBody)
+            {
+                b3BodyDef def = b3DefaultBodyDef();
+                def.type = b3_staticBody;
+                def.position = position;
+                def.rotation = rotation;
+                state.bodyId = b3CreateBody(m_worldId, &def);
+            }
+            if (!b3Body_IsValid(state.bodyId)) continue;
+
+            b3ShapeDef def = b3DefaultShapeDef();
+            def.density = 0.0f; // No added mass, even on a dynamic parent.
+            def.baseMaterial.friction = 0.3f;
+            def.baseMaterial.restitution = 0.2f;
+            def.isSensor = collider.isSensor;
+            def.enableContactEvents = true;
+            def.enableSensorEvents = true;
+            def.invokeContactCreation = true;
+            if (!WithBoxHull(geometry, [&](const b3HullData* hull) {
+                state.shapeId = b3CreateHullShape(state.bodyId, &def, hull);
+                return b3Shape_IsValid(state.shapeId);
+            }))
+            {
+                if (state.ownsBody) b3DestroyBody(state.bodyId);
+                continue;
+            }
+            state.geometry = key;
+            m_ShapeOwners[b3StoreShapeId(state.shapeId)] = entity;
+            it = m_StandaloneBoxes.emplace(entity, state).first;
+        }
+        else
+        {
+            auto& state = it->second;
+            bool changed = false;
+            for (size_t i = 0; i < key.size(); ++i)
+                changed |= !Near(key[i], state.geometry[i]);
+            if (changed)
+            {
+                if (!WithBoxHull(geometry, [&](const b3HullData* hull) {
+                    b3Shape_SetHull(state.shapeId, hull);
+                    return true;
+                }))
+                {
+                    DestroyStandaloneBoxCollider(entity);
+                    continue;
+                }
+                state.geometry = key;
+            }
+        }
+
+        const auto& state = it->second;
+        if (state.ownsBody)
+        {
+            const auto p = b3Body_GetPosition(state.bodyId);
+            const auto q = b3Body_GetRotation(state.bodyId);
+            if (std::abs(p.x - position.x) > 0.00001 ||
+                std::abs(p.y - position.y) > 0.00001 ||
+                std::abs(p.z - position.z) > 0.00001 ||
+                !Near(q.v.x, rotation.v.x) || !Near(q.v.y, rotation.v.y) ||
+                !Near(q.v.z, rotation.v.z) || !Near(q.s, rotation.s))
+            {
+                // A static body can support sleeping dynamic bodies. Wake those
+                // contacts before teleporting it so they do not remain suspended.
+                const int capacity = b3Body_GetContactCapacity(state.bodyId);
+                if (capacity > 0)
+                {
+                    std::vector<b3ContactData> contacts(capacity);
+                    const int count = b3Body_GetContactData(state.bodyId, contacts.data(), capacity);
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const auto& contact = contacts[i];
+                        b3ShapeId other = b3StoreShapeId(contact.shapeIdA) == b3StoreShapeId(state.shapeId)
+                            ? contact.shapeIdB : contact.shapeIdA;
+                        if (b3Shape_IsValid(other))
+                        {
+                            b3BodyId otherBody = b3Shape_GetBody(other);
+                            if (b3Body_GetType(otherBody) == b3_dynamicBody)
+                                b3Body_SetAwake(otherBody, true);
+                        }
+                    }
+                }
+                b3Body_SetTransform(state.bodyId, position, rotation);
+            }
+        }
+    }
+}
 
 void PhysicsSystem::SyncPhysicsToECS(Registry& registry)
 {

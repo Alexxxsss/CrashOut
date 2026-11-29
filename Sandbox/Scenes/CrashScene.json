@@ -623,14 +623,14 @@
           ],
           "enabled": true,
           "inner_angle": 12.399999618530273,
-          "intensity": 0.699999988079071,
+          "intensity": 3.5,
           "outer_angle": 30.0,
           "range": 16.600000381469727
         },
         "Transform": {
           "position": [
             0.0,
-            5.5,
+            6.300000190734863,
             -3.700000047683716
           ],
           "rotation": [
@@ -680,6 +680,94 @@
       "entity_id": 15,
       "name": "Main Camera",
       "parent_id": 0
+    },
+    {
+      "components": {
+        "BoxCollider": {
+          "density": 1.0,
+          "friction": 0.30000001192092896,
+          "half_extents": [
+            1.0,
+            1.0,
+            0.5
+          ],
+          "is_sensor": false,
+          "is_static": false,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.20000000298023224
+        },
+        "Mesh": {
+          "asset_path": "Assets/Models/Basic.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            -7.800000190734863,
+            3.799999952316284,
+            -2.9000000953674316
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 16,
+      "name": "Player",
+      "parent_id": 0
+    },
+    {
+      "components": {
+        "Mesh": {
+          "asset_path": "Assets/Models/Cube.obj",
+          "cast_shadows": true
+        },
+        "StandaloneBoxCollider": {
+          "half_extents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "is_sensor": false,
+          "local_offset": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Transform": {
+          "position": [
+            -0.8999999761581421,
+            -1.2999999523162842,
+            0.0
+          ],
+          "rotation": [
+            -0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 17,
+      "name": "Other",
+      "parent_id": 16
     }
   ],
   "scene": "TemplateScene",

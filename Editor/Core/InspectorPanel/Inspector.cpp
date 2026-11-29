@@ -226,8 +226,18 @@ void Inspector::DrawAddComponent(
         DrawAddComponentItem<CameraComponent>(
             "Camera", registry, entity);
 
-        DrawAddComponentItem<BoxColliderComponent>(
-            "Box Collider", registry, entity);
+        if (scene.GetParent(entity) == 0)
+            DrawAddComponentItem<BoxColliderComponent>(
+                "Box Collider (Physics)", registry, entity);
+        else
+            ImGui::TextDisabled("Box Collider (Physics) - root only");
+
+        if (ImGui::MenuItem("Box Collider (No Physics)", nullptr, false,
+            !registry.HasComponent<StandaloneBoxColliderComponent>(entity)))
+        {
+            registry.AddComponent<StandaloneBoxColliderComponent>(entity);
+            SaveInspector(scene);
+        }
 
         DrawAddComponentItem<PointLightComponent>(
             "Point Light", registry, entity);

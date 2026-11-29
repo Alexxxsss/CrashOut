@@ -23,7 +23,13 @@ int main()
         CHECK(cameraId == 43);
         registry.AddComponent<CameraComponent>(cameraId);
         edit.SetPrimaryCamera(cameraId);
-        CHECK(edit.GetEntities().size() == 2);
+        auto childId = edit.CreateEntity("Child collider");
+        auto& childCollider = registry.AddComponent<StandaloneBoxColliderComponent>(childId);
+        childCollider.halfExtents = {1.0f, 2.0f, 3.0f};
+        childCollider.localOffset = {2.0f, 0.0f, 0.0f};
+        childCollider.isSensor = true;
+        CHECK(edit.SetParent(childId, id, false));
+        CHECK(edit.GetEntities().size() == 3);
         CHECK(edit.GetPrimaryCamera() == cameraId);
         Camera camera;
         CHECK(edit.BuildPrimaryCamera(camera, 1280, 720));
@@ -35,6 +41,9 @@ int main()
         runtime->GetPhysics().EnsureBodies(rr);
         auto body = rr.GetComponent<BoxColliderComponent>(id)->bodyId;
         CHECK(b3Body_IsValid(body));
+        CHECK(runtime->GetParent(childId) == id);
+        CHECK(rr.GetComponent<StandaloneBoxColliderComponent>(childId)->isSensor);
+        CHECK(b3Body_GetShapeCount(body) == 2);
         CHECK(!registry.GetComponent<BoxColliderComponent>(id)->isInitialized);
         for (int i = 0; i < 30; ++i)
             runtime->GetPhysics().UpdateTransforms(rr, 1.0f / 60.0f);
@@ -50,7 +59,17 @@ int main()
         CHECK(loaded->GetName() == "Test");
         CHECK(loaded->FindEntityByName("Box") == id);
         CHECK(loaded->GetPrimaryCamera() == cameraId);
-        CHECK(loaded->CreateEntity("New") == 44);
+        CHECK(loaded->GetParent(childId) == id);
+        auto* restored = loaded->GetRegistry().GetComponent<StandaloneBoxColliderComponent>(childId);
+        CHECK(restored && restored->isSensor);
+        CHECK(restored->halfExtents.y == 2.0f && restored->localOffset.x == 2.0f);
+        CHECK(loaded->CreateEntity("New") == 45);
+        const auto prefabPath = std::filesystem::current_path() / "CrashOutChildColliderPrefab.json";
+        CrashOut::SceneSerializer::SavePrefab(edit, childId, prefabPath);
+        Entity instance = CrashOut::SceneSerializer::InstantiatePrefab(*loaded, prefabPath, resources, id);
+        CHECK(loaded->GetParent(instance) == id);
+        CHECK(loaded->GetRegistry().GetComponent<StandaloneBoxColliderComponent>(instance)->isSensor);
+        std::filesystem::remove(prefabPath);
         std::filesystem::remove(path);
         std::cout << "PASS: scene round trip and runtime isolation\n";
         return 0;

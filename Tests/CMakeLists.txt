@@ -10,10 +10,13 @@ add_test(NAME ECS.RemoveCallbacks COMMAND CrashOutEcsTests callbacks)
 add_test(NAME Physics.DestroyEntity   COMMAND CrashOutPhysicsTests destroy-entity)
 add_test(NAME Physics.RemoveComponents COMMAND CrashOutPhysicsTests remove-components)
 add_test(NAME Physics.StressCreateDestroy COMMAND CrashOutPhysicsTests stress)
+add_test(NAME Physics.StandaloneChild COMMAND CrashOutPhysicsTests standalone-child)
+add_test(NAME Physics.CompoundChild COMMAND CrashOutPhysicsTests compound-child)
 
 set_tests_properties(
     ECS.CreateDestroy ECS.Components ECS.RemoveCallbacks
     Physics.DestroyEntity Physics.RemoveComponents Physics.StressCreateDestroy
+    Physics.StandaloneChild Physics.CompoundChild
     PROPERTIES TIMEOUT 30
 )
 

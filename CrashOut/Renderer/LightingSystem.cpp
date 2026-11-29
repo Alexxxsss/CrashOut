@@ -146,10 +146,16 @@ void LightingSystem::UpdateAndBind(Registry& registry)
                 continue;
 
             const XMFLOAT3 localDirection = Normalized(light.direction);
+
+            const auto worldRotation =
+                CrashOut::TransformSystem::GetWorldRotation(registry, entity);
+
             XMFLOAT3 worldDirection;
+
             XMStoreFloat3(&worldDirection, XMVector3Rotate(
                 XMLoadFloat3(&localDirection),
-                XMQuaternionNormalize(XMLoadFloat4(&transform->rotation))));
+                XMLoadFloat4(&worldRotation)));
+
             worldDirection = Normalized(worldDirection);
 
             const float inner = std::clamp(light.innerAngleDegrees, 0.1f, 89.0f);
@@ -170,9 +176,12 @@ void LightingSystem::UpdateAndBind(Registry& registry)
             };
 
 
-            auto rotation = CrashOut::TransformSystem::GetWorldRotation(registry, entity);
-            dst.directionInner = { rotation.x, rotation.y,
-                                   rotation.z, innerCos };
+            dst.directionInner = {
+            worldDirection.x,
+            worldDirection.y,
+            worldDirection.z,
+            innerCos
+            };
             dst.colorOuter = { light.color.x, light.color.y,
                                light.color.z, outerCos };
             dst.intensityPad = { (std::max)(0.0f, light.intensity), 0.0f, 0.0f, 0.0f };

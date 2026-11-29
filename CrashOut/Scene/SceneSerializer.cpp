@@ -140,6 +140,13 @@ namespace CrashOut
                 "Invalid collider material");
         }
 
+        void ValidateStandaloneCollider(const StandaloneBoxColliderComponent& c)
+        {
+            auto positive = [](float v) { return std::isfinite(v) && v > 0; };
+            Require(positive(c.halfExtents.x) && positive(c.halfExtents.y) &&
+                positive(c.halfExtents.z), "Invalid standalone collider size");
+        }
+
         Json Encode(const Scene& scene, const std::vector<Entity>* selection = nullptr)
         {
             const auto& registry = scene.GetRegistry();
@@ -185,6 +192,12 @@ namespace CrashOut
                         {"local_offset", Write3(b->localOffset)}, {"is_static", b->isStatic},
                         {"friction", b->friction}, {"restitution", b->restitution},
                         {"density", b->density}, {"is_sensor", b->isSensor}};
+                }
+                if (auto* b = registry.GetComponent<StandaloneBoxColliderComponent>(id))
+                {
+                    ValidateStandaloneCollider(*b);
+                    c["StandaloneBoxCollider"] = {{"half_extents", Write3(b->halfExtents)},
+                        {"local_offset", Write3(b->localOffset)}, {"is_sensor", b->isSensor}};
                 }
                 if (auto* l = registry.GetComponent<DirectionalLightComponent>(id))
                     c["DirectionalLight"] = {{"direction", Write3(l->direction)},
@@ -298,6 +311,14 @@ namespace CrashOut
                         b.isSensor = d.at("is_sensor").get<bool>();
                         ValidateCollider(b, t);
                         // Runtime body/shape IDs stay null. Never deserialize them.
+                    }
+                    else if (key == "StandaloneBoxCollider")
+                    {
+                        auto& b = registry.AddComponent<StandaloneBoxColliderComponent>(id);
+                        b.halfExtents = Read3(d.at("half_extents"));
+                        b.localOffset = Read3(d.at("local_offset"));
+                        b.isSensor = d.at("is_sensor").get<bool>();
+                        ValidateStandaloneCollider(b);
                     }
                     else if (key == "DirectionalLight")
                     {
@@ -514,6 +535,7 @@ namespace CrashOut
                 copy.operator() < PointLightComponent > ();
                 copy.operator() < SpotLightComponent > ();
                 copy.operator() < BoxColliderComponent > ();
+                copy.operator() < StandaloneBoxColliderComponent > ();
                 copy.operator() < ScriptComponent > ();
 
                 if (auto* camera =
