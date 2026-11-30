@@ -129,50 +129,7 @@ int EditorApp::Update()
 
 	ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
-	if (auto result = scriptBuildManager.Update();
-		result.has_value())
-	{
-		if (*result)
-		{
-			try
-			{
-				scriptModule.Reload(
-					CRASHOUT_SCRIPT_DLL
-				);
-
-				scriptBuildStatus =
-					"Scripts compiled and reloaded successfully!";
-			}
-			catch (const std::exception& e)
-			{
-				scriptBuildStatus =
-					std::string("Reload failed: ") +
-					e.what();
-			}
-		}
-		else
-		{
-			scriptBuildStatus =
-				"Compilation failed. Check ScriptBuild.log.";
-		}
-	}
-
-	if (!runtime.IsPlaying() &&
-		!scriptBuildManager.IsBuilding() &&
-		inspector.ConsumeBuildRequest())
-	{
-		try
-		{
-			scriptBuildManager.StartBuild();
-
-			scriptBuildStatus =
-				"Compiling new script...";
-		}
-		catch (const std::exception& e)
-		{
-			scriptBuildStatus = e.what();
-		}
-	}
+	gameBuildPanel.Update();
 
 	// Check whether the script build has finished.
 	if (auto result = scriptBuildManager.Update();
@@ -204,6 +161,7 @@ int EditorApp::Update()
 	// Check if the Inspector has requested a script build.
 	if (!runtime.IsPlaying() &&
 		!scriptBuildManager.IsBuilding() &&
+		!gameBuildPanel.IsBuilding() &&
 		inspector.ConsumeBuildRequest())
 	{
 		try
@@ -233,7 +191,7 @@ int EditorApp::Update()
 	if (!runtime.IsPlaying())
 	{
 		ImGui::BeginDisabled(
-			scriptBuildManager.IsBuilding()
+			scriptBuildManager.IsBuilding() || gameBuildPanel.IsBuilding()
 		);
 
 		if (ImGui::Button("Play"))
@@ -270,7 +228,7 @@ int EditorApp::Update()
 	// while playing or already compiling.
 	ImGui::BeginDisabled(
 		runtime.IsPlaying() ||
-		scriptBuildManager.IsBuilding()
+		scriptBuildManager.IsBuilding() || gameBuildPanel.IsBuilding()
 	);
 
 
@@ -313,6 +271,10 @@ int EditorApp::Update()
 
 	ImGui::EndDisabled();
 
+
+	ImGui::SameLine();
+	gameBuildPanel.Draw(editorWindow.GetHwnd(), *scene,
+		runtime.IsPlaying() || scriptBuildManager.IsBuilding());
 
 	// Display script build status.
 	ImGui::Separator();

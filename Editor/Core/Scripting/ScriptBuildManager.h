@@ -8,7 +8,10 @@ class ScriptBuildManager
 {
 public:
 
-    ScriptBuildManager() = default;
+    enum class Target { Scripts, Game };
+
+    explicit ScriptBuildManager(Target target = Target::Scripts)
+        : myTarget(target) {}
     ~ScriptBuildManager();
 
     ScriptBuildManager(const ScriptBuildManager&) = delete;
@@ -29,5 +32,6 @@ public:
 
 private:
 
+    Target myTarget;
     HANDLE myProcess = nullptr;
 };

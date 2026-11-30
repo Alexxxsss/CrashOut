@@ -43,3 +43,9 @@ add_custom_command(TARGET Sandbox POST_BUILD
 
     VERBATIM
 )
+
+
+# Standalone player used by the editor's Build window.
+add_executable(GameRuntime Runtime/GameRuntime.cpp)
+target_link_libraries(GameRuntime PRIVATE CrashOut)
+add_dependencies(GameRuntime GameScripts)

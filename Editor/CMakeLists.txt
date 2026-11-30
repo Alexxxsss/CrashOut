@@ -105,19 +105,27 @@ string(REPLACE "/" "\\" BUILD_DIR_NATIVE
     "${CMAKE_BINARY_DIR}"
 )
 
-# Generate the script compilation command.
+# Generate both compilation commands.
+foreach(BUILD_TARGET IN ITEMS GameScripts GameRuntime)
 file(GENERATE
-    OUTPUT "${CMAKE_BINARY_DIR}/BuildGameScripts-$<CONFIG>.cmd"
+    OUTPUT "${CMAKE_BINARY_DIR}/Build${BUILD_TARGET}-$<CONFIG>.cmd"
     CONTENT
 "@echo off
 call \"${VCVARS_NATIVE}\"
 if errorlevel 1 exit /b 1
 
-\"${CMAKE_NATIVE}\" --build \"${BUILD_DIR_NATIVE}\" --target GameScripts --config \"$<CONFIG>\"
+\"${CMAKE_NATIVE}\" --build \"${BUILD_DIR_NATIVE}\" --target ${BUILD_TARGET} --config \"$<CONFIG>\"
 
 exit /b %errorlevel%
 "
     NEWLINE_STYLE WIN32
+)
+endforeach()
+
+# List the executable and all CMake-known runtime DLLs for packaging.
+file(GENERATE
+    OUTPUT "${CMAKE_BINARY_DIR}/GameExportFiles-$<CONFIG>.txt"
+    CONTENT "$<TARGET_FILE:GameRuntime>\n$<TARGET_FILE:GameScripts>\n$<JOIN:$<TARGET_RUNTIME_DLLS:GameRuntime>,\n>\n$<JOIN:$<TARGET_RUNTIME_DLLS:GameScripts>,\n>\n"
 )
 
 
@@ -135,6 +143,9 @@ target_link_libraries(Editor PRIVATE
     ImGui
     Boost::pfr
     comdlg32
+    ole32
+    shell32
+    uuid
 )
 
 add_dependencies(Editor GameScripts)

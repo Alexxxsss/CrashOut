@@ -18,7 +18,7 @@ std::filesystem::path
 ScriptBuildManager::GetLogPath() const
 {
     return std::filesystem::path(CRASHOUT_BUILD_DIR)
-        / "ScriptBuild.log";
+        / (myTarget == Target::Game ? "GameBuild.log" : "ScriptBuild.log");
 }
 
 void ScriptBuildManager::StartBuild()
@@ -29,7 +29,8 @@ void ScriptBuildManager::StartBuild()
     auto buildScript =
         std::filesystem::path(CRASHOUT_BUILD_DIR) /
         (
-            std::wstring(L"BuildGameScripts-") +
+            std::wstring(myTarget == Target::Game
+                ? L"BuildGameRuntime-" : L"BuildGameScripts-") +
             CRASHOUT_BUILD_CONFIG +
             L".cmd"
             );

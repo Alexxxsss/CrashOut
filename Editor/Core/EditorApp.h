@@ -11,6 +11,7 @@
 #include "Scripting/ScriptRegistry.h"
 #include "Scripting/ScriptModule.h"
 #include "Scripting/ScriptBuildManager.h"
+#include "Build/GameBuildPanel.h"
 #include <string>
 class EditorApp
 {
@@ -64,6 +65,7 @@ private:
 	CrashOut::SceneRuntime runtime;
 
 	ScriptBuildManager scriptBuildManager;
+	GameBuildPanel gameBuildPanel;
 
 	std::string scriptBuildStatus = "Ready";
 };
