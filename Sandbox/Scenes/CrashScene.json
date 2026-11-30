@@ -410,7 +410,7 @@
         "Camera": {
           "far_plane": 100.0,
           "fov": 40.0,
-          "is_primary": false,
+          "is_primary": true,
           "near_plane": 0.009999999776482582
         },
         "Transform": {
@@ -494,7 +494,7 @@
         "Camera": {
           "far_plane": 100.0,
           "fov": 50.0,
-          "is_primary": true,
+          "is_primary": false,
           "near_plane": 0.009999999776482582
         },
         "Transform": {

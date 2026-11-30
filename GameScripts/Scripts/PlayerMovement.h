@@ -47,7 +47,6 @@ public:
         if (input->IsKeyDown('A'))
             x -= 1.0f;
 
-        // Prevent faster diagonal movement.
         float length = std::sqrt(x * x + z * z);
 
         if (length > 0.0f)
