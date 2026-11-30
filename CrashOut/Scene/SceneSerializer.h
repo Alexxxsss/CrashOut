@@ -23,6 +23,11 @@ namespace CrashOut
 
         static void SavePrefab(const Scene& scene, Entity root, const std::filesystem::path& path);
 
+        // In-memory prefab-format subtree snapshot for editor copy/paste.
+        static std::string CopySubtree(const Scene& scene, Entity root);
+        static Entity PasteSubtree(Scene& scene, const std::string& snapshot,
+            ResourceManager& resources, Entity parent = 0);
+
         static Entity InstantiatePrefab(Scene& scene, const std::filesystem::path& path, ResourceManager& resources, Entity parent = 0);
     };
 }

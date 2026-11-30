@@ -6,12 +6,13 @@
 
 
 class Inspector;
+class ResourceManager;
 class EditorDocument;
 
 class Hierarchy
 {
 public:
-	explicit Hierarchy(EditorDocument& document);
+	explicit Hierarchy(EditorDocument& document, ResourceManager& resources);
 	~Hierarchy() = default;
 
 
@@ -21,6 +22,12 @@ public:
 
 private:
 	EditorDocument& myDocument;
+    ResourceManager& myResources;
+    std::string myClipboard;
+    Entity myRenameEntity = 0;
+    Entity myLastSelection = 0;
+    bool myRevealSelection = false;
+    char myRenameBuffer[256]{};
 	void DrawEntityNode(CrashOut::Scene& scene, Entity entity, Entity& selectedEntity, Inspector& inspector);
 
 	Entity myPendingChild = 0;

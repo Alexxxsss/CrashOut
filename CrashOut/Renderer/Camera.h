@@ -32,6 +32,9 @@ public:
 	inline DirectX::XMMATRIX GetView() const { return myView; }
 
 	void Move(float x, float y, float z);
+    void FlyLook(float pitch, float yaw);
+    void MoveLocal(float right, float up, float forward);
+    void Frame(const DirectX::XMFLOAT3& target, float radius);
 
 private:
 	DirectX::XMFLOAT3 myPosition = { 0.0f, 0.0f, 0.0f };

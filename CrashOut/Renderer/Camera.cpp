@@ -2,6 +2,7 @@
 #include <Core/UtilityFunctions.h>
 #include <stdexcept>
 #include <cmath>
+#include <algorithm>
 
 
 
@@ -101,4 +102,35 @@ void Camera::Move(float x, float y, float z)
 	myPosition.z += z;
 
 	Rotate(0.0f, 0.0f);
+}
+
+void Camera::FlyLook(float pitch, float yaw)
+{
+    using namespace DirectX;
+    const XMVECTOR eye = XMMatrixInverse(nullptr, myView).r[3];
+    Rotate(pitch, yaw);
+    const XMVECTOR newEye = XMMatrixInverse(nullptr, myView).r[3];
+    XMFLOAT3 correction;
+    XMStoreFloat3(&correction, XMVectorSubtract(eye, newEye));
+    Move(correction.x, correction.y, correction.z);
+}
+
+void Camera::MoveLocal(float right, float up, float forward)
+{
+    using namespace DirectX;
+    const XMMATRIX inverse = XMMatrixInverse(nullptr, myView);
+    XMFLOAT3 delta;
+    XMStoreFloat3(&delta, XMVector3TransformNormal(XMVectorSet(right, up, forward, 0), inverse));
+    Move(delta.x, delta.y, delta.z);
+}
+
+void Camera::Frame(const DirectX::XMFLOAT3& target, float radius)
+{
+    using namespace DirectX;
+    const float vertical = XMConvertToRadians(myFieldOfViewDegrees) * 0.5f;
+    const float horizontal = std::atan(std::tan(vertical) * myAspectRatio);
+    const float distance = (std::max)(0.5f, radius * 1.2f / std::sin((std::min)(vertical, horizontal)));
+    myPosition = target;
+    Rotate(0, 0);
+    MoveLocal(0, 0, 8.0f - distance);
 }

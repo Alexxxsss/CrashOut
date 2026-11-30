@@ -69,6 +69,41 @@ int main()
         Entity instance = CrashOut::SceneSerializer::InstantiatePrefab(*loaded, prefabPath, resources, id);
         CHECK(loaded->GetParent(instance) == id);
         CHECK(loaded->GetRegistry().GetComponent<StandaloneBoxColliderComponent>(instance)->isSensor);
+        // A clipboard is a snapshot, not an entity reference. It survives deletion,
+        // remaps child IDs and never duplicates live physics handles or primary camera status.
+        const auto snapshot = CrashOut::SceneSerializer::CopySubtree(edit, id);
+        registry.GetComponent<TransformComponent>(id)->position.y = 99;
+        edit.DestroyEntity(id);
+        const Entity pasted = CrashOut::SceneSerializer::PasteSubtree(*loaded, snapshot, resources);
+        auto& lr = loaded->GetRegistry();
+        CHECK(pasted != id);
+        CHECK(lr.GetComponent<TransformComponent>(pasted)->position.y == 4);
+        CHECK(!lr.GetComponent<BoxColliderComponent>(pasted)->isInitialized);
+        const auto pastedChildren = loaded->GetChildren(pasted);
+        CHECK(pastedChildren.size() == 1 && pastedChildren.front() != childId);
+        CHECK(lr.GetComponent<StandaloneBoxColliderComponent>(pastedChildren.front())->isSensor);
+        const auto count = loaded->GetEntities().size();
+        bool rejected = false;
+        try { CrashOut::SceneSerializer::PasteSubtree(*loaded, snapshot, resources, cameraId); }
+        catch (const std::exception&) { rejected = true; }
+        CHECK(rejected && loaded->GetEntities().size() == count);
+        const Entity newCamera = CrashOut::SceneSerializer::PasteSubtree(*loaded,
+            CrashOut::SceneSerializer::CopySubtree(edit, cameraId), resources);
+        CHECK(!lr.GetComponent<CameraComponent>(newCamera)->primary);
+        CHECK(loaded->GetPrimaryCamera() == cameraId);
+
+        // Fly look rotates at the eye; local forward movement is along the view direction.
+        Camera editorCamera;
+        editorCamera.Init(1280,720);
+        using namespace DirectX;
+        const auto eyeBefore = XMMatrixInverse(nullptr,editorCamera.GetView()).r[3];
+        editorCamera.FlyLook(0.15f,0.5f);
+        const auto inverse = XMMatrixInverse(nullptr,editorCamera.GetView());
+        CHECK(XMVectorGetX(XMVector3Length(XMVectorSubtract(eyeBefore,inverse.r[3]))) < 0.001f);
+        editorCamera.MoveLocal(0,0,2);
+        const auto eyeAfter = XMMatrixInverse(nullptr,editorCamera.GetView()).r[3];
+        CHECK(XMVectorGetX(XMVector3Length(XMVectorSubtract(eyeAfter,
+            XMVectorMultiplyAdd(inverse.r[2],XMVectorReplicate(2.f),inverse.r[3])))) < 0.001f);
         std::filesystem::remove(prefabPath);
         std::filesystem::remove(path);
         std::cout << "PASS: scene round trip and runtime isolation\n";

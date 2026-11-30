@@ -118,6 +118,7 @@ bool EditorApp::CanEditAssets() const
 void EditorApp::HandleAssetRequest(const AssetBrowser::Request& request)
 {
     if (!CanEditAssets()) return;
+    sceneView.Finish(*scene, document);
     try
     {
         if (request.action == AssetBrowser::Action::Instantiate)
@@ -176,6 +177,7 @@ void EditorApp::HandleAssetRequest(const AssetBrowser::Request& request)
 void EditorApp::ReturnToScene()
 {
     if (!CanEditAssets() || !document.IsPrefab() || !previousScene) return;
+    sceneView.Finish(*scene, document);
     if (!document.Save(*scene)) return;
     scene = std::move(previousScene);
     document.path = std::move(previousScenePath);
@@ -277,6 +279,7 @@ int EditorApp::Update()
 		{
 			try
 			{
+                sceneView.Finish(*scene, document);
 				runtime.Start(
 					*scene,
 					resources,
@@ -303,15 +306,12 @@ int EditorApp::Update()
 	ImGui::SameLine();
 
 
-	// Disable script compilation and reloading
-	// while playing or already compiling.
 	ImGui::BeginDisabled(
 		runtime.IsPlaying() ||
 		scriptBuildManager.IsBuilding() || gameBuildPanel.IsBuilding()
 	);
 
 
-	// Build and automatically reload scripts.
 	if (ImGui::Button("Build & Reload Scripts"))
 	{
 		try
@@ -329,7 +329,6 @@ int EditorApp::Update()
 	ImGui::SameLine();
 
 
-	// Manually reload an already compiled DLL.
 	if (ImGui::Button("Reload Scripts"))
 	{
 		try
@@ -355,7 +354,6 @@ int EditorApp::Update()
 	gameBuildPanel.Draw(editorWindow.GetHwnd(), *scene, document.path,
 		document.IsPrefab() || runtime.IsPlaying() || scriptBuildManager.IsBuilding());
 
-	// Display script build status.
 	ImGui::Separator();
 
 	if (scriptBuildManager.IsBuilding())
@@ -391,9 +389,11 @@ int EditorApp::Update()
     if (auto request = assetBrowser.Draw(document.path, CanEditAssets(), document.IsPrefab()))
         HandleAssetRequest(*request);
 
-    if (CanEditAssets() && ImGui::GetIO().KeyCtrl &&
-        ImGui::IsKeyPressed(ImGuiKey_S, false))
+    if (CanEditAssets() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
+    {
+        sceneView.Finish(*scene, document);
         document.Save(*scene);
+    }
 
 	if (runtime.IsPlaying())
 	{
@@ -459,13 +459,12 @@ int EditorApp::Update()
 	///
 	/// Starting
 	///
-	ImGui::Begin("Scene");
-
-	
+	const bool sceneVisible = ImGui::Begin("Scene", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const bool sceneEditable = CanEditAssets() && !useGameCamera;
 
 	ImVec2 size = ImGui::GetContentRegionAvail();
 
-	if (size.x >= 1 && size.y >= 1)
+	if (sceneVisible && size.x >= 1 && size.y >= 1)
 	{
 		UINT width = static_cast<UINT>(size.x);
 		UINT height = static_cast<UINT>(size.y);
@@ -489,36 +488,19 @@ int EditorApp::Update()
 			activeScene.ambientIntensity
 		);
 
-		float speed = 5.0f;
-		float deltaTime = ImGui::GetIO().DeltaTime;
-
-		float movement = speed * deltaTime;
-
-
-		if (ImGui::IsWindowHovered() && !useGameCamera && !runtime.IsPlaying())
-		{
-			if (ImGui::IsWindowHovered() && !useGameCamera)
-			{
-				if (inputHandler->IsKeyDown('W'))
-					editorCamera.Move(0, 0, movement);
-
-				if (inputHandler->IsKeyDown('S'))
-					editorCamera.Move(0, 0, -movement);
-
-				if (inputHandler->IsKeyDown('A'))
-					editorCamera.Move(-movement, 0, 0);
-
-				if (inputHandler->IsKeyDown('D'))
-					editorCamera.Move(movement, 0, 0);
-
-				if (inputHandler->IsKeyDown('E'))
-					editorCamera.Move(0, movement, 0);
-
-				if (inputHandler->IsKeyDown('Q'))
-					editorCamera.Move(0, -movement, 0);
-			}
-		}
-		
+        // Submit the image first, then process its input and draw the overlay.
+        // ImGui samples the target later, after the 3D render below.
+        // An interactive item captures clicks rather than moving the dock window.
+        ImGui::InvisibleButton("##SceneViewport", size, ImGuiButtonFlags_MouseButtonLeft |
+            ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        const ImVec2 imageMin = ImGui::GetItemRectMin();
+        const ImVec2 imageMax = ImGui::GetItemRectMax();
+        ImGui::GetWindowDrawList()->AddImage((ImTextureID)(intptr_t)sceneTarget.GetSRV(), imageMin, imageMax);
+        if (sceneEditable)
+            sceneView.Update(*scene, editorCamera, document, selectedEntity,
+                imageMin, imageMax, ImGui::IsItemHovered());
+        else
+            sceneView.Finish(*scene, document);
 
 		renderSystem.Render(
 			activeScene.GetRegistry(),
@@ -529,7 +511,7 @@ int EditorApp::Update()
 			shadowSystem
 		);
 
-		if (useGizmos && !useGameCamera)
+		if (useGizmos && !useGameCamera && !runtime.IsPlaying())
 		{
 			auto& registry = scene->GetRegistry();
 			myGizmoSystem.RenderColliders(registry, editorCamera);
@@ -540,11 +522,9 @@ int EditorApp::Update()
 		context->OMSetRenderTargets(
 			1, &backBuffer, nullptr);
 
-		ImGui::Image(
-			(ImTextureID)(intptr_t)sceneTarget.GetSRV(),
-			size
-		);
 	}
+    else
+        sceneView.Finish(*scene, document);
 
 	ImGui::End();
 	///
@@ -584,6 +564,7 @@ int EditorApp::Update()
 
 void EditorApp::Shutdown()
 {
+    if (scene) sceneView.Finish(*scene, document);
 	runtime.Stop();
 
 	scriptModule.Unload();

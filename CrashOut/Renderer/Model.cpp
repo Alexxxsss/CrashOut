@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <tuple>
 #include <cmath>
+#include <utility>
 
 #define TINYOBJLOADER_IMPLEMENTATION
 #include "../External/tiny_obj_loader.h"
@@ -209,6 +210,14 @@ void Model::Create(const std::string& path)
     CreateVertexBuffer(vertices);
     CreateIndexBuffer(indices);
 
+    myPickPositions.clear();
+    myPickPositions.reserve(vertices.size());
+    for (const auto& v : vertices)
+        myPickPositions.emplace_back(v.position.x, v.position.y, v.position.z);
+    myPickIndices = std::move(indices);
+    DirectX::BoundingBox::CreateFromPoints(myBounds, myPickPositions.size(),
+        myPickPositions.data(), sizeof(DirectX::XMFLOAT3));
+
     std::cout << "Loaded model: " << path << "\n"
         << "Vertices: " << myVertexCount << "\n"
         << "Indices: " << myIndexCount << "\n"
@@ -290,4 +299,26 @@ void Model::Render()
     );
 
     context->DrawIndexed(myIndexCount, 0, 0);
+}
+
+
+bool Model::Raycast(DirectX::FXMVECTOR origin, DirectX::FXMVECTOR direction, float& distance) const
+{
+    using namespace DirectX;
+    float hit = 0.0f;
+    if (myPickIndices.empty() || !myBounds.Intersects(origin, direction, hit)) return false;
+    bool found = false;
+    for (size_t i = 0; i + 2 < myPickIndices.size(); i += 3)
+    {
+        if (TriangleTests::Intersects(origin, direction,
+            XMLoadFloat3(&myPickPositions[myPickIndices[i]]),
+            XMLoadFloat3(&myPickPositions[myPickIndices[i + 1]]),
+            XMLoadFloat3(&myPickPositions[myPickIndices[i + 2]]), hit) &&
+            (!found || hit < distance))
+        {
+            distance = hit;
+            found = true;
+        }
+    }
+    return found;
 }

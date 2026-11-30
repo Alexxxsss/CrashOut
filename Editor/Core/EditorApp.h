@@ -14,6 +14,7 @@
 #include "Build/GameBuildPanel.h"
 #include "EditorDocument.h"
 #include "AssetBrowser.h"
+#include "SceneViewControls.h"
 #include <string>
 class EditorApp
 {
@@ -42,7 +43,8 @@ private:
 	Camera gameCamera;
 	EditorDocument document;
 	Inspector inspector{ resources, document };
-	Hierarchy hierarchy{ document };
+	Hierarchy hierarchy{ document, resources };
+    SceneViewControls sceneView;
 	AssetBrowser assetBrowser;
 	RenderSystem renderSystem;
 	LightingSystem lightingSystem;

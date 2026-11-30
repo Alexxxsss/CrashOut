@@ -424,6 +424,11 @@ namespace CrashOut
         Entity root,
         const std::filesystem::path& path)
     {
+        WriteJsonFile(Json::parse(CopySubtree(scene, root)), path);
+    }
+
+    std::string SceneSerializer::CopySubtree(const Scene& scene, Entity root)
+    {
         auto entities = scene.GetSubtree(root);
 
         Require(
@@ -449,10 +454,13 @@ namespace CrashOut
             }
         }
 
-        WriteJsonFile(data, path);
+        return data.dump();
     }
 
 
+
+    static std::unique_ptr<Scene> DecodePrefab(const Json& data, ResourceManager& resources, Entity& root);
+    static Entity InstantiateSubtree(Scene& scene, const Scene& source, Entity oldRoot, Entity parent);
 
     std::unique_ptr<Scene> SceneSerializer::LoadPrefab(
         const std::filesystem::path& path, ResourceManager& resources, Entity& root)
@@ -464,7 +472,12 @@ namespace CrashOut
                 "Cannot open prefab");
 
         Json data = Json::parse(file);
+        return DecodePrefab(data, resources, root);
+    }
 
+    // Both files and clipboard snapshots use the same validated decoder.
+    std::unique_ptr<Scene> DecodePrefab(const Json& data, ResourceManager& resources, Entity& root)
+    {
         const Entity oldRoot =
             ReadId(data.at("prefab_root"));
 
@@ -493,7 +506,19 @@ namespace CrashOut
     {
         Entity oldRoot = 0;
         auto source = LoadPrefab(path, resources, oldRoot);
+        return InstantiateSubtree(scene, *source, oldRoot, parent);
+    }
 
+    Entity SceneSerializer::PasteSubtree(Scene& scene, const std::string& snapshot,
+        ResourceManager& resources, Entity parent)
+    {
+        Entity root = 0;
+        auto source = DecodePrefab(Json::parse(snapshot), resources, root);
+        return InstantiateSubtree(scene, *source, root, parent);
+    }
+
+    static Entity InstantiateSubtree(Scene& scene, const Scene& source, Entity oldRoot, Entity parent)
+    {
         if (parent != 0)
         {
             Require(
@@ -501,13 +526,13 @@ namespace CrashOut
                 "Invalid destination parent");
         }
 
-        const auto& src = source->GetRegistry();
+        const auto& src = source.GetRegistry();
         auto& dst = scene.GetRegistry();
 
         std::unordered_map<Entity, Entity> idMap;
         std::vector<Entity> created;
 
-        auto oldEntities = source->GetEntities();
+        auto oldEntities = source.GetEntities();
 
         idMap.reserve(oldEntities.size());
         created.reserve(oldEntities.size());
@@ -566,7 +591,7 @@ namespace CrashOut
             for (Entity oldId : oldEntities)
             {
                 Entity oldParent =
-                    source->GetParent(oldId);
+                    source.GetParent(oldId);
 
                 Entity newId = idMap.at(oldId);
 

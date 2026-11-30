@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <DirectXCollision.h>
 #include <wrl/client.h>
 #include <string>
 #include <vector>
@@ -62,6 +63,9 @@ public:
 
 	void Create(const std::string& path);
 	void Render();
+    // Local-space ray; direction must be normalized. Returns nearest triangle hit.
+    bool Raycast(DirectX::FXMVECTOR origin, DirectX::FXMVECTOR direction, float& distance) const;
+    DirectX::BoundingBox GetBounds() const { return myBounds; }
 
 	Model(const Model&) = delete;
 	Model& operator=(const Model&) = delete;
@@ -72,6 +76,10 @@ private:
 
 	Microsoft::WRL::ComPtr<ID3D11Buffer> myIndexBuffer;
 	Microsoft::WRL::ComPtr<ID3D11Buffer> myVertexBuffer;
+
+    std::vector<DirectX::XMFLOAT3> myPickPositions;
+    std::vector<uint32_t> myPickIndices;
+    DirectX::BoundingBox myBounds{};
 
 	uint32_t myIndexCount = 0;
 	uint32_t myVertexCount = 0;
