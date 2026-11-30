@@ -1,5 +1,4 @@
 #include "GameBuildPanel.h"
-#include "EditorScenePath.h"
 #include "Scene/SceneSerializer.h"
 #include "imgui.h"
 
@@ -230,7 +229,7 @@ namespace
     }
 }
 
-void GameBuildPanel::RefreshScenes()
+void GameBuildPanel::RefreshScenes(const fs::path& scenePath)
 {
     myScenes.clear();
     for (const auto& entry : fs::directory_iterator(SceneFolder))
@@ -241,20 +240,20 @@ void GameBuildPanel::RefreshScenes()
     std::sort(myScenes.begin(), myScenes.end());
     if (std::find(myScenes.begin(), myScenes.end(), myStartScene) == myScenes.end())
     {
-        myStartScene = EditorScenePath().filename();
+        myStartScene = scenePath.filename();
         if (std::find(myScenes.begin(), myScenes.end(), myStartScene) == myScenes.end())
             myStartScene = myScenes.empty() ? fs::path{} : myScenes.front();
     }
 }
 
-void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, bool unavailable)
+void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, const fs::path& scenePath, bool unavailable)
 {
     ImGui::BeginDisabled(unavailable);
     if (ImGui::Button("Build"))
     {
         if (!IsBuilding())
         {
-            try { RefreshScenes(); }
+            try { RefreshScenes(scenePath); }
             catch (const std::exception& e) { myStatus = e.what(); }
         }
         ImGui::OpenPopup("Build Project");
@@ -334,7 +333,7 @@ void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, bool unavail
                 if (!myIconPath.empty()) ReadIcon(myIconPath);
                 if (!fs::is_regular_file(SceneFolder / myStartScene))
                     throw std::runtime_error("Start scene no longer exists.");
-                CrashOut::SceneSerializer::Save(scene, EditorScenePath());
+                CrashOut::SceneSerializer::Save(scene, scenePath);
                 myBuilder.StartBuild();
                 myStatus = "Compiling game...";
             }

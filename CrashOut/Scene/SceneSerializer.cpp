@@ -454,11 +454,8 @@ namespace CrashOut
 
 
 
-    Entity SceneSerializer::InstantiatePrefab(
-        Scene& scene,
-        const std::filesystem::path& path,
-        ResourceManager& resources,
-        Entity parent)
+    std::unique_ptr<Scene> SceneSerializer::LoadPrefab(
+        const std::filesystem::path& path, ResourceManager& resources, Entity& root)
     {
         std::ifstream file(path, std::ios::binary);
 
@@ -468,7 +465,7 @@ namespace CrashOut
 
         Json data = Json::parse(file);
 
-        Entity oldRoot =
+        const Entity oldRoot =
             ReadId(data.at("prefab_root"));
 
         // Reuse the scene decoder.
@@ -483,6 +480,19 @@ namespace CrashOut
         Require(
             roots.size() == 1 && roots[0] == oldRoot,
             "Prefab must have exactly one root");
+
+        root = oldRoot;
+        return source;
+    }
+
+    Entity SceneSerializer::InstantiatePrefab(
+        Scene& scene,
+        const std::filesystem::path& path,
+        ResourceManager& resources,
+        Entity parent)
+    {
+        Entity oldRoot = 0;
+        auto source = LoadPrefab(path, resources, oldRoot);
 
         if (parent != 0)
         {

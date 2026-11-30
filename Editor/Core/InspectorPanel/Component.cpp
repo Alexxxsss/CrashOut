@@ -7,10 +7,10 @@
 #include <iostream>
 #include <random>
 #include <CrashOut/Scene/SceneSerializer.h>
-#include <CrashOut/Core/AssetPath.h>
 #include <CrashOut/Scene/Scene.h>
 #include <tuple>
 #include "Inspector.h"
+#include "EditorScenePath.h"
 #include "PropertyDrawer.h"
 #include <unordered_map>
 #include <commdlg.h>
@@ -25,13 +25,11 @@ static std::optional<std::string> OpenFileDialog(bool isModel, const std::string
 
 	wchar_t filename[32768] = {};
 
-	auto initialDir = CrashOut::AssetPath(
-		fs::u8path(currentPath)
-	).parent_path();
+	auto initialDir = (EditorProjectRoot() / fs::u8path(currentPath)).parent_path();
 
 	if (currentPath.empty() || !fs::is_directory(initialDir))
 	{
-		initialDir = CrashOut::AssetPath(L"Assets");
+		initialDir = EditorProjectRoot() / L"Assets";
 	}
 
 	std::wstring directory = initialDir.wstring();
@@ -70,7 +68,7 @@ static std::optional<std::string> OpenFileDialog(bool isModel, const std::string
 
 	auto relativePath = fs::relative(
 		fs::path(filename),
-		CrashOut::AssetPath(L"Assets")
+		EditorProjectRoot() / L"Assets"
 	);
 
 	if (relativePath.empty() ||
@@ -249,11 +247,9 @@ void Component::Init(std::type_index aComponentType)
 
 void Component::Update(Entity& entityId, CrashOut::Scene& scene, Inspector& aInspector)
 {
-	aInspector.LoadInspectorComponents(scene, entityId);
 
 	auto& registry = scene.GetRegistry();
 
-	ImGui::Begin("Inspector");
 
 	ImGui::PushID(static_cast<int>(entityId));
 	ImGui::PushID(myComponentType.name());
@@ -303,7 +299,6 @@ void Component::Update(Entity& entityId, CrashOut::Scene& scene, Inspector& aIns
 	ImGui::Dummy(ImVec2(0.0f, 20.0f));
 
 
-	ImGui::End();
 
 }
 

@@ -1,5 +1,4 @@
 #include "Scene.h"
-#include "Core/AssetPath.h"
 #include "Resources/ResourceManager.h"
 #include "Renderer/Camera.h"
 #include <filesystem>
@@ -111,7 +110,7 @@ namespace CrashOut
         MeshComponent mesh;
         mesh.assetPath = relative;
         mesh.castShadows = castShadows;
-        mesh.model = resources.LoadModel(AssetPath(std::filesystem::u8path(relative)).string());
+        mesh.model = resources.LoadModel(resources.ResolveAssetPath(std::filesystem::u8path(relative)).string());
         if (auto* old = myRegistry.GetComponent<MeshComponent>(entity))
             *old = std::move(mesh);
         else myRegistry.AddComponent<MeshComponent>(entity, std::move(mesh));
@@ -124,7 +123,7 @@ namespace CrashOut
         auto relative = NormalizeAssetPath(texturePath);
         MaterialComponent material;
         material.texturePath = relative;
-        auto texture = resources.LoadTexture(AssetPath(std::filesystem::u8path(relative)).wstring());
+        auto texture = resources.LoadTexture(resources.ResolveAssetPath(std::filesystem::u8path(relative)).wstring());
         material.material = resources.CreateMaterial("SceneTexture:" + relative, texture);
         if (auto* old = myRegistry.GetComponent<MaterialComponent>(entity))
             *old = std::move(material);

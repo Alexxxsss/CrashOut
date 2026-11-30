@@ -20,6 +20,7 @@
 #include "EditorScenePath.h"
 #include "Scripting/ScriptBuildManager.h"
 #include <string>
+#include <cwctype>
 
 int EditorApp::Init()
 {
@@ -68,8 +69,9 @@ int EditorApp::Init()
 		CrashOut::AssetPath(L"Shaders/Pixel.hlsl")
 	);
 
+    resources.SetAssetRoot(EditorProjectRoot());
 	defaultTexture = resources.LoadTexture(
-		CrashOut::AssetPath(
+		resources.ResolveAssetPath(
 			L"Assets/Textures/PrototypeTexture.png"
 		).wstring()
 	);
@@ -79,7 +81,7 @@ int EditorApp::Init()
 	);
 
 	scene = CrashOut::SceneSerializer::Load(
-		EditorScenePath(),
+		document.path,
 		resources
 	);
 
@@ -105,6 +107,83 @@ int EditorApp::Init()
 
 
 	return 0;
+}
+
+bool EditorApp::CanEditAssets() const
+{
+    return !runtime.IsPlaying() && !scriptBuildManager.IsBuilding() &&
+        !gameBuildPanel.IsBuilding();
+}
+
+void EditorApp::HandleAssetRequest(const AssetBrowser::Request& request)
+{
+    if (!CanEditAssets()) return;
+    try
+    {
+        if (request.action == AssetBrowser::Action::Instantiate)
+        {
+            if (document.IsPrefab()) return;
+            selectedEntity = CrashOut::SceneSerializer::InstantiatePrefab(
+                *scene, request.path, resources);
+            document.Save(*scene);
+            return;
+        }
+        if (request.path == document.path) return;
+        auto nextPath = request.path;
+        auto extension = nextPath.extension().wstring();
+        for (auto& c : extension) c = static_cast<wchar_t>(std::towlower(c));
+        const bool prefab = extension == L".prefab";
+        Entity root = 0;
+        // Decode before replacing anything, so a failed load keeps the current document open.
+        auto next = prefab
+            ? CrashOut::SceneSerializer::LoadPrefab(nextPath, resources, root)
+            : CrashOut::SceneSerializer::Load(nextPath, resources);
+        if (!document.Save(*scene)) return;
+
+        if (prefab && !document.IsPrefab())
+        {
+            previousScenePath = document.path;
+            previousSelection = selectedEntity;
+            previousGameCamera = useGameCamera;
+            previousEditorCamera = editorCamera;
+            previousScene = std::move(scene);
+        }
+        else if (!prefab)
+        {
+            previousScene.reset();
+            previousScenePath.clear();
+        }
+        scene = std::move(next);
+        document.path = std::move(nextPath);
+        document.prefabRoot = root;
+        selectedEntity = root;
+        useGameCamera = false;
+        editorCamera = Camera{};
+        editorCamera.Init(myScreenWidth, myScreenHeight);
+        if (prefab)
+        {
+            const auto* transform = scene->GetRegistry().GetComponent<TransformComponent>(root);
+            editorCamera.Move(transform->position.x, transform->position.y, transform->position.z);
+        }
+        document.status = "Opened: " + EditorPathText(document.path.filename());
+    }
+    catch (const std::exception& e)
+    {
+        document.status = std::string("Asset error: ") + e.what();
+    }
+}
+
+void EditorApp::ReturnToScene()
+{
+    if (!CanEditAssets() || !document.IsPrefab() || !previousScene) return;
+    if (!document.Save(*scene)) return;
+    scene = std::move(previousScene);
+    document.path = std::move(previousScenePath);
+    document.prefabRoot = 0;
+    selectedEntity = previousSelection;
+    useGameCamera = previousGameCamera;
+    editorCamera = previousEditorCamera;
+    document.status = "Returned to: " + EditorPathText(document.path.filename());
 }
 
 int EditorApp::Update()
@@ -191,7 +270,7 @@ int EditorApp::Update()
 	if (!runtime.IsPlaying())
 	{
 		ImGui::BeginDisabled(
-			scriptBuildManager.IsBuilding() || gameBuildPanel.IsBuilding()
+			document.IsPrefab() || scriptBuildManager.IsBuilding() || gameBuildPanel.IsBuilding()
 		);
 
 		if (ImGui::Button("Play"))
@@ -273,8 +352,8 @@ int EditorApp::Update()
 
 
 	ImGui::SameLine();
-	gameBuildPanel.Draw(editorWindow.GetHwnd(), *scene,
-		runtime.IsPlaying() || scriptBuildManager.IsBuilding());
+	gameBuildPanel.Draw(editorWindow.GetHwnd(), *scene, document.path,
+		document.IsPrefab() || runtime.IsPlaying() || scriptBuildManager.IsBuilding());
 
 	// Display script build status.
 	ImGui::Separator();
@@ -294,11 +373,27 @@ int EditorApp::Update()
 		);
 	}
 
+    ImGui::Separator();
+    ImGui::Text("%s: %s", document.IsPrefab() ? "Prefab Mode" : "Scene",
+        EditorPathText(document.path.filename()).c_str());
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!CanEditAssets());
+    if (ImGui::Button("Save")) document.Save(*scene);
+    if (document.IsPrefab())
+    {
+        ImGui::SameLine();
+        if (ImGui::Button("Save & Back to Scene")) ReturnToScene();
+    }
+    ImGui::EndDisabled();
+    ImGui::TextWrapped("%s", document.status.c_str());
 	ImGui::End();
 
+    if (auto request = assetBrowser.Draw(document.path, CanEditAssets(), document.IsPrefab()))
+        HandleAssetRequest(*request);
 
-	auto& activeScene = runtime.IsPlaying() ? runtime.GetScene() : *scene;
-
+    if (CanEditAssets() && ImGui::GetIO().KeyCtrl &&
+        ImGui::IsKeyPressed(ImGuiKey_S, false))
+        document.Save(*scene);
 
 	if (runtime.IsPlaying())
 	{
@@ -318,6 +413,8 @@ int EditorApp::Update()
 
 
 
+
+    auto& activeScene = runtime.IsPlaying() ? runtime.GetScene() : *scene;
 
 	if (!runtime.IsPlaying())
 	{
@@ -359,20 +456,6 @@ int EditorApp::Update()
 
 
 
-	ImGui::Begin("Assets");
-	ImGui::Text("Properties go here");
-	ImGui::End();
-
-	if (ImGui::GetIO().KeyCtrl &&
-		ImGui::IsKeyPressed(ImGuiKey_S, false))
-	{
-		CrashOut::SceneSerializer::Save(
-			*scene,
-			EditorScenePath()
-		);
-		std::cout << "SAVED! \n";
-	}
-	
 	///
 	/// Starting
 	///

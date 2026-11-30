@@ -8,9 +8,9 @@
 #include <CrashOut/Core/AssetPath.h>
 #include <CrashOut/Scene/Scene.h>
 #include "../InspectorPanel/Inspector.h"
-#include "EditorScenePath.h"
+#include "EditorDocument.h"
 
-Hierarchy::Hierarchy()
+Hierarchy::Hierarchy(EditorDocument& document) : myDocument(document)
 {
 
 }
@@ -45,6 +45,8 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity& selectedEntity, Inspector
         if (ImGui::Button("Create"))
         {
             selectedEntity = scene.CreateEntity(entityName);
+            if (myDocument.IsPrefab())
+                scene.SetParent(selectedEntity, myDocument.prefabRoot, false);
             inspector.LoadInspectorComponents(scene, selectedEntity);
 
             ImGui::CloseCurrentPopup();
@@ -65,16 +67,24 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity& selectedEntity, Inspector
     ///
     /// THIS IS FOR DELETING
     ///
+    const bool canDelete = registry.HasEntity(selectedEntity) &&
+        (!myDocument.IsPrefab() || selectedEntity != myDocument.prefabRoot);
+    ImGui::BeginDisabled(!canDelete);
     if (ImGui::Button("Del"))
     {
         ImGui::OpenPopup("Delete Entity");
     }
+    ImGui::EndDisabled();
 
     if (ImGui::BeginPopupModal("Delete Entity", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        ImGui::Text(registry.GetComponent<NameComponent>(selectedEntity)->name.data());
+        const auto* name = registry.GetComponent<NameComponent>(selectedEntity);
+        if (!canDelete || !name)
+            ImGui::CloseCurrentPopup();
+        else
+            ImGui::TextUnformatted(name->name.c_str());
 
-        if (ImGui::Button("Delete"))
+        if (ImGui::Button("Delete") && canDelete)
         {
             scene.DestroyEntity(selectedEntity);
             ImGui::CloseCurrentPopup();
@@ -98,8 +108,7 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity& selectedEntity, Inspector
     ///
     /// THIS IS FOR UNPARENTING
     ///
-    ImGui::Button(
-        "Unparent");
+    ImGui::Button(myDocument.IsPrefab() ? "Move to Prefab Root" : "Unparent");
 
     if (ImGui::BeginDragDropTarget())
     {
@@ -111,7 +120,7 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity& selectedEntity, Inspector
                 myPendingChild =
                     *static_cast<const Entity*>(payload->Data);
 
-                myPendingParent = 0;
+                myPendingParent = myDocument.prefabRoot;
             }
         }
 
@@ -139,7 +148,8 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity& selectedEntity, Inspector
 
     if (myPendingChild != 0)
     {
-        if (scene.SetParent(
+        if ((!myDocument.IsPrefab() || myPendingChild != myDocument.prefabRoot) &&
+            scene.SetParent(
             myPendingChild,
             myPendingParent,
             true))
@@ -162,25 +172,8 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity& selectedEntity, Inspector
 
 bool Hierarchy::SaveHierarchy(CrashOut::Scene& scene)
 {
-	try
-	{
-		CrashOut::SceneSerializer::Save(
-			scene,
-			EditorScenePath()
-		);
-		std::cout << "SAVED! \n";
-		return true;
-	}
-	catch(const std::exception& e)
-	{
-		std::cout << "Could not save the scene! : " << e.what()<<"\n";
-		return false;
-	}
+    return myDocument.Save(scene);
 }
-
-
-
-
 
 void Hierarchy::DrawEntityNode(CrashOut::Scene& scene, Entity entity, Entity& selectedEntity, Inspector& inspector)
 {

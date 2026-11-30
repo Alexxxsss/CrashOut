@@ -61,7 +61,8 @@
         }
       },
       "entity_id": 1,
-      "name": "Player"
+      "name": "Player",
+      "parent_id": 0
     },
     {
       "components": {
@@ -109,7 +110,8 @@
         }
       },
       "entity_id": 2,
-      "name": "Cube"
+      "name": "Cube",
+      "parent_id": 0
     },
     {
       "components": {
@@ -157,7 +159,8 @@
         }
       },
       "entity_id": 3,
-      "name": "Floor"
+      "name": "Floor",
+      "parent_id": 0
     },
     {
       "components": {
@@ -205,7 +208,8 @@
         }
       },
       "entity_id": 4,
-      "name": "Grid Cube 0-0"
+      "name": "Grid Cube 0-0",
+      "parent_id": 0
     },
     {
       "components": {
@@ -253,7 +257,8 @@
         }
       },
       "entity_id": 5,
-      "name": "Grid Cube 0-1"
+      "name": "Grid Cube 0-1",
+      "parent_id": 0
     },
     {
       "components": {
@@ -311,7 +316,8 @@
         }
       },
       "entity_id": 6,
-      "name": "Grid Cube 0-2"
+      "name": "Grid Cube 0-2",
+      "parent_id": 0
     },
     {
       "components": {
@@ -359,7 +365,8 @@
         }
       },
       "entity_id": 7,
-      "name": "Grid Cube 0-3"
+      "name": "Grid Cube 0-3",
+      "parent_id": 0
     },
     {
       "components": {
@@ -407,7 +414,8 @@
         }
       },
       "entity_id": 8,
-      "name": "Grid Cube 0-4"
+      "name": "Grid Cube 0-4",
+      "parent_id": 0
     },
     {
       "components": {
@@ -455,7 +463,8 @@
         }
       },
       "entity_id": 9,
-      "name": "Grid Cube 0-5"
+      "name": "Grid Cube 0-5",
+      "parent_id": 0
     },
     {
       "components": {
@@ -503,7 +512,8 @@
         }
       },
       "entity_id": 10,
-      "name": "Grid Cube 0-6"
+      "name": "Grid Cube 0-6",
+      "parent_id": 0
     },
     {
       "components": {
@@ -551,7 +561,8 @@
         }
       },
       "entity_id": 11,
-      "name": "Grid Cube 0-7"
+      "name": "Grid Cube 0-7",
+      "parent_id": 0
     },
     {
       "components": {
@@ -599,7 +610,8 @@
         }
       },
       "entity_id": 12,
-      "name": "Grid Cube 0-8"
+      "name": "Grid Cube 0-8",
+      "parent_id": 0
     },
     {
       "components": {
@@ -647,7 +659,8 @@
         }
       },
       "entity_id": 13,
-      "name": "Grid Cube 0-9"
+      "name": "Grid Cube 0-9",
+      "parent_id": 0
     },
     {
       "components": {
@@ -695,7 +708,8 @@
         }
       },
       "entity_id": 14,
-      "name": "Grid Cube 1-0"
+      "name": "Grid Cube 1-0",
+      "parent_id": 0
     },
     {
       "components": {
@@ -743,7 +757,8 @@
         }
       },
       "entity_id": 15,
-      "name": "Grid Cube 1-1"
+      "name": "Grid Cube 1-1",
+      "parent_id": 0
     },
     {
       "components": {
@@ -791,7 +806,8 @@
         }
       },
       "entity_id": 16,
-      "name": "Grid Cube 1-2"
+      "name": "Grid Cube 1-2",
+      "parent_id": 0
     },
     {
       "components": {
@@ -839,7 +855,8 @@
         }
       },
       "entity_id": 17,
-      "name": "Grid Cube 1-3"
+      "name": "Grid Cube 1-3",
+      "parent_id": 0
     },
     {
       "components": {
@@ -887,7 +904,8 @@
         }
       },
       "entity_id": 18,
-      "name": "Grid Cube 1-4"
+      "name": "Grid Cube 1-4",
+      "parent_id": 0
     },
     {
       "components": {
@@ -935,7 +953,8 @@
         }
       },
       "entity_id": 19,
-      "name": "Grid Cube 1-5"
+      "name": "Grid Cube 1-5",
+      "parent_id": 0
     },
     {
       "components": {
@@ -983,7 +1002,8 @@
         }
       },
       "entity_id": 20,
-      "name": "Grid Cube 1-6"
+      "name": "Grid Cube 1-6",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1031,7 +1051,8 @@
         }
       },
       "entity_id": 21,
-      "name": "Grid Cube 1-7"
+      "name": "Grid Cube 1-7",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1079,7 +1100,8 @@
         }
       },
       "entity_id": 22,
-      "name": "Grid Cube 1-8"
+      "name": "Grid Cube 1-8",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1127,7 +1149,8 @@
         }
       },
       "entity_id": 23,
-      "name": "Grid Cube 1-9"
+      "name": "Grid Cube 1-9",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1175,7 +1198,8 @@
         }
       },
       "entity_id": 24,
-      "name": "Grid Cube 2-0"
+      "name": "Grid Cube 2-0",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1223,7 +1247,8 @@
         }
       },
       "entity_id": 25,
-      "name": "Grid Cube 2-1"
+      "name": "Grid Cube 2-1",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1271,7 +1296,8 @@
         }
       },
       "entity_id": 26,
-      "name": "Grid Cube 2-2"
+      "name": "Grid Cube 2-2",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1319,7 +1345,8 @@
         }
       },
       "entity_id": 27,
-      "name": "Grid Cube 2-3"
+      "name": "Grid Cube 2-3",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1367,7 +1394,8 @@
         }
       },
       "entity_id": 28,
-      "name": "Grid Cube 2-4"
+      "name": "Grid Cube 2-4",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1415,7 +1443,8 @@
         }
       },
       "entity_id": 29,
-      "name": "Grid Cube 2-5"
+      "name": "Grid Cube 2-5",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1463,7 +1492,8 @@
         }
       },
       "entity_id": 30,
-      "name": "Grid Cube 2-6"
+      "name": "Grid Cube 2-6",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1511,7 +1541,8 @@
         }
       },
       "entity_id": 31,
-      "name": "Grid Cube 2-7"
+      "name": "Grid Cube 2-7",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1559,7 +1590,8 @@
         }
       },
       "entity_id": 32,
-      "name": "Grid Cube 2-8"
+      "name": "Grid Cube 2-8",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1607,7 +1639,8 @@
         }
       },
       "entity_id": 33,
-      "name": "Grid Cube 2-9"
+      "name": "Grid Cube 2-9",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1655,7 +1688,8 @@
         }
       },
       "entity_id": 34,
-      "name": "Grid Cube 3-0"
+      "name": "Grid Cube 3-0",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1703,7 +1737,8 @@
         }
       },
       "entity_id": 35,
-      "name": "Grid Cube 3-1"
+      "name": "Grid Cube 3-1",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1751,7 +1786,8 @@
         }
       },
       "entity_id": 36,
-      "name": "Grid Cube 3-2"
+      "name": "Grid Cube 3-2",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1799,7 +1835,8 @@
         }
       },
       "entity_id": 37,
-      "name": "Grid Cube 3-3"
+      "name": "Grid Cube 3-3",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1847,7 +1884,8 @@
         }
       },
       "entity_id": 38,
-      "name": "Grid Cube 3-4"
+      "name": "Grid Cube 3-4",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1895,7 +1933,8 @@
         }
       },
       "entity_id": 39,
-      "name": "Grid Cube 3-5"
+      "name": "Grid Cube 3-5",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1943,7 +1982,8 @@
         }
       },
       "entity_id": 40,
-      "name": "Grid Cube 3-6"
+      "name": "Grid Cube 3-6",
+      "parent_id": 0
     },
     {
       "components": {
@@ -1991,7 +2031,8 @@
         }
       },
       "entity_id": 41,
-      "name": "Grid Cube 3-7"
+      "name": "Grid Cube 3-7",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2039,7 +2080,8 @@
         }
       },
       "entity_id": 42,
-      "name": "Grid Cube 3-8"
+      "name": "Grid Cube 3-8",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2087,7 +2129,8 @@
         }
       },
       "entity_id": 43,
-      "name": "Grid Cube 3-9"
+      "name": "Grid Cube 3-9",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2135,7 +2178,8 @@
         }
       },
       "entity_id": 44,
-      "name": "Grid Cube 4-0"
+      "name": "Grid Cube 4-0",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2183,7 +2227,8 @@
         }
       },
       "entity_id": 45,
-      "name": "Grid Cube 4-1"
+      "name": "Grid Cube 4-1",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2231,7 +2276,8 @@
         }
       },
       "entity_id": 46,
-      "name": "Grid Cube 4-2"
+      "name": "Grid Cube 4-2",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2279,7 +2325,8 @@
         }
       },
       "entity_id": 47,
-      "name": "Grid Cube 4-3"
+      "name": "Grid Cube 4-3",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2327,7 +2374,8 @@
         }
       },
       "entity_id": 48,
-      "name": "Grid Cube 4-4"
+      "name": "Grid Cube 4-4",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2375,7 +2423,8 @@
         }
       },
       "entity_id": 49,
-      "name": "Grid Cube 4-5"
+      "name": "Grid Cube 4-5",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2423,7 +2472,8 @@
         }
       },
       "entity_id": 50,
-      "name": "Grid Cube 4-6"
+      "name": "Grid Cube 4-6",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2471,7 +2521,8 @@
         }
       },
       "entity_id": 51,
-      "name": "Grid Cube 4-7"
+      "name": "Grid Cube 4-7",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2519,7 +2570,8 @@
         }
       },
       "entity_id": 52,
-      "name": "Grid Cube 4-8"
+      "name": "Grid Cube 4-8",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2567,7 +2619,8 @@
         }
       },
       "entity_id": 53,
-      "name": "Grid Cube 4-9"
+      "name": "Grid Cube 4-9",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2615,7 +2668,8 @@
         }
       },
       "entity_id": 54,
-      "name": "Grid Cube 5-0"
+      "name": "Grid Cube 5-0",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2663,7 +2717,8 @@
         }
       },
       "entity_id": 55,
-      "name": "Grid Cube 5-1"
+      "name": "Grid Cube 5-1",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2711,7 +2766,8 @@
         }
       },
       "entity_id": 56,
-      "name": "Grid Cube 5-2"
+      "name": "Grid Cube 5-2",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2759,7 +2815,8 @@
         }
       },
       "entity_id": 57,
-      "name": "Grid Cube 5-3"
+      "name": "Grid Cube 5-3",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2807,7 +2864,8 @@
         }
       },
       "entity_id": 58,
-      "name": "Grid Cube 5-4"
+      "name": "Grid Cube 5-4",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2855,7 +2913,8 @@
         }
       },
       "entity_id": 59,
-      "name": "Grid Cube 5-5"
+      "name": "Grid Cube 5-5",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2903,7 +2962,8 @@
         }
       },
       "entity_id": 60,
-      "name": "Grid Cube 5-6"
+      "name": "Grid Cube 5-6",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2951,7 +3011,8 @@
         }
       },
       "entity_id": 61,
-      "name": "Grid Cube 5-7"
+      "name": "Grid Cube 5-7",
+      "parent_id": 0
     },
     {
       "components": {
@@ -2999,7 +3060,8 @@
         }
       },
       "entity_id": 62,
-      "name": "Grid Cube 5-8"
+      "name": "Grid Cube 5-8",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3047,7 +3109,8 @@
         }
       },
       "entity_id": 63,
-      "name": "Grid Cube 5-9"
+      "name": "Grid Cube 5-9",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3095,7 +3158,8 @@
         }
       },
       "entity_id": 64,
-      "name": "Grid Cube 6-0"
+      "name": "Grid Cube 6-0",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3143,7 +3207,8 @@
         }
       },
       "entity_id": 65,
-      "name": "Grid Cube 6-1"
+      "name": "Grid Cube 6-1",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3191,7 +3256,8 @@
         }
       },
       "entity_id": 66,
-      "name": "Grid Cube 6-2"
+      "name": "Grid Cube 6-2",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3239,7 +3305,8 @@
         }
       },
       "entity_id": 67,
-      "name": "Grid Cube 6-3"
+      "name": "Grid Cube 6-3",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3287,7 +3354,8 @@
         }
       },
       "entity_id": 68,
-      "name": "Grid Cube 6-4"
+      "name": "Grid Cube 6-4",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3335,7 +3403,8 @@
         }
       },
       "entity_id": 69,
-      "name": "Grid Cube 6-5"
+      "name": "Grid Cube 6-5",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3383,7 +3452,8 @@
         }
       },
       "entity_id": 70,
-      "name": "Grid Cube 6-6"
+      "name": "Grid Cube 6-6",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3431,7 +3501,8 @@
         }
       },
       "entity_id": 71,
-      "name": "Grid Cube 6-7"
+      "name": "Grid Cube 6-7",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3479,7 +3550,8 @@
         }
       },
       "entity_id": 72,
-      "name": "Grid Cube 6-8"
+      "name": "Grid Cube 6-8",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3527,7 +3599,8 @@
         }
       },
       "entity_id": 73,
-      "name": "Grid Cube 6-9"
+      "name": "Grid Cube 6-9",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3575,7 +3648,8 @@
         }
       },
       "entity_id": 74,
-      "name": "Grid Cube 7-0"
+      "name": "Grid Cube 7-0",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3623,7 +3697,8 @@
         }
       },
       "entity_id": 75,
-      "name": "Grid Cube 7-1"
+      "name": "Grid Cube 7-1",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3671,7 +3746,8 @@
         }
       },
       "entity_id": 76,
-      "name": "Grid Cube 7-2"
+      "name": "Grid Cube 7-2",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3719,7 +3795,8 @@
         }
       },
       "entity_id": 77,
-      "name": "Grid Cube 7-3"
+      "name": "Grid Cube 7-3",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3767,7 +3844,8 @@
         }
       },
       "entity_id": 78,
-      "name": "Grid Cube 7-4"
+      "name": "Grid Cube 7-4",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3815,7 +3893,8 @@
         }
       },
       "entity_id": 79,
-      "name": "Grid Cube 7-5"
+      "name": "Grid Cube 7-5",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3863,7 +3942,8 @@
         }
       },
       "entity_id": 80,
-      "name": "Grid Cube 7-6"
+      "name": "Grid Cube 7-6",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3911,7 +3991,8 @@
         }
       },
       "entity_id": 81,
-      "name": "Grid Cube 7-7"
+      "name": "Grid Cube 7-7",
+      "parent_id": 0
     },
     {
       "components": {
@@ -3959,7 +4040,8 @@
         }
       },
       "entity_id": 82,
-      "name": "Grid Cube 7-8"
+      "name": "Grid Cube 7-8",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4007,7 +4089,8 @@
         }
       },
       "entity_id": 83,
-      "name": "Grid Cube 7-9"
+      "name": "Grid Cube 7-9",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4055,7 +4138,8 @@
         }
       },
       "entity_id": 84,
-      "name": "Grid Cube 8-0"
+      "name": "Grid Cube 8-0",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4103,7 +4187,8 @@
         }
       },
       "entity_id": 85,
-      "name": "Grid Cube 8-1"
+      "name": "Grid Cube 8-1",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4151,7 +4236,8 @@
         }
       },
       "entity_id": 86,
-      "name": "Grid Cube 8-2"
+      "name": "Grid Cube 8-2",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4199,7 +4285,8 @@
         }
       },
       "entity_id": 87,
-      "name": "Grid Cube 8-3"
+      "name": "Grid Cube 8-3",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4247,7 +4334,8 @@
         }
       },
       "entity_id": 88,
-      "name": "Grid Cube 8-4"
+      "name": "Grid Cube 8-4",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4295,7 +4383,8 @@
         }
       },
       "entity_id": 89,
-      "name": "Grid Cube 8-5"
+      "name": "Grid Cube 8-5",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4343,7 +4432,8 @@
         }
       },
       "entity_id": 90,
-      "name": "Grid Cube 8-6"
+      "name": "Grid Cube 8-6",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4391,7 +4481,8 @@
         }
       },
       "entity_id": 91,
-      "name": "Grid Cube 8-7"
+      "name": "Grid Cube 8-7",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4439,7 +4530,8 @@
         }
       },
       "entity_id": 92,
-      "name": "Grid Cube 8-8"
+      "name": "Grid Cube 8-8",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4487,7 +4579,8 @@
         }
       },
       "entity_id": 93,
-      "name": "Grid Cube 8-9"
+      "name": "Grid Cube 8-9",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4535,7 +4628,8 @@
         }
       },
       "entity_id": 94,
-      "name": "Grid Cube 9-0"
+      "name": "Grid Cube 9-0",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4583,7 +4677,8 @@
         }
       },
       "entity_id": 95,
-      "name": "Grid Cube 9-1"
+      "name": "Grid Cube 9-1",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4631,7 +4726,8 @@
         }
       },
       "entity_id": 96,
-      "name": "Grid Cube 9-2"
+      "name": "Grid Cube 9-2",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4679,7 +4775,8 @@
         }
       },
       "entity_id": 97,
-      "name": "Grid Cube 9-3"
+      "name": "Grid Cube 9-3",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4727,7 +4824,8 @@
         }
       },
       "entity_id": 98,
-      "name": "Grid Cube 9-4"
+      "name": "Grid Cube 9-4",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4775,7 +4873,8 @@
         }
       },
       "entity_id": 99,
-      "name": "Grid Cube 9-5"
+      "name": "Grid Cube 9-5",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4823,7 +4922,8 @@
         }
       },
       "entity_id": 100,
-      "name": "Grid Cube 9-6"
+      "name": "Grid Cube 9-6",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4871,7 +4971,8 @@
         }
       },
       "entity_id": 101,
-      "name": "Grid Cube 9-7"
+      "name": "Grid Cube 9-7",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4919,7 +5020,8 @@
         }
       },
       "entity_id": 102,
-      "name": "Grid Cube 9-8"
+      "name": "Grid Cube 9-8",
+      "parent_id": 0
     },
     {
       "components": {
@@ -4967,7 +5069,8 @@
         }
       },
       "entity_id": 103,
-      "name": "Grid Cube 9-9"
+      "name": "Grid Cube 9-9",
+      "parent_id": 0
     },
     {
       "components": {
@@ -5006,7 +5109,8 @@
         }
       },
       "entity_id": 104,
-      "name": "Sun"
+      "name": "Sun",
+      "parent_id": 0
     },
     {
       "components": {
@@ -5040,7 +5144,8 @@
         }
       },
       "entity_id": 105,
-      "name": "Orange Lamp"
+      "name": "Orange Lamp",
+      "parent_id": 0
     },
     {
       "components": {
@@ -5081,7 +5186,8 @@
         }
       },
       "entity_id": 106,
-      "name": "Blue Spotlight"
+      "name": "Blue Spotlight",
+      "parent_id": 0
     },
     {
       "components": {
@@ -5111,7 +5217,8 @@
         }
       },
       "entity_id": 107,
-      "name": "Main Camera"
+      "name": "Main Camera",
+      "parent_id": 0
     },
     {
       "components": {
@@ -5139,7 +5246,8 @@
         }
       },
       "entity_id": 108,
-      "name": "A Cube"
+      "name": "A Cube",
+      "parent_id": 0
     }
   ],
   "scene": "MainLevel",

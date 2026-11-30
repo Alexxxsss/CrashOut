@@ -1,4 +1,5 @@
 #include "ResourceManager.h"
+#include "Core/AssetPath.h"
 
 #include "../Renderer/Renderer.h"
 #include "../Renderer/Model.h"
@@ -12,6 +13,17 @@
 ResourceManager::ResourceManager(Renderer& aRenderer)
     : myRenderer(aRenderer)
 {
+}
+
+void ResourceManager::SetAssetRoot(const std::filesystem::path& root)
+{
+    myAssetRoot = root;
+}
+
+std::filesystem::path ResourceManager::ResolveAssetPath(const std::filesystem::path& relative) const
+{
+    return myAssetRoot.empty() ? CrashOut::AssetPath(relative)
+        : (myAssetRoot / relative).lexically_normal();
 }
 
 std::shared_ptr<Model> ResourceManager::LoadModel(

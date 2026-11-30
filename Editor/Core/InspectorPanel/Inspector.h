@@ -8,10 +8,12 @@
 #include "Scripting/ScriptRegistry.h"
 #include <string>
 
+class EditorDocument;
+
 class Inspector
 {
 public:
-	explicit Inspector(ResourceManager& resources);
+	Inspector(ResourceManager& resources, EditorDocument& document);
 
 	ResourceManager& GetResources()
 	{
@@ -47,6 +49,7 @@ private:
 
 	bool myBuildRequested = false;
 	ResourceManager& myResources;
+	EditorDocument& myDocument;
 	std::vector<Component> allComponents;
 	
 };

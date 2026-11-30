@@ -17,6 +17,10 @@ namespace CrashOut
             ResourceManager& resources);
 
 
+        // Load an isolated, editable prefab and return its preserved root ID.
+        static std::unique_ptr<Scene> LoadPrefab(const std::filesystem::path& path,
+            ResourceManager& resources, Entity& root);
+
         static void SavePrefab(const Scene& scene, Entity root, const std::filesystem::path& path);
 
         static Entity InstantiatePrefab(Scene& scene, const std::filesystem::path& path, ResourceManager& resources, Entity parent = 0);

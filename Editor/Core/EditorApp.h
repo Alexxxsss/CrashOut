@@ -12,6 +12,8 @@
 #include "Scripting/ScriptModule.h"
 #include "Scripting/ScriptBuildManager.h"
 #include "Build/GameBuildPanel.h"
+#include "EditorDocument.h"
+#include "AssetBrowser.h"
 #include <string>
 class EditorApp
 {
@@ -38,8 +40,10 @@ private:
 	ResourceManager resources{ renderer };
 	Camera editorCamera;
 	Camera gameCamera;
-	Inspector inspector{ resources };
-	Hierarchy hierarchy;
+	EditorDocument document;
+	Inspector inspector{ resources, document };
+	Hierarchy hierarchy{ document };
+	AssetBrowser assetBrowser;
 	RenderSystem renderSystem;
 	LightingSystem lightingSystem;
 	ShadowSystem shadowSystem;
@@ -49,6 +53,15 @@ private:
 	std::shared_ptr<Material> defaultMaterial;
 	std::shared_ptr<Shader> shader;
 	std::unique_ptr<CrashOut::Scene> scene;
+    std::unique_ptr<CrashOut::Scene> previousScene;
+    std::filesystem::path previousScenePath;
+    Entity previousSelection = 0;
+    bool previousGameCamera = false;
+    Camera previousEditorCamera;
+
+    bool CanEditAssets() const;
+    void HandleAssetRequest(const AssetBrowser::Request& request);
+    void ReturnToScene();
 	ID3D11Device* device;
 	ID3D11DeviceContext* context;
 	IDXGISwapChain* swapChain;

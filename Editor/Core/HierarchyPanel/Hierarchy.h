@@ -6,11 +6,12 @@
 
 
 class Inspector;
+class EditorDocument;
 
 class Hierarchy
 {
 public:
-	Hierarchy();
+	explicit Hierarchy(EditorDocument& document);
 	~Hierarchy() = default;
 
 
@@ -19,7 +20,7 @@ public:
 	bool SaveHierarchy(CrashOut::Scene& scene);
 
 private:
-	CrashOut::SceneSerializer ss;
+	EditorDocument& myDocument;
 	void DrawEntityNode(CrashOut::Scene& scene, Entity entity, Entity& selectedEntity, Inspector& inspector);
 
 	Entity myPendingChild = 0;

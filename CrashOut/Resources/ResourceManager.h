@@ -42,8 +42,13 @@ public:
 
     std::size_t CollectUnused();
 
+    // Editor uses the source project; standalone games keep executable-relative assets.
+    void SetAssetRoot(const std::filesystem::path& root);
+    std::filesystem::path ResolveAssetPath(const std::filesystem::path& relative) const;
+
 private:
     Renderer& myRenderer;
+    std::filesystem::path myAssetRoot;
 
     std::unordered_map<
         std::string,

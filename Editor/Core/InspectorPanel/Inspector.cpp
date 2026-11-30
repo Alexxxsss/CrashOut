@@ -8,7 +8,7 @@
 #include <CrashOut/Core/AssetPath.h>
 #include "Scripting/ScriptComponent.h"
 #include "PropertyDrawer.h"
-#include "EditorScenePath.h"
+#include "EditorDocument.h"
 #include "Scripting/ScriptGenerator.h"
 #include <commdlg.h>
 #include <filesystem>
@@ -108,7 +108,8 @@ void DrawScriptField(
 }
 
 
-Inspector::Inspector(ResourceManager& resources) : myResources(resources)
+Inspector::Inspector(ResourceManager& resources, EditorDocument& document)
+    : myResources(resources), myDocument(document)
 {
 }
 void Inspector::Init()
@@ -149,10 +150,8 @@ void Inspector::Update(CrashOut::Scene& scene, Entity& selectedEntity, const Cra
             selectedEntity,
             scriptRegistry
         );
-        DrawPrefab(
-            scene,
-            selectedEntity
-        );
+        if (!myDocument.IsPrefab())
+            DrawPrefab(scene, selectedEntity);
     }
 
     ImGui::End();
@@ -178,24 +177,8 @@ void Inspector::LoadInspectorComponents(CrashOut::Scene& scene, Entity& selected
 
 bool Inspector::SaveInspector(CrashOut::Scene& scene)
 {
-	try
-	{
-		CrashOut::SceneSerializer::Save(
-			scene,
-            EditorScenePath()
-		);
-		std::cout << "SAVED! \n";
-		return true;
-	}
-	catch (const std::exception& e)
-	{
-		std::cout << "Could not save the scene! : " << e.what() << "\n";
-		return false;
-	}
+    return myDocument.Save(scene);
 }
-
-
-
 
 void Inspector::DrawAddComponent(
     CrashOut::Scene& scene,
@@ -574,15 +557,11 @@ void Inspector::DrawPrefab(
             fs::path runtimePath =
                 CrashOut::AssetPath(assetPath);
 
-            fs::create_directories(
-                runtimePath.parent_path()
-            );
-
-            fs::copy_file(
-                *path,
-                runtimePath,
-                fs::copy_options::overwrite_existing
-            );
+            if (!fs::exists(runtimePath) || !fs::equivalent(*path, runtimePath))
+            {
+                fs::create_directories(runtimePath.parent_path());
+                fs::copy_file(*path, runtimePath, fs::copy_options::overwrite_existing);
+            }
 
             auto utf8 = assetPath.generic_u8string();
 
