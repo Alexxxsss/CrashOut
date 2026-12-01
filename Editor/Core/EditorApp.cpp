@@ -261,15 +261,6 @@ int EditorApp::Update()
 
 	// Toolbar.
 	ImGui::Begin("Toolbar");
-    if (ImGui::Button("Project Settings")) projectSettingsPanel.Open();
-    ImGui::SameLine();
-
-	ImGui::Checkbox("Game Camera", &useGameCamera);
-	ImGui::SameLine();
-
-	ImGui::Checkbox("Gizmos", &useGizmos);
-	ImGui::SameLine();
-
 
 	// Play / Stop.
 	if (!runtime.IsPlaying())
@@ -282,7 +273,7 @@ int EditorApp::Update()
 		{
 			try
 			{
-                sceneView.Finish(*scene, document);
+				sceneView.Finish(*scene, document);
 				runtime.Start(
 					*scene,
 					resources,
@@ -307,6 +298,14 @@ int EditorApp::Update()
 	}
 
 	ImGui::SameLine();
+	ImGui::Checkbox("Game Camera", &useGameCamera);
+	ImGui::SameLine();
+
+	ImGui::Checkbox("Gizmos", &useGizmos);
+	ImGui::SameLine();
+
+
+	
 
 
 	ImGui::BeginDisabled(
@@ -349,6 +348,9 @@ int EditorApp::Update()
 			std::cerr << scriptBuildStatus << '\n';
 		}
 	}
+	ImGui::SameLine();
+
+	if (ImGui::Button("Project Settings")) projectSettingsPanel.Open();
 
 	ImGui::EndDisabled();
 
