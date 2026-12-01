@@ -37,7 +37,7 @@
         "Transform": {
           "position": [
             0.0,
-            -0.6286376714706421,
+            -0.9436674118041992,
             -3.0523550510406494
           ],
           "rotation": [
@@ -519,6 +519,41 @@
       "entity_id": 17,
       "name": "Camera",
       "parent_id": 16
+    },
+    {
+      "components": {
+        "AudioSource": {
+          "asset_path": "Assets/Sound/BasicSound.wav",
+          "loop": false,
+          "max_distance": 25.0,
+          "pan": -0.0,
+          "pitch": 1.0,
+          "play_on_awake": true,
+          "spatial_3d": false,
+          "volume": 0.10000000149011612
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 18,
+      "name": "Sound",
+      "parent_id": 0
     }
   ],
   "scene": "TemplateScene",

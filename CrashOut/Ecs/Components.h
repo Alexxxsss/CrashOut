@@ -4,7 +4,10 @@
 #include <box3d/box3d.h>
 #include <memory>
 #include <string>
+#include <cmath>
 #include "Registry.h"
+
+namespace CrashOut { class AudioSystem; }
 
 class Material;
 class Model;
@@ -28,6 +31,51 @@ struct TransformComponent
     DirectX::XMFLOAT4 rotation = { 0.0f, 0.0f, 0.0f, 1.0f };
     DirectX::XMFLOAT3 scale = { 1.0f, 1.0f, 1.0f };
 
+    // Euler helpers are local-space degrees (X=pitch, Y=yaw, Z=roll).
+    // The quaternion remains the authoritative rotation for physics and rendering.
+    void SetRotationDegrees(float x, float y, float z)
+    {
+        using namespace DirectX;
+        XMStoreFloat4(&rotation, XMQuaternionNormalize(
+            XMQuaternionRotationRollPitchYaw(
+                XMConvertToRadians(x), XMConvertToRadians(y), XMConvertToRadians(z))));
+    }
+
+    void SetRotationDegrees(const DirectX::XMFLOAT3& degrees)
+    {
+        SetRotationDegrees(degrees.x, degrees.y, degrees.z);
+    }
+
+    DirectX::XMFLOAT3 GetRotationDegrees() const
+    {
+        using namespace DirectX;
+        XMFLOAT4X4 m;
+        XMStoreFloat4x4(&m, XMMatrixRotationQuaternion(
+            XMQuaternionNormalize(XMLoadFloat4(&rotation))));
+        const float cosPitch = std::hypot(m._31, m._33);
+        const float pitch = std::atan2(-m._32, cosPitch);
+        // At gimbal lock, choose roll=0 and recover the combined yaw.
+        const float yaw = cosPitch > 1e-6f
+            ? std::atan2(m._31, m._33) : std::atan2(-m._13, m._11);
+        const float roll = cosPitch > 1e-6f ? std::atan2(m._12, m._22) : 0.0f;
+        return { XMConvertToDegrees(pitch), XMConvertToDegrees(yaw), XMConvertToDegrees(roll) };
+    }
+
+    // Compose an incremental rotation around the object's local axes.
+    void RotateDegrees(float x, float y, float z)
+    {
+        using namespace DirectX;
+        auto delta = XMQuaternionRotationRollPitchYaw(
+            XMConvertToRadians(x), XMConvertToRadians(y), XMConvertToRadians(z));
+        XMStoreFloat4(&rotation, XMQuaternionNormalize(
+            XMQuaternionMultiply(delta, XMLoadFloat4(&rotation))));
+    }
+
+    void RotateDegrees(const DirectX::XMFLOAT3& degrees)
+    {
+        RotateDegrees(degrees.x, degrees.y, degrees.z);
+    }
+
     DirectX::XMMATRIX GetLocalMatrix() const
     {
         using namespace DirectX;
@@ -36,6 +84,34 @@ struct TransformComponent
         XMMATRIX t = XMMatrixTranslation(position.x, position.y, position.z);
         return s * r * t;
     }
+};
+
+struct AudioSourceComponent
+{
+    std::string assetPath; // Project-relative WAV file, e.g. Assets/Audio/Jump.wav.
+    bool playOnAwake = true;
+    bool loop = false;
+    bool spatial3D = false;
+    float volume = 1.0f;
+    float pitch = 1.0f; // Playback-rate multiplier: 0.5 to 2.0.
+    float pan = 0.0f;   // 2D only: -1 left, +1 right.
+    float maxDistance = 25.0f; // 3D only: linear falloff to silence.
+
+    // Commands are consumed by the scene audio system on its next update.
+    void Play() { myCommand = Command::Play; }
+    void Stop() { myCommand = Command::Stop; }
+    void Pause() { myCommand = Command::Pause; }
+    void Resume() { myCommand = Command::Resume; }
+    bool IsPlaying() const { return myPlaying; }
+    bool IsPaused() const { return myPaused; }
+
+private:
+    enum class Command { None, Play, Stop, Pause, Resume };
+    Command myCommand = Command::None;
+    bool mySeen = false;
+    bool myPlaying = false;
+    bool myPaused = false;
+    friend class CrashOut::AudioSystem;
 };
 
 struct MeshComponent

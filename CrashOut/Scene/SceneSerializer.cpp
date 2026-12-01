@@ -119,6 +119,15 @@ namespace CrashOut
             return static_cast<Entity>(id);
         }
 
+        void ValidateAudioSource(const AudioSourceComponent& a)
+        {
+            Require(std::isfinite(a.volume) && a.volume >= 0 && a.volume <= 1 &&
+                std::isfinite(a.pitch) && a.pitch >= 0.5f && a.pitch <= 2 &&
+                std::isfinite(a.pan) && a.pan >= -1 && a.pan <= 1 &&
+                std::isfinite(a.maxDistance) && a.maxDistance >= 0.01f && a.maxDistance <= 100000.0f,
+                "Invalid audio source settings");
+        }
+
         void ValidateCamera(const CameraComponent& c)
         {
             Require(std::isfinite(c.fov) && c.fov > 0 && c.fov < 180 &&
@@ -211,6 +220,14 @@ namespace CrashOut
                         {"intensity", Number(l->intensity)}, {"range", Number(l->range)},
                         {"inner_angle", Number(l->innerAngleDegrees)}, {"outer_angle", Number(l->outerAngleDegrees)},
                         {"enabled", l->enabled}};
+                if (auto* a = registry.GetComponent<AudioSourceComponent>(id))
+                {
+                    ValidateAudioSource(*a);
+                    c["AudioSource"] = {{"asset_path", a->assetPath},
+                        {"play_on_awake", a->playOnAwake}, {"loop", a->loop},
+                        {"spatial_3d", a->spatial3D}, {"volume", a->volume},
+                        {"pitch", a->pitch}, {"pan", a->pan}, {"max_distance", a->maxDistance}};
+                }
                 if (auto* scripts = registry.GetComponent<ScriptComponent>(id))
                 {
                     c["Scripts"] = Json::array();
@@ -347,6 +364,19 @@ namespace CrashOut
                         l.innerAngleDegrees = Number(d.at("inner_angle"));
                         l.outerAngleDegrees = Number(d.at("outer_angle"));
                         l.enabled = d.at("enabled").get<bool>();
+                    }
+                    else if (key == "AudioSource")
+                    {
+                        auto& a = registry.AddComponent<AudioSourceComponent>(id);
+                        a.assetPath = d.value("asset_path", std::string{});
+                        a.playOnAwake = d.value("play_on_awake", true);
+                        a.loop = d.value("loop", false);
+                        a.spatial3D = d.value("spatial_3d", false);
+                        if (d.contains("volume")) a.volume = Number(d.at("volume"));
+                        if (d.contains("pitch")) a.pitch = Number(d.at("pitch"));
+                        if (d.contains("pan")) a.pan = Number(d.at("pan"));
+                        if (d.contains("max_distance")) a.maxDistance = Number(d.at("max_distance"));
+                        ValidateAudioSource(a);
                     }
                     else if (key == "Scripts")
                     {
@@ -571,6 +601,7 @@ namespace CrashOut
                 copy.operator() < SpotLightComponent > ();
                 copy.operator() < BoxColliderComponent > ();
                 copy.operator() < StandaloneBoxColliderComponent > ();
+                copy.operator() < AudioSourceComponent > ();
                 copy.operator() < ScriptComponent > ();
 
                 if (auto* camera =

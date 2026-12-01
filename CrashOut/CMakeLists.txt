@@ -16,6 +16,7 @@ set_target_properties(CrashOut PROPERTIES
 )
 target_compile_definitions(CrashOut PRIVATE
     CRASHOUT_BUILD_DLL
+    _WIN32_WINNT=0x0A00
 )
 
 # Box3D
@@ -24,7 +25,7 @@ add_subdirectory(External/box3d-main)
 # DirectXTK configuration
 set(BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(BUILD_XAUDIO_WIN8 OFF CACHE BOOL "" FORCE)
-set(BUILD_XAUDIO_WIN10 OFF CACHE BOOL "" FORCE)
+set(BUILD_XAUDIO_WIN10 ON CACHE BOOL "" FORCE)
 set(BUILD_XAUDIO_REDIST OFF CACHE BOOL "" FORCE)
 
 # DirectXTK
@@ -43,4 +44,5 @@ target_link_libraries(CrashOut PUBLIC
     d3d11
     d3dcompiler
     dxgi
+    ole32
 )

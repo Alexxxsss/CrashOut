@@ -20,6 +20,7 @@ namespace CrashOut
                 SceneSerializer::Clone(editScene, resources);
 
             myAccumulator = 0.0f;
+            myResources = &resources;
 
             myScene->GetPhysics().EnsureBodies(
                 myScene->GetRegistry()
@@ -31,6 +32,8 @@ namespace CrashOut
                 input,
                 resources
             );
+
+            myAudioSystem.Update(*myScene, resources);
         }
         catch (...)
         {
@@ -42,8 +45,10 @@ namespace CrashOut
     void SceneRuntime::Stop() noexcept
     {
         myScriptSystem.Stop();
+        myAudioSystem.Stop();
 
         myScene.reset();
+        myResources = nullptr;
 
         myAccumulator = 0.0f;
     }
@@ -108,5 +113,7 @@ namespace CrashOut
 
             myAccumulator -= fixedStep;
         }
+
+        myAudioSystem.Update(*myScene, *myResources);
     }
 }

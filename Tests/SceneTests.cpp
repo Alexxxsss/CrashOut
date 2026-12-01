@@ -12,6 +12,24 @@ int main()
 {
     try
     {
+        // Euler -> quaternion -> Euler must preserve orientation, including gimbal lock.
+        const DirectX::XMFLOAT3 rotations[] = {
+            {0, 0, 0}, {25, 70, -35}, {90, 40, 30}, {-90, -70, 20},
+            {120, 45, 80}, {-120, 240, 15}, {15, 360, -180}
+        };
+        for (const auto& degrees : rotations)
+        {
+            TransformComponent t, restored;
+            t.SetRotationDegrees(degrees);
+            restored.SetRotationDegrees(t.GetRotationDegrees());
+            const float dot = DirectX::XMVectorGetX(DirectX::XMVector4Dot(
+                DirectX::XMLoadFloat4(&t.rotation), DirectX::XMLoadFloat4(&restored.rotation)));
+            CHECK(std::abs(dot) > 0.99999f);
+        }
+        TransformComponent spinning;
+        for (int i = 0; i < 90; ++i) spinning.RotateDegrees(0, 1, 0);
+        CHECK(std::abs(spinning.GetRotationDegrees().y - 90.0f) < 0.01f);
+
         Renderer renderer; // No device needed for this asset-free test.
         ResourceManager resources(renderer);
         CrashOut::Scene edit("Test");
@@ -28,6 +46,17 @@ int main()
         childCollider.halfExtents = {1.0f, 2.0f, 3.0f};
         childCollider.localOffset = {2.0f, 0.0f, 0.0f};
         childCollider.isSensor = true;
+        // A missing WAV is fine for serialization: audio is loaded lazily at play time.
+        auto& audio = registry.AddComponent<AudioSourceComponent>(childId);
+        audio.assetPath = "Assets/Audio/Test.wav";
+        audio.playOnAwake = false;
+        audio.loop = true;
+        audio.spatial3D = true;
+        audio.volume = 0.4f;
+        audio.pitch = 1.5f;
+        audio.pan = -0.25f;
+        audio.maxDistance = 35.0f;
+        audio.Play(); // Transient commands must not be serialized.
         CHECK(edit.SetParent(childId, id, false));
         CHECK(edit.GetEntities().size() == 3);
         CHECK(edit.GetPrimaryCamera() == cameraId);
@@ -43,6 +72,12 @@ int main()
         CHECK(b3Body_IsValid(body));
         CHECK(runtime->GetParent(childId) == id);
         CHECK(rr.GetComponent<StandaloneBoxColliderComponent>(childId)->isSensor);
+        auto* clonedAudio = rr.GetComponent<AudioSourceComponent>(childId);
+        CHECK(clonedAudio && clonedAudio->assetPath == audio.assetPath);
+        CHECK(!clonedAudio->playOnAwake && clonedAudio->loop && clonedAudio->spatial3D);
+        CHECK(clonedAudio->volume == audio.volume && clonedAudio->pitch == audio.pitch);
+        CHECK(clonedAudio->pan == audio.pan && clonedAudio->maxDistance == audio.maxDistance);
+        CHECK(!clonedAudio->IsPlaying() && !clonedAudio->IsPaused());
         CHECK(b3Body_GetShapeCount(body) == 2);
         CHECK(!registry.GetComponent<BoxColliderComponent>(id)->isInitialized);
         for (int i = 0; i < 30; ++i)
@@ -63,12 +98,14 @@ int main()
         auto* restored = loaded->GetRegistry().GetComponent<StandaloneBoxColliderComponent>(childId);
         CHECK(restored && restored->isSensor);
         CHECK(restored->halfExtents.y == 2.0f && restored->localOffset.x == 2.0f);
+        CHECK(loaded->GetRegistry().GetComponent<AudioSourceComponent>(childId)->assetPath == audio.assetPath);
         CHECK(loaded->CreateEntity("New") == 45);
         const auto prefabPath = std::filesystem::current_path() / "CrashOutChildColliderPrefab.json";
         CrashOut::SceneSerializer::SavePrefab(edit, childId, prefabPath);
         Entity instance = CrashOut::SceneSerializer::InstantiatePrefab(*loaded, prefabPath, resources, id);
         CHECK(loaded->GetParent(instance) == id);
         CHECK(loaded->GetRegistry().GetComponent<StandaloneBoxColliderComponent>(instance)->isSensor);
+        CHECK(loaded->GetRegistry().GetComponent<AudioSourceComponent>(instance)->loop);
         // A clipboard is a snapshot, not an entity reference. It survives deletion,
         // remaps child IDs and never duplicates live physics handles or primary camera status.
         const auto snapshot = CrashOut::SceneSerializer::CopySubtree(edit, id);
@@ -82,6 +119,7 @@ int main()
         const auto pastedChildren = loaded->GetChildren(pasted);
         CHECK(pastedChildren.size() == 1 && pastedChildren.front() != childId);
         CHECK(lr.GetComponent<StandaloneBoxColliderComponent>(pastedChildren.front())->isSensor);
+        CHECK(lr.GetComponent<AudioSourceComponent>(pastedChildren.front())->maxDistance == 35.0f);
         const auto count = loaded->GetEntities().size();
         bool rejected = false;
         try { CrashOut::SceneSerializer::PasteSubtree(*loaded, snapshot, resources, cameraId); }

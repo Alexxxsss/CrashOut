@@ -206,6 +206,13 @@ void Inspector::DrawAddComponent(
         DrawAddComponentItem<MaterialComponent>(
             "Material", registry, entity);
 
+        if (ImGui::MenuItem("Audio Source", nullptr, false,
+            !registry.HasComponent<AudioSourceComponent>(entity)))
+        {
+            registry.AddComponent<AudioSourceComponent>(entity);
+            SaveInspector(scene);
+        }
+
         DrawAddComponentItem<CameraComponent>(
             "Camera", registry, entity);
 

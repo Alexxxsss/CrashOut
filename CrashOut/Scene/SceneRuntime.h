@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Scene.h"
+#include "Audio/AudioSystem.h"
 #include "Scripting/ScriptSystem.h"
 
 #include <functional>
@@ -51,6 +52,8 @@ namespace CrashOut
         std::unique_ptr<Scene> myScene;
 
         ScriptSystem myScriptSystem;
+        AudioSystem myAudioSystem;
+        ResourceManager* myResources = nullptr;
 
         float myAccumulator = 0.0f;
     };

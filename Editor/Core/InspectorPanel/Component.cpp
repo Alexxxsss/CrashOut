@@ -19,7 +19,9 @@
 #include <stdexcept>
 
 
-static std::optional<std::string> OpenFileDialog(bool isModel, const std::string& currentPath)
+enum class AssetKind { Model, Texture, Audio };
+
+static std::optional<std::string> OpenFileDialog(AssetKind kind, const std::string& currentPath)
 {
 	namespace fs = std::filesystem;
 
@@ -45,15 +47,16 @@ static std::optional<std::string> OpenFileDialog(bool isModel, const std::string
 	dialog.nMaxFile = 32768;
 	dialog.lpstrInitialDir = directory.c_str();
 
-	dialog.lpstrFilter = isModel
+	dialog.lpstrFilter = kind == AssetKind::Model
 		? L"OBJ Models\0*.obj\0"
+		: kind == AssetKind::Audio ? L"WAV Audio\0*.wav\0"
 		: L"Textures\0*.png;*.jpg;*.jpeg;*.bmp\0";
 
 	dialog.nFilterIndex = 1;
 
-	dialog.lpstrTitle = isModel
+	dialog.lpstrTitle = kind == AssetKind::Model
 		? L"Select Model"
-		: L"Select Texture";
+		: kind == AssetKind::Audio ? L"Select Audio Clip" : L"Select Texture";
 
 	dialog.Flags =
 		OFN_FILEMUSTEXIST |
@@ -119,7 +122,7 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
 				label.c_str(), ImVec2(-1.0f, 0.0f)))
 			{
 				auto path = OpenFileDialog(
-					true,
+					AssetKind::Model,
 					component->assetPath
 				);
 
@@ -152,7 +155,7 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
 				label.c_str(), ImVec2(-1.0f, 0.0f)))
 			{
 				auto path = OpenFileDialog(
-					false,
+					AssetKind::Texture,
 					component->texturePath
 				);
 
@@ -203,13 +206,103 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
 }
 
 
+static void DrawTransform(Entity entity, CrashOut::Scene& scene, Inspector& inspector)
+{
+    auto* t = scene.GetRegistry().GetComponent<TransformComponent>(entity);
+    if (!t) return;
+    auto position = PropertyDrawer::DrawField("Position", t->position);
+
+    // Keep the entered Euler representation until another system changes the
+    // quaternion. This avoids jumping to a different equivalent angle at 90 degrees.
+    auto angles = t->GetRotationDegrees();
+    auto* storage = ImGui::GetStateStorage();
+    const ImGuiID valid = ImGui::GetID("RotationCacheValid");
+    const ImGuiID x = ImGui::GetID("RotationXCache");
+    const ImGuiID y = ImGui::GetID("RotationYCache");
+    const ImGuiID z = ImGui::GetID("RotationZCache");
+    const ImGuiID qx = ImGui::GetID("RotationQXCache");
+    const ImGuiID qy = ImGui::GetID("RotationQYCache");
+    const ImGuiID qz = ImGui::GetID("RotationQZCache");
+    const ImGuiID qw = ImGui::GetID("RotationQWCache");
+    if (storage->GetBool(valid) &&
+        storage->GetFloat(qx) == t->rotation.x && storage->GetFloat(qy) == t->rotation.y &&
+        storage->GetFloat(qz) == t->rotation.z && storage->GetFloat(qw) == t->rotation.w)
+        angles = { storage->GetFloat(x), storage->GetFloat(y), storage->GetFloat(z) };
+    bool changed = ImGui::DragFloat3("Rotation (deg)", &angles.x, 0.5f, 0, 0, "%.2f");
+    bool finished = ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive());
+    if (changed) t->SetRotationDegrees(angles);
+    storage->SetBool(valid, true);
+    storage->SetFloat(x, angles.x);
+    storage->SetFloat(y, angles.y);
+    storage->SetFloat(z, angles.z);
+    storage->SetFloat(qx, t->rotation.x);
+    storage->SetFloat(qy, t->rotation.y);
+    storage->SetFloat(qz, t->rotation.z);
+    storage->SetFloat(qw, t->rotation.w);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Local X (pitch), Y (yaw), Z (roll) in degrees");
+    auto scale = PropertyDrawer::DrawField("Scale", t->scale);
+    if (position.finished || finished || scale.finished) inspector.SaveInspector(scene);
+}
+
+static void DrawAudioSource(Entity entity, CrashOut::Scene& scene, Inspector& inspector)
+{
+    auto* a = scene.GetRegistry().GetComponent<AudioSourceComponent>(entity);
+    if (!a) return;
+    bool finished = false;
+    ImGui::TextUnformatted("Audio Clip (WAV)");
+    std::string label = a->assetPath.empty() ? "Select audio..." : a->assetPath;
+    if (ImGui::Button((label + "###AudioClip").c_str(), ImVec2(-1, 0)))
+    {
+        try
+        {
+            if (auto path = OpenFileDialog(AssetKind::Audio, a->assetPath))
+            {
+                a->assetPath = *path;
+                finished = true;
+            }
+        }
+        catch (const std::exception& e) { std::cerr << e.what() << '\n'; }
+    }
+    if (!a->assetPath.empty() && ImGui::SmallButton("Clear Clip"))
+    {
+        a->assetPath.clear();
+        finished = true;
+    }
+    finished |= ImGui::Checkbox("Play On Awake", &a->playOnAwake);
+    finished |= ImGui::Checkbox("Loop", &a->loop);
+    int mode = a->spatial3D ? 1 : 0;
+    if (ImGui::Combo("Spatial Mode", &mode, "2D\0" "3D\0"))
+    {
+        a->spatial3D = mode == 1;
+        finished = true;
+    }
+    auto slider = [&](const char* name, float& value, float min, float max, const char* format)
+    {
+        bool changed = ImGui::SliderFloat(name, &value, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+        finished |= ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive());
+    };
+    slider("Volume", a->volume, 0.0f, 1.0f, "%.2f");
+    slider("Pitch", a->pitch, 0.5f, 2.0f, "%.2fx");
+    if (a->spatial3D)
+    {
+        bool changed = ImGui::DragFloat("Max Distance", &a->maxDistance, 0.5f, 0.01f, 100000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        finished |= ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Linear falloff to silence at this distance from the primary camera");
+    }
+    else
+        slider("Stereo Pan", a->pan, -1.0f, 1.0f, "%.2f");
+    if (finished) inspector.SaveInspector(scene);
+}
+
 using DrawFunction = void(*)(Entity, CrashOut::Scene&, Inspector&);
 
 static const std::unordered_map<std::type_index, DrawFunction> componentDrawers =
 {
 	{ typeid(NameComponent), DrawAutoComponent<NameComponent> },
 
-	{ typeid(TransformComponent), DrawAutoComponent<TransformComponent> },
+	{ typeid(TransformComponent), DrawTransform },
+
+	{ typeid(AudioSourceComponent), DrawAudioSource },
 
 	{ typeid(CameraComponent), DrawAutoComponent<CameraComponent> },
 
@@ -233,6 +326,8 @@ static const std::unordered_map<std::type_index, DrawFunction> componentDrawers 
 
 Component::Component(std::type_index type) : myComponentType(type), myComponentName(type.name())
 {
+	if (type == typeid(AudioSourceComponent))
+		myComponentName = "Audio Source";
 	if (type == typeid(StandaloneBoxColliderComponent))
 		myComponentName = "Box Collider (No Physics)";
 	if (myComponentName.rfind("struct ", 0) == 0)
