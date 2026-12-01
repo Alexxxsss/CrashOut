@@ -1,6 +1,11 @@
 #include "Renderer.h"
 #include <iostream>
 
+Renderer::~Renderer()
+{
+    if (m_swapChain) m_swapChain->SetFullscreenState(FALSE, nullptr);
+}
+
 bool Renderer::Initialize(HWND hwnd, UINT width, UINT height)
 {
     // 1. Describe the Swap Chain
@@ -112,12 +117,13 @@ void Renderer::BeginFrame(float r, float g, float b, float a)
 
 void Renderer::EndFrame()
 {
-    // 1 = VSync enabled (0 = unlocked frame rate)
-    m_swapChain->Present(1, 0);
+    // Respect the standalone project setting (editor defaults to VSync on).
+    m_swapChain->Present(myVSync ? 1 : 0, 0);
 }
 
 void Renderer::CleanUp()
 {
+    if (m_swapChain) m_swapChain->SetFullscreenState(FALSE, nullptr);
     // ComPtr cleans up automatically, but you can explicitly reset or release state if needed
     if (m_deviceContext)
     {

@@ -3,6 +3,8 @@
 #include <iostream>
 #include <windows.h>
 #include "Window.h"
+#include "ProjectSettings.h"
+#include "Renderer/SkyboxRenderer.h"
 #include "../Renderer/Renderer.h"
 #include "../Renderer/RasterState.h"
 #include "../Renderer/Camera.h"
@@ -47,6 +49,7 @@ namespace CrashOut
             return myScriptModule.GetRegistry();
         }
         void RenderScene(Camera& camera, Material& defaultMaterial);
+        void ApplyProjectSettings(const ProjectSettings& settings);
 
         void DestroyEntity(Entity entity);
 
@@ -88,6 +91,7 @@ namespace CrashOut
         RenderSystem myRenderSystem;
         LightingSystem myLightingSystem;
         ShadowSystem myShadowSystem;
+        SkyboxRenderer mySkybox;
 
     private:
         std::unique_ptr<Scene> myEditScene;

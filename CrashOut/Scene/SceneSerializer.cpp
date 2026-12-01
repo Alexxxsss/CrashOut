@@ -133,6 +133,11 @@ namespace CrashOut
             Require(std::isfinite(c.fov) && c.fov > 0 && c.fov < 180 &&
                 std::isfinite(c.nearPlane) && std::isfinite(c.farPlane) &&
                 c.nearPlane > 0 && c.farPlane > c.nearPlane, "Invalid camera lens");
+            Require(c.backgroundMode == CameraBackground::Color || c.backgroundMode == CameraBackground::Skybox,
+                "Invalid camera background mode");
+            auto validColor = [](float v) { return std::isfinite(v) && v >= 0 && v <= 1; };
+            Require(validColor(c.backgroundColor.x) && validColor(c.backgroundColor.y) && validColor(c.backgroundColor.z),
+                "Invalid camera background color");
         }
 
         void ValidateCollider(const BoxColliderComponent& c, const TransformComponent& t)
@@ -188,7 +193,9 @@ namespace CrashOut
                     ValidateCamera(*a);
                     primaryCount += a->primary ? 1 : 0;
                     c["Camera"] = {{"fov", a->fov}, {"near_plane", a->nearPlane},
-                        {"far_plane", a->farPlane}, {"is_primary", a->primary}};
+                        {"far_plane", a->farPlane}, {"is_primary", a->primary},
+                        {"background_mode", a->backgroundMode == CameraBackground::Skybox ? "skybox" : "color"},
+                        {"background_color", Write3(a->backgroundColor)}};
                 }
                 if (auto* b = registry.GetComponent<BoxColliderComponent>(id))
                 {
@@ -309,6 +316,10 @@ namespace CrashOut
                         a.fov = Number(d.at("fov"));
                         a.nearPlane = Number(d.at("near_plane"));
                         a.farPlane = Number(d.at("far_plane"));
+                        const auto mode = d.value("background_mode", std::string("color"));
+                        Require(mode == "color" || mode == "skybox", "Invalid camera background mode");
+                        a.backgroundMode = mode == "skybox" ? CameraBackground::Skybox : CameraBackground::Color;
+                        if (d.contains("background_color")) a.backgroundColor = Read3(d.at("background_color"));
                         ValidateCamera(a);
                         if (d.at("is_primary").get<bool>())
                         {

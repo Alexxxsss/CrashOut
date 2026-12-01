@@ -2,6 +2,8 @@
 #include "Scene/SceneSerializer.h"
 #include "Renderer/Renderer.h"
 #include "Renderer/Camera.h"
+#include "Core/ProjectSettings.h"
+#include <External/nlohmann/json.hpp>
 #include "Resources/ResourceManager.h"
 #include <filesystem>
 #include <fstream>
@@ -39,7 +41,10 @@ int main()
         registry.AddComponent<BoxColliderComponent>(id);
         auto cameraId = edit.CreateEntity("Camera");
         CHECK(cameraId == 43);
-        registry.AddComponent<CameraComponent>(cameraId);
+        auto& cameraComponent = registry.AddComponent<CameraComponent>(cameraId);
+        CHECK(cameraComponent.backgroundMode == CameraBackground::Color);
+        cameraComponent.backgroundMode = CameraBackground::Skybox;
+        cameraComponent.backgroundColor = {0.25f, 0.5f, 0.75f};
         edit.SetPrimaryCamera(cameraId);
         auto childId = edit.CreateEntity("Child collider");
         auto& childCollider = registry.AddComponent<StandaloneBoxColliderComponent>(childId);
@@ -62,10 +67,14 @@ int main()
         CHECK(edit.GetPrimaryCamera() == cameraId);
         Camera camera;
         CHECK(edit.BuildPrimaryCamera(camera, 1280, 720));
+        CHECK(camera.GetBackgroundMode() == CameraBackground::Skybox);
+        CHECK(camera.GetBackgroundColor().y == 0.5f);
 
         auto runtime = CrashOut::SceneSerializer::Clone(edit, resources);
         auto& rr = runtime->GetRegistry();
         CHECK(runtime->GetPrimaryCamera() == cameraId);
+        CHECK(rr.GetComponent<CameraComponent>(cameraId)->backgroundMode == CameraBackground::Skybox);
+        CHECK(rr.GetComponent<CameraComponent>(cameraId)->backgroundColor.z == 0.75f);
         CHECK(!rr.GetComponent<BoxColliderComponent>(id)->isInitialized);
         runtime->GetPhysics().EnsureBodies(rr);
         auto body = rr.GetComponent<BoxColliderComponent>(id)->bodyId;
@@ -94,6 +103,8 @@ int main()
         CHECK(loaded->GetName() == "Test");
         CHECK(loaded->FindEntityByName("Box") == id);
         CHECK(loaded->GetPrimaryCamera() == cameraId);
+        CHECK(loaded->GetRegistry().GetComponent<CameraComponent>(cameraId)->backgroundMode == CameraBackground::Skybox);
+        CHECK(loaded->GetRegistry().GetComponent<CameraComponent>(cameraId)->backgroundColor.x == 0.25f);
         CHECK(loaded->GetParent(childId) == id);
         auto* restored = loaded->GetRegistry().GetComponent<StandaloneBoxColliderComponent>(childId);
         CHECK(restored && restored->isSensor);
@@ -128,6 +139,7 @@ int main()
         const Entity newCamera = CrashOut::SceneSerializer::PasteSubtree(*loaded,
             CrashOut::SceneSerializer::CopySubtree(edit, cameraId), resources);
         CHECK(!lr.GetComponent<CameraComponent>(newCamera)->primary);
+        CHECK(lr.GetComponent<CameraComponent>(newCamera)->backgroundMode == CameraBackground::Skybox);
         CHECK(loaded->GetPrimaryCamera() == cameraId);
 
         // Fly look rotates at the eye; local forward movement is along the view direction.
@@ -142,6 +154,47 @@ int main()
         const auto eyeAfter = XMMatrixInverse(nullptr,editorCamera.GetView()).r[3];
         CHECK(XMVectorGetX(XMVector3Length(XMVectorSubtract(eyeAfter,
             XMVectorMultiplyAdd(inverse.r[2],XMVectorReplicate(2.f),inverse.r[3])))) < 0.001f);
+        // Old scene files omit the new background keys and must still load.
+        nlohmann::json legacy;
+        { std::ifstream input(path); input >> legacy; }
+        for (auto& entity : legacy.at("entities"))
+        {
+            auto& components = entity.at("components");
+            if (components.contains("Camera"))
+            {
+                components["Camera"].erase("background_mode");
+                components["Camera"].erase("background_color");
+            }
+        }
+        const auto legacyPath = std::filesystem::current_path() / "CrashOutLegacyCameraTest.json";
+        { std::ofstream output(legacyPath); output << legacy; }
+        auto legacyScene = CrashOut::SceneSerializer::Load(legacyPath, resources);
+        CHECK(legacyScene->GetRegistry().GetComponent<CameraComponent>(cameraId)->backgroundMode == CameraBackground::Color);
+        std::filesystem::remove(legacyPath);
+
+        // Settings persist independently of scenes, and absent settings use defaults.
+        const auto projectPath = std::filesystem::current_path() / "CrashOutProjectSettingsTest.json";
+        std::filesystem::remove(projectPath);
+        auto settings = CrashOut::ProjectSettings::Load(projectPath);
+        CHECK(settings.width == 1280 && settings.vsync && settings.skyboxPath.empty());
+        settings.skyboxPath = "Assets/Skyboxes/ExampleSky.png";
+        settings.windowMode = CrashOut::WindowMode::Fullscreen;
+        settings.width = 1920;
+        settings.height = 1080;
+        settings.previewSkybox = false;
+        settings.vsync = false;
+        settings.resizable = false;
+        settings.Save(projectPath);
+        auto savedSettings = CrashOut::ProjectSettings::Load(projectPath);
+        CHECK(savedSettings.skyboxPath == settings.skyboxPath);
+        CHECK(savedSettings.windowMode == settings.windowMode);
+        CHECK(savedSettings.width == 1920 && savedSettings.height == 1080);
+        CHECK(!savedSettings.vsync && !savedSettings.resizable && !savedSettings.previewSkybox);
+        bool invalidSettings = false;
+        savedSettings.skyboxPath = "Assets/../Outside.png";
+        try { savedSettings.Validate(); } catch (const std::exception&) { invalidSettings = true; }
+        CHECK(invalidSettings);
+        std::filesystem::remove(projectPath);
         std::filesystem::remove(prefabPath);
         std::filesystem::remove(path);
         std::cout << "PASS: scene round trip and runtime isolation\n";

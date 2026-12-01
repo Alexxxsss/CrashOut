@@ -78,7 +78,7 @@ void AssetBrowser::DrawAssets()
                 for (const auto& [path, folder] : entries)
                 {
                     const auto ext = Extension(path);
-                    const char* type = folder ? "[Folder] " : ext == L".obj" ? "[Model] " :
+                    const char* type = folder ? "[Folder] " : ext == L".obj" ? "[Model] " : ext == L".dds" ? "[DDS] " :
                         (ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".bmp")
                             ? "[Texture] " : "[File] ";
                     auto label = std::string(type) + Utf8(path.filename());

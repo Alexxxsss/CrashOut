@@ -164,6 +164,7 @@ namespace CrashOut
             lens->farPlane,
             width,
             height);
+        camera.SetBackground(lens->backgroundMode, lens->backgroundColor);
 
         return true;
     }

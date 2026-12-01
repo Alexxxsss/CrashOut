@@ -1,6 +1,7 @@
 #pragma once
 
 #include <DirectXMath.h>
+#include "CameraBackground.h"
 
 // Perspective orbital camera
 class Camera
@@ -36,7 +37,14 @@ public:
     void MoveLocal(float right, float up, float forward);
     void Frame(const DirectX::XMFLOAT3& target, float radius);
 
+    void SetBackground(CameraBackground mode, const DirectX::XMFLOAT3& color)
+    { myBackgroundMode = mode; myBackgroundColor = color; }
+    CameraBackground GetBackgroundMode() const { return myBackgroundMode; }
+    const DirectX::XMFLOAT3& GetBackgroundColor() const { return myBackgroundColor; }
+
 private:
+    CameraBackground myBackgroundMode = CameraBackground::Color;
+    DirectX::XMFLOAT3 myBackgroundColor = { 0.1f, 0.2f, 0.4f };
 	DirectX::XMFLOAT3 myPosition = { 0.0f, 0.0f, 0.0f };
 
 	// Projection matrix

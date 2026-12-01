@@ -1,5 +1,6 @@
 #include "GameBuildPanel.h"
 #include "Scene/SceneSerializer.h"
+#include "Core/ProjectSettings.h"
 #include "imgui.h"
 
 #include <shobjidl.h>
@@ -394,6 +395,8 @@ void GameBuildPanel::ExportFiles()
     for (const auto& source : {AssetsFolder, SceneFolder, ShadersFolder})
         fs::copy(source, myOutputFolder / source.filename(), fs::copy_options::recursive);
 
+    CrashOut::ProjectSettings::Load(ProjectRoot / "Sandbox" / "ProjectSettings.json")
+        .Save(myOutputFolder / "ProjectSettings.json");
     std::ofstream config(myOutputFolder / "StartScene.txt", std::ios::binary);
     config << Utf8(myStartScene) << '\n';
     config.close();

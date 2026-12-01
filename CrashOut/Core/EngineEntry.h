@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Engine.h"
+#include "ComApartment.h"
 
 #include <memory>
 #include <exception>
@@ -13,6 +14,7 @@ int main(int argc, char* argv[])
 {
     try
     {
+        CrashOut::ComApartment com;
         CommonUtilities::Timer timer;
 
         std::unique_ptr<CrashOut::Application> app(

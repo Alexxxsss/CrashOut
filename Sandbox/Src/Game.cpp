@@ -29,6 +29,7 @@ public:
 
     void OnStart() override
     {
+        ApplyProjectSettings(CrashOut::ProjectSettings::Load(CrashOut::AssetPath(L"ProjectSettings.json")));
         camera.Init(GetWindowWidth(), GetWindowHeight());
         myGizmoSystem.Init(&GetRenderer());
         auto& resources = GetResourceManager();

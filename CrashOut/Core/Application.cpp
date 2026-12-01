@@ -159,10 +159,75 @@ namespace CrashOut
 
     void Application::RenderScene(Camera& camera, Material& defaultMaterial)
     {
+        mySkybox.Draw(myRenderer, camera);
         auto& scene = GetScene();
         myLightingSystem.SetAmbient(scene.ambientColor, scene.ambientIntensity);
         myRenderSystem.Render(scene.GetRegistry(), camera, GetShader(),
             defaultMaterial, myLightingSystem, myShadowSystem);
+    }
+
+    void Application::ApplyProjectSettings(const ProjectSettings& settings)
+    {
+        settings.Validate();
+        myRenderer.SetVSync(settings.vsync);
+        auto* swap = myRenderer.GetSwapChain();
+        swap->SetFullscreenState(FALSE, nullptr);
+        HWND hwnd = GetWindowHandle();
+        // Disable DXGI's implicit Alt+Enter so the selected startup mode is authoritative.
+        ComPtr<IDXGIFactory> factory;
+        if (SUCCEEDED(swap->GetParent(IID_PPV_ARGS(factory.GetAddressOf()))))
+            factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+        auto applyBorderless = [&]()
+        {
+            MONITORINFO monitor{sizeof(MONITORINFO)};
+            if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
+                throw std::runtime_error("Cannot locate game display.");
+            const RECT& r = monitor.rcMonitor;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+            SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        };
+        auto applyWindowed = [&]()
+        {
+            DWORD style = WS_OVERLAPPEDWINDOW;
+            if (!settings.resizable) style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+            RECT rect{0, 0, settings.width, settings.height};
+            AdjustWindowRect(&rect, style, FALSE);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_VISIBLE);
+            SetWindowPos(hwnd, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        };
+        if (settings.windowMode == WindowMode::Borderless) applyBorderless();
+        else
+        {
+            applyWindowed();
+            if (settings.windowMode == WindowMode::Fullscreen)
+            {
+                // Request the selected resolution in exclusive mode; fallback if unavailable.
+                DXGI_MODE_DESC mode{};
+                mode.Width = settings.width;
+                mode.Height = settings.height;
+                mode.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                const HRESULT entered = swap->SetFullscreenState(TRUE, nullptr);
+                if (FAILED(entered) || FAILED(swap->ResizeTarget(&mode)))
+                {
+                    swap->SetFullscreenState(FALSE, nullptr);
+                    applyBorderless();
+                    std::cerr << "Exclusive fullscreen unavailable; using borderless.\n";
+                }
+            }
+        }
+        // ProcessEvents handles the WM_SIZE and recreates the swap-chain buffers before rendering.
+        try
+        {
+            if (settings.skyboxPath.empty()) mySkybox.Clear();
+            else mySkybox.Load(myRenderer, myResourceManager.ResolveAssetPath(std::filesystem::u8path(settings.skyboxPath)));
+        }
+        catch (const std::exception& e)
+        {
+            mySkybox.Clear();
+            std::cerr << "[Skybox] " << e.what() << '\n';
+        }
     }
 
     void Application::DestroyEntity(Entity entity)

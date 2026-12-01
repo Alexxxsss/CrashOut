@@ -263,16 +263,16 @@
             0.5276816487312317
           ],
           "direction": [
-            -0.550000011920929,
-            -1.0,
-            0.3499999940395355
+            -0.75,
+            -1.7999999523162842,
+            0.75
           ],
           "enabled": true,
-          "intensity": 0.699999988079071
+          "intensity": 2.700000047683716
         },
         "Transform": {
           "position": [
-            -1.0779879093170166,
+            60.69380187988281,
             0.0,
             0.0
           ],
@@ -378,7 +378,7 @@
           ],
           "enabled": true,
           "inner_angle": 12.399999618530273,
-          "intensity": 3.5,
+          "intensity": 0.0,
           "outer_angle": 30.0,
           "range": 16.600000381469727
         },
@@ -408,6 +408,12 @@
     {
       "components": {
         "Camera": {
+          "background_color": [
+            0.10000000149011612,
+            0.20000000298023224,
+            0.4000000059604645
+          ],
+          "background_mode": "skybox",
           "far_plane": 100.0,
           "fov": 40.0,
           "is_primary": true,
@@ -492,6 +498,12 @@
     {
       "components": {
         "Camera": {
+          "background_color": [
+            0.10000000149011612,
+            0.20000000298023224,
+            0.4000000059604645
+          ],
+          "background_mode": "color",
           "far_plane": 100.0,
           "fov": 50.0,
           "is_primary": false,

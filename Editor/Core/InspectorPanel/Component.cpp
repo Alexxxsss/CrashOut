@@ -181,7 +181,17 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
 
 	if constexpr (std::is_same_v<T, CameraComponent>)
 	{
-		if (wasPrimary != component->primary)
+		int mode = component->backgroundMode == CameraBackground::Skybox ? 1 : 0;
+        if (ImGui::Combo("Background", &mode, "Color\0Skybox\0"))
+        {
+            component->backgroundMode = mode == 1 ? CameraBackground::Skybox : CameraBackground::Color;
+            result.finished = true;
+        }
+        if (ImGui::ColorEdit3(mode == 1 ? "Fallback Color" : "Background Color", &component->backgroundColor.x))
+            result.changed = true;
+        result.finished |= ImGui::IsItemDeactivatedAfterEdit();
+        if (mode == 1) ImGui::TextWrapped("Uses the skybox selected in Project Settings.");
+        if (wasPrimary != component->primary)
 		{
 			scene.SetPrimaryCamera(
 				component->primary ? entity : 0

@@ -19,11 +19,12 @@ class Renderer
 {
 public:
     Renderer() = default;
-    ~Renderer() = default;
+    ~Renderer();
 
     bool Initialize(HWND hwnd, UINT width, UINT height);
     void BeginFrame(float r = 0.1f, float g = 0.2f, float b = 0.4f, float a = 1.0f);
     void EndFrame();
+    void SetVSync(bool enabled) { myVSync = enabled; }
     void CleanUp();
 
     // Getters for when you start drawing triangles & shaders
@@ -56,6 +57,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> m_depthStencilState;
 
 
+    bool myVSync = true;
     D3D11_VIEWPORT m_viewport = {};
 };
 

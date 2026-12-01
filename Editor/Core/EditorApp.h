@@ -15,6 +15,7 @@
 #include "EditorDocument.h"
 #include "AssetBrowser.h"
 #include "SceneViewControls.h"
+#include "ProjectSettingsPanel.h"
 #include <string>
 class EditorApp
 {
@@ -81,6 +82,7 @@ private:
 
 	ScriptBuildManager scriptBuildManager;
 	GameBuildPanel gameBuildPanel;
+    ProjectSettingsPanel projectSettingsPanel;
 
 	std::string scriptBuildStatus = "Ready";
 };

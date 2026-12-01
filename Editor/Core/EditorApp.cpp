@@ -70,6 +70,7 @@ int EditorApp::Init()
 	);
 
     resources.SetAssetRoot(EditorProjectRoot());
+    projectSettingsPanel.Init(renderer);
 	defaultTexture = resources.LoadTexture(
 		resources.ResolveAssetPath(
 			L"Assets/Textures/PrototypeTexture.png"
@@ -260,6 +261,8 @@ int EditorApp::Update()
 
 	// Toolbar.
 	ImGui::Begin("Toolbar");
+    if (ImGui::Button("Project Settings")) projectSettingsPanel.Open();
+    ImGui::SameLine();
 
 	ImGui::Checkbox("Game Camera", &useGameCamera);
 	ImGui::SameLine();
@@ -459,7 +462,8 @@ int EditorApp::Update()
 	///
 	/// Starting
 	///
-	const bool sceneVisible = ImGui::Begin("Scene", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+	projectSettingsPanel.Draw(editorWindow.GetHwnd(), renderer, !CanEditAssets());
+    const bool sceneVisible = ImGui::Begin("Scene", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     const bool sceneEditable = CanEditAssets() && !useGameCamera;
 
 	ImVec2 size = ImGui::GetContentRegionAvail();
@@ -502,6 +506,7 @@ int EditorApp::Update()
         else
             sceneView.Finish(*scene, document);
 
+        projectSettingsPanel.DrawBackground(renderer, *activeCamera, activeCamera == &editorCamera);
 		renderSystem.Render(
 			activeScene.GetRegistry(),
 			*activeCamera,

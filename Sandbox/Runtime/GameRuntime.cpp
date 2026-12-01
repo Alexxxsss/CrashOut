@@ -44,6 +44,7 @@ public:
     void OnStart() override
     {
         ApplyGameIdentity();
+        ApplyProjectSettings(CrashOut::ProjectSettings::Load(CrashOut::AssetPath(L"ProjectSettings.json")));
         auto& resources = GetResourceManager();
         myFallbackCamera.Init(GetWindowWidth(), GetWindowHeight());
         myGameCamera.Init(GetWindowWidth(), GetWindowHeight());

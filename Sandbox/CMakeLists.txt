@@ -36,6 +36,10 @@ add_custom_command(TARGET Sandbox POST_BUILD
         "${CMAKE_CURRENT_SOURCE_DIR}/Scenes"
         "$<TARGET_FILE_DIR:Sandbox>/Scenes"
 
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/ProjectSettings.json"
+        "$<TARGET_FILE_DIR:Sandbox>/ProjectSettings.json"
+
     # Copy engine shaders
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${PROJECT_SOURCE_DIR}/CrashOut/Shaders"

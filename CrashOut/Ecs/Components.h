@@ -6,6 +6,7 @@
 #include <string>
 #include <cmath>
 #include "Registry.h"
+#include "Renderer/CameraBackground.h"
 
 namespace CrashOut { class AudioSystem; }
 
@@ -23,6 +24,8 @@ struct CameraComponent
     float nearPlane = 0.01f;
     float farPlane = 100.0f;
     bool primary = false;
+    CameraBackground backgroundMode = CameraBackground::Color;
+    DirectX::XMFLOAT3 backgroundColor = { 0.1f, 0.2f, 0.4f };
 };
 
 struct TransformComponent
