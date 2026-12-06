@@ -1,3 +1,4 @@
+#include "Core/Profiler.h"
 #include "RenderSystem.h"
 
 #include "Camera.h"
@@ -35,7 +36,10 @@ void RenderSystem::Render(
     if (!meshPool)
         return;
 
-    aShadowSystem.RenderDepth(aRegistry); // First pass: write sun depth map.
+    {
+        CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Shadows);
+        aShadowSystem.RenderDepth(aRegistry); // First pass: write sun depth map.
+    }
 
     aShader.Use(); // Restore normal main-pass VS, PS, and input layout.
     aLightingSystem.UpdateAndBind(aRegistry); // PS b1: colors/intensity.
@@ -58,6 +62,12 @@ void RenderSystem::Render(
         XMStoreFloat4x4(&item.world,world);
         (material->IsTransparent() ? transparent : opaque).push_back(item);
     }
+    if (auto* sample = CrashOut::Profiler::GetFrame())
+    {
+        sample->opaqueMeshes += opaque.size();
+        sample->transparentMeshes += transparent.size();
+        sample->skippedMeshes += meshPool->data.size() - opaque.size() - transparent.size();
+    }
     auto draw = [&](const DrawItem& item) {
         Shader& shader = item.material->customShader ? *item.material->customShader : aShader;
         auto world = XMLoadFloat4x4(&item.world);
@@ -73,9 +83,13 @@ void RenderSystem::Render(
     context->OMGetBlendState(oldBlend.GetAddressOf(),factors,&mask);
     context->OMGetDepthStencilState(oldDepth.GetAddressOf(),&reference);
     context->OMSetBlendState(nullptr,nullptr,0xffffffff);
-    for (const auto& item:opaque) draw(item);
+    {
+        CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Opaque);
+        for (const auto& item:opaque) draw(item);
+    }
     if (!transparent.empty())
     {
+        CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Transparent);
         if (!myTransparentBlend || !myTransparentDepth)
         {
             Microsoft::WRL::ComPtr<ID3D11Device> device;

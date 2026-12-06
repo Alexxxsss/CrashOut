@@ -44,6 +44,7 @@ public:
         return m_CollisionEvents;
     }
 
+    b3Counters GetCounters() const;
     void EnsureBodies(Registry& registry);
     void DestroyStandaloneBoxCollider(Entity entity);
 

@@ -1,3 +1,4 @@
+#include "Core/Profiler.h"
 #include "PhysicsSystem.h"
 #include "../Ecs/Components.h"
 #include "../Ecs/Registry.h"
@@ -119,6 +120,7 @@ void PhysicsSystem::CreateBoxCollider(TransformComponent& transform, BoxCollider
 
 void PhysicsSystem::UpdateTransforms(Registry& ecsRegistry, float timeStep)
 {
+    CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Physics);
     m_CollisionEvents.clear();
 
     if (!b3World_IsValid(m_worldId))
@@ -724,4 +726,9 @@ bool PhysicsSystem::SetAngularVelocity(
     b3Body_SetAngularVelocity(collider->bodyId, velocity);
 
     return true;
+}
+
+b3Counters PhysicsSystem::GetCounters() const
+{
+    return b3World_IsValid(m_worldId) ? b3World_GetCounters(m_worldId) : b3Counters{};
 }

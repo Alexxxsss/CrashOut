@@ -143,6 +143,7 @@ target_link_libraries(Editor PRIVATE
     ImGui
     Boost::pfr
     comdlg32
+    psapi
     ole32
     shell32
     uuid

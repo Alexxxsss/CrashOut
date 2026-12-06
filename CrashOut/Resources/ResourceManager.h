@@ -45,6 +45,11 @@ public:
 
     std::size_t CollectUnused();
 
+    std::size_t GetCachedModelCount() const noexcept { return myModels.size(); }
+    std::size_t GetCachedTextureCount() const noexcept { return myTextures.size(); }
+    std::size_t GetCachedMaterialCount() const noexcept { return myMaterials.size(); }
+    std::size_t GetCachedShaderCount() const noexcept { return myShaders.size(); }
+
     // Editor uses the source project; standalone games keep executable-relative assets.
     void SetAssetRoot(const std::filesystem::path& root);
     std::filesystem::path ResolveAssetPath(const std::filesystem::path& relative) const;

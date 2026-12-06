@@ -1,3 +1,4 @@
+#include "Core/Profiler.h"
 #include "SceneRuntime.h"
 #include "SceneSerializer.h"
 
@@ -14,6 +15,7 @@ namespace CrashOut
         if (IsPlaying())
             return;
 
+        Profiler::Scope timing(Profiler::Stage::Runtime);
         try
         {
             myScene =
@@ -73,6 +75,7 @@ namespace CrashOut
 
         deltaTime = std::clamp(deltaTime, 0.0f, 0.25f);
 
+        Profiler::Scope timing(Profiler::Stage::Runtime);
         auto& registry = myScene->GetRegistry();
         auto& physics = myScene->GetPhysics();
 
@@ -90,6 +93,7 @@ namespace CrashOut
 
         while (myAccumulator >= fixedStep)
         {
+            if (auto* sample = Profiler::GetFrame()) ++sample->fixedSteps;
             physics.EnsureBodies(registry);
 
             if (onFixedUpdate)
@@ -101,6 +105,8 @@ namespace CrashOut
 
             physics.UpdateTransforms(registry, fixedStep);
 
+            if (auto* sample = Profiler::GetFrame())
+                sample->collisionEvents += physics.GetCollisionEvents().size();
             for (const auto& event : physics.GetCollisionEvents())
             {
                 if (onCollision)

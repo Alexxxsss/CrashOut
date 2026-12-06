@@ -24,3 +24,8 @@ add_executable(CrashOutSceneTests SceneTests.cpp)
 target_link_libraries(CrashOutSceneTests PRIVATE CrashOut)
 add_test(NAME Scene.RoundTripAndPlay COMMAND CrashOutSceneTests)
 set_tests_properties(Scene.RoundTripAndPlay PROPERTIES TIMEOUT 30)
+
+add_executable(CrashOutProfilerTests ProfilerTests.cpp)
+target_link_libraries(CrashOutProfilerTests PRIVATE CrashOut)
+add_test(NAME Profiler.FrameScopes COMMAND CrashOutProfilerTests)
+set_tests_properties(Profiler.FrameScopes PROPERTIES TIMEOUT 30)

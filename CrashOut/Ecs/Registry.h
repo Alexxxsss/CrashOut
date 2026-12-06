@@ -96,6 +96,8 @@ public:
         return id;
     }
 
+    std::size_t GetEntityCount() const noexcept { return m_AliveEntities.size(); }
+
     std::vector<Entity> GetEntities() const
     {
         std::vector<Entity> entities(m_AliveEntities.begin(), m_AliveEntities.end());

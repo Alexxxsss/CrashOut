@@ -267,8 +267,11 @@ void EditorApp::ReturnToScene()
     document.status = "Returned to: " + EditorPathText(document.path.filename());
 }
 
-int EditorApp::Update()
+int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 {
+    using CrashOut::Profiler::Stage;
+    using CrashOut::Profiler::Scope;
+    profilerPanel.BeginFrame(renderer, frameStart);
 	
 
 	if (editorWindow.WasResized())
@@ -433,6 +436,8 @@ int EditorApp::Update()
 	ImGui::SameLine();
 
     ImGui::Checkbox("Gizmos", &useGizmos);
+    ImGui::SameLine();
+    if (ImGui::Button("Stat")) profilerPanel.Toggle();
 
     // Transform modes live in the main Toolbar, not inside the Scene viewport.
     ImGui::BeginDisabled(!CanEditAssets() || useGameCamera);
@@ -618,19 +623,22 @@ int EditorApp::Update()
         else
             sceneView.Finish(*scene, document);
 
-        projectSettingsPanel.DrawBackground(renderer, *activeCamera, activeCamera == &editorCamera,activeScene);
-		renderSystem.Render(
-			activeScene.GetRegistry(),
-			*activeCamera,
-			*shader,
-			*defaultMaterial,
-			lightingSystem,
-			shadowSystem
-		);
-
+        {
+            Scope timing(Stage::Scene);
+            projectSettingsPanel.DrawBackground(renderer, *activeCamera, activeCamera == &editorCamera, activeScene);
+            renderSystem.Render(
+                activeScene.GetRegistry(),
+                *activeCamera,
+                *shader,
+                *defaultMaterial,
+                lightingSystem,
+                shadowSystem
+            );
+        }
 		if (useGizmos && !useGameCamera && !runtime.IsPlaying())
 		{
 			auto& registry = scene->GetRegistry();
+            Scope timing(Stage::Gizmos);
 			myGizmoSystem.RenderColliders(registry, editorCamera);
 		}
 
@@ -672,27 +680,31 @@ int EditorApp::Update()
 	/// ENDING
 	///
 
-	ImGui::Render();
+    profilerPanel.CaptureScene(runtime.IsPlaying() ? runtime.GetScene() : *scene, resources, runtime.IsPlaying());
+    profilerPanel.Draw();
 
-	auto* renderTargetView = renderer.GetRenderTargetView();
+    {
+        Scope timing(Stage::ImGuiRender);
+        ImGui::Render();
 
-	context->OMSetRenderTargets(
-		1, &renderTargetView, nullptr
-	);
+        auto* renderTargetView = renderer.GetRenderTargetView();
+        context->OMSetRenderTargets(1, &renderTargetView, nullptr);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-	ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-
-	if (io->ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
-	{
-		ImGui::UpdatePlatformWindows();
-		ImGui::RenderPlatformWindowsDefault();
-	}
-
-
-
+        if (io->ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+        {
+            ImGui::UpdatePlatformWindows();
+            ImGui::RenderPlatformWindowsDefault();
+        }
+    }
+    profilerPanel.FinishGpu(context);
 	//Resized();
 
-	renderer.EndFrame();
+    {
+        Scope timing(Stage::Present);
+        renderer.EndFrame();
+    }
+    profilerPanel.EndFrame();
 	
 
 	

@@ -1,3 +1,4 @@
+#include "Core/Profiler.h"
 #include "Shader.h"
 #include "Renderer.h"
 #include "DXError.h"
@@ -232,6 +233,7 @@ void Shader::UpdateObjectBuffer(DirectX::XMMATRIX world,
 
 void Shader::Use()
 {
+    if (auto* sample = CrashOut::Profiler::GetFrame()) ++sample->shaderUses;
     ID3D11DeviceContext* context =
         myRenderer->GetContext();
 

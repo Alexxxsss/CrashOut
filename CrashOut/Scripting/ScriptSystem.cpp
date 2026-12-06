@@ -1,3 +1,4 @@
+#include "Core/Profiler.h"
 #include "ScriptSystem.h"
 
 #include <algorithm>
@@ -133,19 +134,27 @@ namespace CrashOut
 
     void ScriptSystem::Update(float deltaTime)
     {
+        Profiler::Scope timing(Profiler::Stage::ScriptsUpdate);
         for (auto& script : myScripts)
         {
             if (IsActive(script))
+            {
+                if (auto* sample = Profiler::GetFrame()) ++sample->scriptCallbacks;
                 script.instance->OnUpdate(deltaTime);
+            }
         }
     }
 
     void ScriptSystem::FixedUpdate(float deltaTime)
     {
+        Profiler::Scope timing(Profiler::Stage::ScriptsFixed);
         for (auto& script : myScripts)
         {
             if (IsActive(script))
+            {
+                if (auto* sample = Profiler::GetFrame()) ++sample->scriptCallbacks;
                 script.instance->OnFixedUpdate(deltaTime);
+            }
         }
     }
 
@@ -158,6 +167,7 @@ namespace CrashOut
     void ScriptSystem::DispatchCollision(
         const CollisionEvent& event)
     {
+        Profiler::Scope timing(Profiler::Stage::ScriptsCollision);
         for (auto& script : myScripts)
         {
             if (!IsActive(script))
@@ -172,6 +182,7 @@ namespace CrashOut
             else
                 continue;
 
+            if (auto* sample = Profiler::GetFrame()) ++sample->scriptCallbacks;
             switch (event.type)
             {
             case CollisionEventType::Begin:

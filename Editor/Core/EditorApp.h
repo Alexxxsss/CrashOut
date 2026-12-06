@@ -16,6 +16,7 @@
 #include "AssetBrowser.h"
 #include "SceneViewControls.h"
 #include "ProjectSettingsPanel.h"
+#include "ProfilerPanel.h"
 #include <string>
 #include <optional>
 class EditorApp
@@ -26,7 +27,7 @@ public:
 	void OnResize(UINT width, UINT height);
 	void Resized();
 	int Init();
-	int Update();
+	int Update(std::chrono::steady_clock::time_point frameStart);
 	void Shutdown();
 
 
@@ -80,6 +81,7 @@ private:
 	Entity selectedEntity = 0;
 	bool useGameCamera = false;
 	bool useGizmos = false;
+	ProfilerPanel profilerPanel;
 	CommonUtilities::InputHandler* inputHandler;
 
 	CrashOut::ScriptModule scriptModule;

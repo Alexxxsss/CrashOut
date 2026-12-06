@@ -1,3 +1,4 @@
+#include "Core/Profiler.h"
 #include "Material.h"
 #include "Renderer.h"
 #include "Texture.h"
@@ -41,6 +42,7 @@ ID3D11DeviceContext* Material::GetContext() const { return myRenderer->GetContex
 
 void Material::Use(const DirectX::XMFLOAT3& cameraPosition)
 {
+    if (auto* sample = CrashOut::Profiler::GetFrame()) ++sample->materialUses;
     // t1 is reserved for the shadow map. Match MaterialBuffer in ShaderData.hlsli.
     auto* context = GetContext();
     const UINT slots[] = {0,2,3,4,5,6};

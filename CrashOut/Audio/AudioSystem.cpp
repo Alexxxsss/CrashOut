@@ -1,3 +1,4 @@
+#include "Core/Profiler.h"
 #include "AudioSystem.h"
 #include "Scene/Scene.h"
 #include "Ecs/TransformSystem.h"
@@ -77,6 +78,7 @@ namespace CrashOut
 
     void AudioSystem::Update(Scene& scene, ResourceManager& resources)
     {
+        Profiler::Scope timing(Profiler::Stage::Audio);
         using namespace DirectX;
         auto& registry = scene.GetRegistry();
         auto* pool = registry.GetPool<AudioSourceComponent>();

@@ -1,3 +1,4 @@
+#include "Core/Profiler.h"
 
 #include "Model.h"
 #include "Renderer.h"
@@ -299,6 +300,12 @@ void Model::Render()
     );
 
     context->DrawIndexed(myIndexCount, 0, 0);
+    if (auto* sample = CrashOut::Profiler::GetFrame())
+    {
+        ++sample->modelDraws;
+        sample->modelVertices += myVertexCount;
+        sample->modelTriangles += myIndexCount / 3;
+    }
 }
 
 

@@ -137,9 +137,9 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
         const bool inScripts = ContainsPath(scripts, assetDirectory);
         ImGui::TextWrapped("%s", Utf8(assetDirectory.lexically_relative(inScripts ? projectRoot.parent_path() : projectRoot)).c_str());
         if (inScripts)
-            ImGui::TextDisabled("Double-click a source file to open it in your editor.");
+            ImGui::TextDisabled("This is your assets");
         else
-            ImGui::TextDisabled("Right-click to create or manage assets.");
+            ImGui::TextDisabled("This is your assets");
         bool openDialog=false;
         if (!status.empty()) ImGui::TextWrapped("%s",status.c_str());
         ImGui::Separator();
@@ -258,7 +258,7 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawDocuments(
     ImGui::SetNextWindowSize(ImVec2(340, 300), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Prefabs & Scenes"))
     {
-        ImGui::TextDisabled("Double-click to open; right-click to create or manage.");
+        ImGui::TextDisabled("Prefabs and scenes.");
         if (!canEdit) ImGui::TextDisabled("Stop Play / wait for builds to edit.");
         if (ImGui::BeginTabBar("DocumentCategories"))
         {

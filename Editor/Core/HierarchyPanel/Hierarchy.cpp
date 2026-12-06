@@ -41,7 +41,7 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity& selectedEntity, Inspector
             Queue(Action::Rename, selectedEntity);
     }
 
-    ImGui::TextDisabled("Right-click to add or manage entities.");
+    ImGui::TextDisabled("This is the root for your scene stuffies.");
     if (!canEdit) ImGui::TextDisabled("Stop Play / wait for builds to edit.");
 
     // Retain the existing drag-to-root workflow alongside the context menu.
