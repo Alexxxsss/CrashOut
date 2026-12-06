@@ -1,0 +1,21 @@
+#pragma once
+#include <DirectXMath.h>
+#include <filesystem>
+#include <string>
+
+// All paths are UTF-8, relative to the project (or exported game) root.
+struct MaterialAsset
+{
+    std::string albedo, normal, roughnessMap, metallicMap, occlusion, emissiveMap;
+    std::string vertexShader, pixelShader;
+    DirectX::XMFLOAT4 color{1,1,1,1};
+    DirectX::XMFLOAT3 emission{0,0,0};
+    DirectX::XMFLOAT4 customParameters{0,0,0,0};
+    float normalStrength = 1, roughness = 0.65f, metallic = 0;
+    bool transparent = false;
+    bool unlit = false;
+
+    void Validate() const;
+    static MaterialAsset Load(const std::filesystem::path& path);
+    void Save(const std::filesystem::path& path) const;
+};

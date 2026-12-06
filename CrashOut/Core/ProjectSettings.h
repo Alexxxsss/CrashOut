@@ -8,7 +8,7 @@ namespace CrashOut
 
     struct ProjectSettings
     {
-        std::string skyboxPath; // UTF-8 path relative to the project root.
+        std::string skyboxPath; // Legacy migration only; current environments live in Scene.
         bool previewSkybox = true;
         WindowMode windowMode = WindowMode::Windowed;
         int width = 1280;

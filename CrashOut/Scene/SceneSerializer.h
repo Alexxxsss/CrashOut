@@ -13,6 +13,11 @@ namespace CrashOut
         static void Save(const Scene& scene, const std::filesystem::path& path);
         static std::unique_ptr<Scene> Load(const std::filesystem::path& path,
             ResourceManager& resources);
+        // Full scene snapshots preserve entity IDs, hierarchy, and scene settings.
+        static std::string Snapshot(const Scene& scene);
+        static std::unique_ptr<Scene> RestoreSnapshot(const std::string& snapshot,
+            ResourceManager& resources);
+
         static std::unique_ptr<Scene> Clone(const Scene& scene,
             ResourceManager& resources);
 

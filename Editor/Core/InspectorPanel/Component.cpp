@@ -12,6 +12,7 @@
 #include "Inspector.h"
 #include "EditorScenePath.h"
 #include "PropertyDrawer.h"
+#include "AssetDragDrop.h"
 #include <unordered_map>
 #include <commdlg.h>
 #include <filesystem>
@@ -19,7 +20,7 @@
 #include <stdexcept>
 
 
-enum class AssetKind { Model, Texture, Audio };
+enum class AssetKind { Model, Texture, Audio, Material };
 
 static std::optional<std::string> OpenFileDialog(AssetKind kind, const std::string& currentPath)
 {
@@ -49,14 +50,15 @@ static std::optional<std::string> OpenFileDialog(AssetKind kind, const std::stri
 
 	dialog.lpstrFilter = kind == AssetKind::Model
 		? L"OBJ Models\0*.obj\0"
-		: kind == AssetKind::Audio ? L"WAV Audio\0*.wav\0"
+		: kind == AssetKind::Material ? L"Materials\0*.material\0"
+        : kind == AssetKind::Audio ? L"WAV Audio\0*.wav\0"
 		: L"Textures\0*.png;*.jpg;*.jpeg;*.bmp\0";
 
 	dialog.nFilterIndex = 1;
 
 	dialog.lpstrTitle = kind == AssetKind::Model
 		? L"Select Model"
-		: kind == AssetKind::Audio ? L"Select Audio Clip" : L"Select Texture";
+		: kind == AssetKind::Material ? L"Select Material" : kind == AssetKind::Audio ? L"Select Audio Clip" : L"Select Texture";
 
 	dialog.Flags =
 		OFN_FILEMUSTEXIST |
@@ -108,74 +110,45 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
 	auto result = PropertyDrawer::Draw(*component);
 	try
 	{
-		if constexpr (std::is_same_v<T, MeshComponent>)
-		{
-			ImGui::TextUnformatted("assetPath");
-
-			std::string label = component->assetPath.empty()
-				? "Select model..."
-				: component->assetPath;
-
-			label += "###ModelPath";
-
-			if (ImGui::Button(
-				label.c_str(), ImVec2(-1.0f, 0.0f)))
-			{
-				auto path = OpenFileDialog(
-					AssetKind::Model,
-					component->assetPath
-				);
-
-				if (path && *path != component->assetPath)
-				{
-					scene.SetMesh(
-						entity,
-						inspector.GetResources(),
-						*path,
-						component->castShadows
-					);
-
-					result.changed = true;
-					result.finished = true;
-				}
-			}
-		}
-
-		if constexpr (std::is_same_v<T, MaterialComponent>)
-		{
-			ImGui::TextUnformatted("texturePath");
-
-			std::string label = component->texturePath.empty()
-				? "Select texture..."
-				: component->texturePath;
-
-			label += "###TexturePath";
-
-			if (ImGui::Button(
-				label.c_str(), ImVec2(-1.0f, 0.0f)))
-			{
-				auto path = OpenFileDialog(
-					AssetKind::Texture,
-					component->texturePath
-				);
-
-				if (path && *path != component->texturePath)
-				{
-					scene.SetMaterial(
-						entity,
-						inspector.GetResources(),
-						*path
-					);
-
-					result.changed = true;
-					result.finished = true;
-				}
-			}
-		}
+        if constexpr (std::is_same_v<T, MeshComponent>)
+        {
+            ImGui::TextUnformatted("Model");
+            std::optional<std::string> path;
+            auto label=(component->assetPath.empty() ? std::string("Select / drop model...") : component->assetPath)+"###ModelPath";
+            if (ImGui::Button(label.c_str(),ImVec2(-1,0))) path=OpenFileDialog(AssetKind::Model,component->assetPath);
+            if (auto dropped=AcceptAsset({L".obj"})) path=dropped;
+            if (path && *path!=component->assetPath)
+            {
+                scene.SetMesh(entity,inspector.GetResources(),*path,component->castShadows);
+                result.changed=result.finished=true;
+            }
+            if (component->model && ImGui::SmallButton("Clear Model"))
+            {
+                component->assetPath.clear(); component->model.reset(); result.changed=result.finished=true;
+            }
+        }
+        if constexpr (std::is_same_v<T, MaterialComponent>)
+        {
+            ImGui::TextUnformatted("Material Asset");
+            auto label=component->assetPath.empty() ?
+                (component->texturePath.empty() ? std::string("Select / drop material...") : "Legacy: "+component->texturePath) : component->assetPath;
+            std::optional<std::string> path;
+            if (ImGui::Button((label+"###MaterialPath").c_str(),ImVec2(-1,0)))
+                path=OpenFileDialog(AssetKind::Material,component->assetPath);
+            if (auto dropped=AcceptAsset({L".material"})) path=dropped;
+            if (component->material && ImGui::SmallButton("Clear Material")) path=std::string{};
+            if (path)
+            {
+                scene.SetMaterialAsset(entity,inspector.GetResources(),*path);
+                result.changed=result.finished=true;
+            }
+            ImGui::TextDisabled("Select the material in Assets to edit shared parameters.");
+        }
 	}
 	catch (const std::exception& e)
 	{
-		std::cerr << e.what() << std::endl;
+		ImGui::TextWrapped("Asset error: %s",e.what());
+        std::cerr << e.what() << std::endl;
 	}
 
 
@@ -190,7 +163,7 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
         if (ImGui::ColorEdit3(mode == 1 ? "Fallback Color" : "Background Color", &component->backgroundColor.x))
             result.changed = true;
         result.finished |= ImGui::IsItemDeactivatedAfterEdit();
-        if (mode == 1) ImGui::TextWrapped("Uses the skybox selected in Project Settings.");
+        if (mode == 1) ImGui::TextWrapped("Uses the skybox selected in Scene Settings.");
         if (wasPrimary != component->primary)
 		{
 			scene.SetPrimaryCamera(
@@ -273,6 +246,7 @@ static void DrawAudioSource(Entity entity, CrashOut::Scene& scene, Inspector& in
         }
         catch (const std::exception& e) { std::cerr << e.what() << '\n'; }
     }
+    if (auto dropped=AcceptAsset({L".wav"})) { a->assetPath=*dropped; finished=true; }
     if (!a->assetPath.empty() && ImGui::SmallButton("Clear Clip"))
     {
         a->assetPath.clear();
@@ -336,12 +310,18 @@ static const std::unordered_map<std::type_index, DrawFunction> componentDrawers 
 
 Component::Component(std::type_index type) : myComponentType(type), myComponentName(type.name())
 {
-	if (type == typeid(AudioSourceComponent))
-		myComponentName = "Audio Source";
-	if (type == typeid(StandaloneBoxColliderComponent))
-		myComponentName = "Box Collider (No Physics)";
-	if (myComponentName.rfind("struct ", 0) == 0)
-		myComponentName.erase(0, 7);
+    if (type == typeid(NameComponent)) myComponentName = "Name";
+    else if (type == typeid(TransformComponent)) myComponentName = "Transform";
+    else if (type == typeid(MeshComponent)) myComponentName = "Mesh";
+    else if (type == typeid(MaterialComponent)) myComponentName = "Material";
+    else if (type == typeid(AudioSourceComponent)) myComponentName = "Audio Source";
+    else if (type == typeid(CameraComponent)) myComponentName = "Camera";
+    else if (type == typeid(BoxColliderComponent)) myComponentName = "Box Collider (Physics)";
+    else if (type == typeid(StandaloneBoxColliderComponent)) myComponentName = "Box Collider (No Physics)";
+    else if (type == typeid(PointLightComponent)) myComponentName = "Point Light";
+    else if (type == typeid(DirectionalLightComponent)) myComponentName = "Directional Light";
+    else if (type == typeid(SpotLightComponent)) myComponentName = "Spot Light";
+    else if (myComponentName.rfind("struct ", 0) == 0) myComponentName.erase(0, 7);
 }
 
 
@@ -352,59 +332,47 @@ void Component::Init(std::type_index aComponentType)
 
 void Component::Update(Entity& entityId, CrashOut::Scene& scene, Inspector& aInspector)
 {
+    auto& registry = scene.GetRegistry();
+    ImGui::PushID(static_cast<int>(entityId));
+    ImGui::PushID(myComponentType.name());
 
-	auto& registry = scene.GetRegistry();
+    // The header is persistent in ImGui's storage, scoped by entity and type.
+    // Keep its options accessible even while the properties are folded.
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float rightEdge = ImGui::GetCursorPosX() + available;
+    const float buttonWidth = ImGui::CalcTextSize("...").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    const bool expanded = ImGui::CollapsingHeader(myComponentName.c_str(),
+        ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+    ImGui::OpenPopupOnItemClick("ComponentSettings", ImGuiPopupFlags_MouseButtonRight);
+    if (available > buttonWidth * 2.0f)
+    {
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(rightEdge - buttonWidth);
+        if (ImGui::SmallButton("...")) ImGui::OpenPopup("ComponentSettings");
+    }
 
+    bool removed = false;
+    if (ImGui::BeginPopup("ComponentSettings"))
+    {
+        ImGui::TextUnformatted(myComponentName.c_str());
+        const bool removable = myComponentType != typeid(NameComponent) &&
+            myComponentType != typeid(TransformComponent) &&
+            myComponentType != typeid(RelationshipComponent);
+        if (ImGui::MenuItem("Remove Component", nullptr, false, removable))
+        {
+            removed = registry.RemoveComponent(entityId, myComponentType);
+            if (removed) aInspector.SaveInspector(scene);
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    ImGui::PopID();
 
-	ImGui::PushID(static_cast<int>(entityId));
-	ImGui::PushID(myComponentType.name());
-	ImGui::Text(myComponentName.data());
-	ImGui::SameLine();
-
-
-	float buttonWidth = ImGui::CalcTextSize("...").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-	float posX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - buttonWidth;
-	if (posX > ImGui::GetCursorPosX())
-	{
-		ImGui::SetCursorPosX(posX);
-	}
-
-	if (ImGui::SmallButton("..."))
-	{
-		ImGui::OpenPopup("ComponentSettings");
-	}
-
-	if (ImGui::BeginPopup("ComponentSettings"))
-	{
-		ImGui::TextColored(ImVec4(0, 0, 0, 1), myComponentName.data());
-		bool removable =
-			myComponentType != typeid(NameComponent) &&
-			myComponentType != typeid(TransformComponent) &&
-			myComponentType != typeid(RelationshipComponent);
-
-		if (ImGui::MenuItem("Remove Component", nullptr, false, removable))
-		{
-			registry.RemoveComponent(
-				entityId, myComponentType);
-
-			aInspector.SaveInspector(scene);
-		}
-
-		ImGui::EndPopup();
-	}
-	ImGui::Separator();
-
-	ImGui::PopID();
-	ImGui::PopID();
-
-
-
-	DrawProperties(entityId, scene, aInspector);
-
-	ImGui::Dummy(ImVec2(0.0f, 20.0f));
-
-
-
+    if (expanded && !removed)
+    {
+        DrawProperties(entityId, scene, aInspector);
+        ImGui::Spacing();
+    }
 }
 
 

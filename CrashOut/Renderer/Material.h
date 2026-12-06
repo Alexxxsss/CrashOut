@@ -3,9 +3,12 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <memory>
+#include <array>
+#include "MaterialAsset.h"
 
 class Renderer;
 class Texture;
+class Shader;
 
 class Material
 {
@@ -20,12 +23,20 @@ public:
 
     void SetTexture(std::shared_ptr<Texture> aTexture);
 
-    void Use();
+    Material(Material&&) = default;
+    Material& operator=(Material&&) = default;
+    void Use(const DirectX::XMFLOAT3& cameraPosition = {0,0,0});
+    MaterialAsset settings;
+    std::array<std::shared_ptr<Texture>, 6> textures;
+    std::shared_ptr<Shader> customShader;
+    bool IsTransparent() const { return settings.transparent; }
+    ID3D11DeviceContext* GetContext() const;
+
 
 private:
     Renderer* myRenderer = nullptr;
 
-    std::shared_ptr<Texture> myDiffuseTexture;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> myConstants;
 
     Microsoft::WRL::ComPtr<ID3D11SamplerState>
         mySamplerState;

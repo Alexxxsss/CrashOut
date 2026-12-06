@@ -1,19 +1,34 @@
 #pragma once
 #include <filesystem>
 #include <optional>
+#include <string>
 
 class AssetBrowser
 {
 public:
     AssetBrowser();
     explicit AssetBrowser(std::filesystem::path projectRoot);
-    enum class Action { Open, Instantiate };
+    enum class Action { Open, Instantiate, CreateEntity, CreateScene, CreatePrefab, Inspect };
     struct Request { Action action; std::filesystem::path path; };
+    const std::filesystem::path& SelectedAsset() const { return selectedAsset; }
+    void ClearSelection() { selectedAsset.clear(); }
     std::optional<Request> Draw(const std::filesystem::path& activePath,
-        bool canEdit, bool inPrefab);
+        bool canEdit, bool inPrefab, const std::filesystem::path& returnScenePath = {});
 
 private:
-    void DrawAssets();
+    std::optional<Request> DrawAssets(bool canEdit);
+    std::string status;
+    enum class CreateKind { Material, Folder, PixelShader, VertexShader, Prefab, Scene, Delete };
+    CreateKind pendingKind=CreateKind::Material;
+    std::filesystem::path pendingPath, myActivePath, myReturnScenePath;
+    std::string dialogError;
+    char nameBuffer[128]{};
+    void DrawCreateMenu(const std::filesystem::path& directory, bool canEdit, int category,
+        std::optional<Request>& request, bool& openDialog);
+    void DrawExplorerItem(const std::filesystem::path& path,bool select);
+    bool CanDelete(const std::filesystem::path& path) const;
+    void DrawDeleteItem(const std::filesystem::path& path,bool canEdit,bool& openDialog);
+    void DrawDialogs(bool canEdit,bool openDialog,std::optional<Request>& request);
     std::optional<Request> DrawDocuments(const std::filesystem::path& activePath,
         bool canEdit, bool inPrefab);
     std::optional<Request> DrawDocumentList(bool prefabs,

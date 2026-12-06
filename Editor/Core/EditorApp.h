@@ -17,6 +17,7 @@
 #include "SceneViewControls.h"
 #include "ProjectSettingsPanel.h"
 #include <string>
+#include <optional>
 class EditorApp
 {
 public:
@@ -58,11 +59,15 @@ private:
 	std::unique_ptr<CrashOut::Scene> scene;
     std::unique_ptr<CrashOut::Scene> previousScene;
     std::filesystem::path previousScenePath;
+    std::optional<EditorDocument> previousDocument;
     Entity previousSelection = 0;
     bool previousGameCamera = false;
     Camera previousEditorCamera;
 
     bool CanEditAssets() const;
+    void BuildAndReloadScripts();
+    void UndoSceneEdit();
+    void PerformSceneClipboard(Hierarchy::ClipboardAction action);
     void HandleAssetRequest(const AssetBrowser::Request& request);
     void ReturnToScene();
 	ID3D11Device* device;

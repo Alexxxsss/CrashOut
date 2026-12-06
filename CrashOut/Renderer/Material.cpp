@@ -17,6 +17,7 @@ void Material::Init(Renderer* renderer)
     desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
 
     desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    desc.MaxAnisotropy = 1;
     desc.MinLOD = 0;
     desc.MaxLOD = D3D11_FLOAT32_MAX;
 
@@ -24,33 +25,42 @@ void Material::Init(Renderer* renderer)
         &desc,
         mySamplerState.ReleaseAndGetAddressOf()
     ));
+    D3D11_BUFFER_DESC buffer{};
+    buffer.ByteWidth = 96;
+    buffer.Usage = D3D11_USAGE_DEFAULT;
+    buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    DX::Check(myRenderer->GetDevice()->CreateBuffer(&buffer, nullptr, myConstants.GetAddressOf()));
 }
 
-void Material::SetTexture(
-    std::shared_ptr<Texture> aTexture)
+
+void Material::SetTexture(std::shared_ptr<Texture> texture)
 {
-    myDiffuseTexture = std::move(aTexture);
+    textures[0] = std::move(texture);
 }
+ID3D11DeviceContext* Material::GetContext() const { return myRenderer->GetContext(); }
 
-void Material::Use()
+void Material::Use(const DirectX::XMFLOAT3& cameraPosition)
 {
-    ID3D11DeviceContext* context =
-        myRenderer->GetContext();
-
-    if (myDiffuseTexture)
+    // t1 is reserved for the shadow map. Match MaterialBuffer in ShaderData.hlsli.
+    auto* context = GetContext();
+    const UINT slots[] = {0,2,3,4,5,6};
+    UINT flags = 0;
+    for (UINT i=0;i<textures.size();++i)
     {
-        myDiffuseTexture->Bind(*myRenderer, 0);
+        if (textures[i]) { textures[i]->Bind(*myRenderer, slots[i]); flags |= 1u << i; }
+        else { ID3D11ShaderResourceView* empty = nullptr; context->PSSetShaderResources(slots[i],1,&empty); }
     }
-    else
-    {
-        ID3D11ShaderResourceView* emptyTexture = nullptr;
-
-        context->PSSetShaderResources(
-            0, 1, &emptyTexture
-        );
-    }
-
-    context->PSSetSamplers(
-        0, 1, mySamplerState.GetAddressOf()
-    );
+    struct Data {
+        DirectX::XMFLOAT4 color, emission, factors, camera, custom;
+        UINT flags, transparent, unlit, pad;
+    };
+    const Data data{settings.color, {settings.emission.x,settings.emission.y,settings.emission.z,0},
+        {settings.normalStrength,settings.roughness,settings.metallic,0},
+        {cameraPosition.x,cameraPosition.y,cameraPosition.z,0}, settings.customParameters,
+        flags, settings.transparent ? 1u : 0u, settings.unlit ? 1u : 0u, 0};
+    static_assert(sizeof(Data)==96);
+    context->UpdateSubresource(myConstants.Get(),0,nullptr,&data,0,0);
+    context->PSSetConstantBuffers(3,1,myConstants.GetAddressOf());
+    context->VSSetConstantBuffers(3,1,myConstants.GetAddressOf());
+    context->PSSetSamplers(0,1,mySamplerState.GetAddressOf());
 }

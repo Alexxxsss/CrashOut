@@ -13,6 +13,7 @@ class GameBuildPanel
 public:
     void Draw(HWND owner, const CrashOut::Scene& scene, const std::filesystem::path& scenePath, bool unavailable);
     void Update();
+    void Open() { myOpen = true; myRefreshOnOpen = true; }
     bool IsBuilding() const { return myBuilder.IsBuilding(); }
 
 private:
@@ -26,4 +27,6 @@ private:
     std::array<char, 256> myGameName{"MyGame"};
     std::filesystem::path myIconPath;
     std::string myStatus;
+    bool myOpen = false;
+    bool myRefreshOnOpen = false;
 };

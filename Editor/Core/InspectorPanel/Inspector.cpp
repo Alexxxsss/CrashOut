@@ -1,3 +1,9 @@
+#include "Scripting/ScriptSource.h"
+#include "AssetDragDrop.h"
+#include "Renderer/Material.h"
+#include <fstream>
+#include <iterator>
+#include <algorithm>
 #include "Inspector.h"
 #include "imgui.h"
 #include "imgui_impl_win32.h"
@@ -79,18 +85,20 @@ SavePrefabDialog()
 
 
 template<typename T>
-void DrawAddComponentItem(const char* name, Registry& registry, Entity entity)
+bool DrawAddComponentItem(const char* name, Registry& registry, Entity entity)
 {
 	bool exists = registry.HasComponent<T>(entity);
 
 	if (ImGui::MenuItem(name, nullptr, false, !exists))
 	{
 		registry.AddComponent<T>(entity);
+        return true;
 	}
+    return false;
 }
 
 template<typename T>
-void DrawScriptField(
+bool DrawScriptField(
     nlohmann::json& properties,
     const CrashOut::ScriptField& field)
 {
@@ -105,6 +113,7 @@ void DrawScriptField(
     {
         properties[field.name] = value;
     }
+    return result.finished;
 }
 
 
@@ -117,9 +126,31 @@ void Inspector::Init()
 
 }
 
-void Inspector::Update(CrashOut::Scene& scene, Entity& selectedEntity, const CrashOut::ScriptRegistry& scriptRegistry)
+void Inspector::Update(CrashOut::Scene& scene, Entity& selectedEntity, const CrashOut::ScriptRegistry& scriptRegistry, bool canEdit)
 {
-    ImGui::Begin("Inspector");
+    // Deleting an inspected asset must invalidate its draft, even if a new asset
+    // is later created at the same path.
+    std::error_code assetError;
+    if (!myInspectedAsset.empty() && !std::filesystem::exists(myInspectedAsset,assetError) && !assetError)
+        myInspectedAsset.clear();
+
+    if (myAddComponentEntity != 0 && myAddComponentEntity == selectedEntity)
+    {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNextWindowCollapsed(false);
+    }
+    if (!ImGui::Begin("Inspector"))
+    {
+        ImGui::End();
+        return;
+    }
+    if (!canEdit)
+    {
+        myAddComponentEntity = 0;
+        ImGui::TextDisabled("Wait for builds to finish before editing components.");
+        ImGui::End();
+        return;
+    }
 
     auto& registry = scene.GetRegistry();
 
@@ -189,35 +220,36 @@ void Inspector::DrawAddComponent(
 
     bool openCreateScript = false;
 
-    // Add Component button.
-    if (ImGui::Button("Add Component", ImVec2(-1, 0)))
-    {
+    // The hierarchy's Add > Component action uses this same picker.
+    const bool requested = myAddComponentEntity == entity;
+    myAddComponentEntity = 0;
+    if (ImGui::Button("Add Component", ImVec2(-1, 0)) || requested)
         ImGui::OpenPopup("AddComponentPopup");
-    }
 
     // Add Component popup.
     if (ImGui::BeginPopup("AddComponentPopup"))
     {
+        bool changed = false;
         ImGui::TextDisabled("Built-in Components");
 
-        DrawAddComponentItem<MeshComponent>(
+        changed |= DrawAddComponentItem<MeshComponent>(
             "Mesh", registry, entity);
 
-        DrawAddComponentItem<MaterialComponent>(
+        changed |= DrawAddComponentItem<MaterialComponent>(
             "Material", registry, entity);
 
         if (ImGui::MenuItem("Audio Source", nullptr, false,
             !registry.HasComponent<AudioSourceComponent>(entity)))
         {
             registry.AddComponent<AudioSourceComponent>(entity);
-            SaveInspector(scene);
+            changed = true;
         }
 
-        DrawAddComponentItem<CameraComponent>(
+        changed |= DrawAddComponentItem<CameraComponent>(
             "Camera", registry, entity);
 
         if (scene.GetParent(entity) == 0)
-            DrawAddComponentItem<BoxColliderComponent>(
+            changed |= DrawAddComponentItem<BoxColliderComponent>(
                 "Box Collider (Physics)", registry, entity);
         else
             ImGui::TextDisabled("Box Collider (Physics) - root only");
@@ -226,16 +258,16 @@ void Inspector::DrawAddComponent(
             !registry.HasComponent<StandaloneBoxColliderComponent>(entity)))
         {
             registry.AddComponent<StandaloneBoxColliderComponent>(entity);
-            SaveInspector(scene);
+            changed = true;
         }
 
-        DrawAddComponentItem<PointLightComponent>(
+        changed |= DrawAddComponentItem<PointLightComponent>(
             "Point Light", registry, entity);
 
-        DrawAddComponentItem<DirectionalLightComponent>(
+        changed |= DrawAddComponentItem<DirectionalLightComponent>(
             "Directional Light", registry, entity);
 
-        DrawAddComponentItem<SpotLightComponent>(
+        changed |= DrawAddComponentItem<SpotLightComponent>(
             "Spot Light", registry, entity);
 
         ImGui::Separator();
@@ -278,6 +310,7 @@ void Inspector::DrawAddComponent(
                 scripts->scripts.push_back(
                     std::move(entry)
                 );
+                changed = true;
             }
         }
 
@@ -289,6 +322,7 @@ void Inspector::DrawAddComponent(
         }
 
         ImGui::EndPopup();
+        if (changed) SaveInspector(scene);
 
     } // IMPORTANT: Close the Add Component if here.
 
@@ -403,6 +437,7 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
     if (!component)
         return;
 
+    ImGui::PushID(static_cast<int>(entity));
     for (size_t i = 0; i < component->scripts.size(); ++i)
     {
         auto& entry = component->scripts[i];
@@ -411,15 +446,47 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
 
         ImGui::Separator();
 
-        bool expanded =
-            ImGui::CollapsingHeader(
-                entry.type.c_str(),
-                ImGuiTreeNodeFlags_DefaultOpen
-            );
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float rightEdge = ImGui::GetCursorPosX() + available;
+        const float buttonWidth = ImGui::CalcTextSize("...").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        const bool expanded = ImGui::CollapsingHeader(entry.type.c_str(),
+            ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+        ImGui::OpenPopupOnItemClick("ScriptSettings", ImGuiPopupFlags_MouseButtonRight);
+        if (available > buttonWidth * 2.0f)
+        {
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(rightEdge - buttonWidth);
+            if (ImGui::SmallButton("...")) ImGui::OpenPopup("ScriptSettings");
+        }
+
+        bool remove = false;
+        if (ImGui::BeginPopup("ScriptSettings"))
+        {
+            if (ImGui::MenuItem("Open Script"))
+            {
+                try
+                {
+                    const auto path = ScriptSource::FindRegistered(entry.type,
+                        ScriptSource::Directory(EditorProjectRoot()));
+                    ScriptSource::Open(path);
+                    myScriptSourceStatus = "Opened script: " + EditorPathText(path.filename());
+                }
+                catch (const std::exception& e) { myScriptSourceStatus = e.what(); }
+            }
+            if (ImGui::MenuItem("Remove Script")) remove = true;
+            ImGui::EndPopup();
+        }
+        if (remove)
+        {
+            component->scripts.erase(component->scripts.begin() + i);
+            SaveInspector(scene);
+            ImGui::PopID();
+            break;
+        }
 
         if (expanded)
         {
-            ImGui::Checkbox(
+            bool finished = ImGui::Checkbox(
                 "Enabled",
                 &entry.enabled
             );
@@ -442,25 +509,25 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
                     {
                         if (field.defaultValue.is_boolean())
                         {
-                            DrawScriptField<bool>(
+                            finished |= DrawScriptField<bool>(
                                 entry.properties, field);
                         }
                         else if (
                             field.defaultValue.is_number_float())
                         {
-                            DrawScriptField<float>(
+                            finished |= DrawScriptField<float>(
                                 entry.properties, field);
                         }
                         else if (
                             field.defaultValue.is_number_integer())
                         {
-                            DrawScriptField<int>(
+                            finished |= DrawScriptField<int>(
                                 entry.properties, field);
                         }
                         else if (
                             field.defaultValue.is_string())
                         {
-                            DrawScriptField<std::string>(
+                            finished |= DrawScriptField<std::string>(
                                 entry.properties, field);
                         }
                     }
@@ -477,6 +544,7 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
                         {
                             entry.properties[field.name] =
                                 field.defaultValue;
+                            finished = true;
                         }
 
                         ImGui::PopID();
@@ -484,12 +552,14 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
                 }
             }
 
+            if (finished) SaveInspector(scene);
             if (ImGui::Button("Remove Script"))
             {
                 component->scripts.erase(
                     component->scripts.begin() + i
                 );
 
+                SaveInspector(scene);
                 ImGui::PopID();
 
                 break;
@@ -498,6 +568,9 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
 
         ImGui::PopID();
     }
+    if (!myScriptSourceStatus.empty())
+        ImGui::TextWrapped("%s", myScriptSourceStatus.c_str());
+    ImGui::PopID();
 }
 
 
@@ -596,4 +669,154 @@ void Inspector::DrawPrefab(
             myPrefabStatus.clear();
         }
     }
+}
+
+namespace
+{
+    bool DrawMaterialReference(const char* title,std::string& value,bool shader)
+    {
+        namespace fs=std::filesystem;
+        ImGui::PushID(title);
+        ImGui::TextUnformatted(title);
+        bool changed=false;
+        std::string label=(value.empty() ? std::string("Select / drop asset...") : value)+"###Path";
+        if (ImGui::Button(label.c_str(),ImVec2(-1,0)))
+        {
+            wchar_t filename[32768]{};
+            auto initial=(EditorProjectRoot()/L"Assets").wstring();
+            OPENFILENAMEW dialog{};
+            dialog.lStructSize=sizeof(dialog);
+            dialog.hwndOwner=static_cast<HWND>(ImGui::GetWindowViewport()->PlatformHandleRaw);
+            dialog.lpstrFile=filename; dialog.nMaxFile=32768; dialog.lpstrInitialDir=initial.c_str();
+            dialog.lpstrFilter=shader ? L"HLSL Shader\0*.hlsl\0" : L"Textures\0*.png;*.jpg;*.jpeg;*.bmp;*.dds;*.tif;*.tiff;*.gif\0";
+            dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
+            if (GetOpenFileNameW(&dialog))
+            {
+                auto relative=fs::path(filename).lexically_relative(EditorProjectRoot());
+                if (relative.empty() || relative.has_root_path() || *relative.begin()!=L"Assets")
+                { ImGui::PopID(); throw std::runtime_error("Choose a file inside Assets."); }
+                value=EditorPathText(relative); changed=true;
+            }
+        }
+        auto drop=shader ? AcceptAsset({L".hlsl"}) : AcceptAsset({L".png",L".jpg",L".jpeg",L".bmp",L".dds",L".tif",L".tiff",L".gif"});
+        if (drop) { value=*drop; changed=true; }
+        if (!value.empty() && ImGui::SmallButton("Clear")) { value.clear(); changed=true; }
+        ImGui::PopID();
+        return changed;
+    }
+}
+
+void Inspector::DrawAsset(const std::filesystem::path& path,bool disabled)
+{
+    namespace fs=std::filesystem;
+    ImGui::Begin("Inspector");
+    ImGui::TextWrapped("%s",EditorPathText(path.lexically_relative(EditorProjectRoot())).c_str());
+    auto ext=path.extension().wstring();
+    std::transform(ext.begin(),ext.end(),ext.begin(),[](wchar_t c){return std::towlower(c);});
+    if (path!=myInspectedAsset)
+    {
+        myInspectedAsset=path; myAssetLoaded=false; myAssetStatus.clear(); myShaderText.clear();
+    }
+    auto reload=[&]() {
+        if (ext==L".material") myMaterialDraft=MaterialAsset::Load(path);
+        else if (ext==L".hlsl")
+        {
+            std::ifstream f(path,std::ios::binary);
+            if (!f) throw std::runtime_error("Cannot open shader.");
+            std::string source((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
+            if (source.size()>=256*1024) throw std::runtime_error("Shader too large for built-in editor.");
+            myShaderText.assign(256*1024,0);
+            std::copy(source.begin(),source.end(),myShaderText.begin());
+        }
+        myAssetLoaded=true; myAssetStatus.clear();
+    };
+    try
+    {
+        if (!myAssetLoaded && myAssetStatus.empty()) reload();
+        ImGui::BeginDisabled(disabled);
+        if (ImGui::Button("Reload from disk")) { try { reload(); } catch(const std::exception& e) { myAssetStatus=e.what(); } }
+        if (myAssetLoaded && ext==L".material")
+        {
+            auto& m=myMaterialDraft;
+            ImGui::SeparatorText("Surface");
+            ImGui::ColorEdit4("Base Color / Alpha",&m.color.x);
+            ImGui::Checkbox("Transparent",&m.transparent);
+            ImGui::Checkbox("Unlit",&m.unlit);
+            ImGui::SliderFloat("Roughness",&m.roughness,0,1);
+            ImGui::SliderFloat("Metallic",&m.metallic,0,1);
+            ImGui::SliderFloat("Normal Strength",&m.normalStrength,0,4);
+            ImGui::ColorEdit3("Emission",&m.emission.x,ImGuiColorEditFlags_HDR|ImGuiColorEditFlags_Float);
+            ImGui::SeparatorText("Texture Maps");
+            // Each picker reports problems without aborting the ImGui ID stack.
+            try
+            {
+                DrawMaterialReference("Albedo",m.albedo,false);
+                DrawMaterialReference("Normal Map",m.normal,false);
+                bool hadRoughness=!m.roughnessMap.empty(), hadMetallic=!m.metallicMap.empty();
+                if (DrawMaterialReference("Roughness Map (R)",m.roughnessMap,false) && !hadRoughness && !m.roughnessMap.empty()) m.roughness=1;
+                if (DrawMaterialReference("Metallic Map (R)",m.metallicMap,false) && !hadMetallic && !m.metallicMap.empty()) m.metallic=1;
+                DrawMaterialReference("Ambient Occlusion (R)",m.occlusion,false);
+                bool hadEmission=!m.emissiveMap.empty();
+                if (DrawMaterialReference("Emission Map",m.emissiveMap,false) && !hadEmission && !m.emissiveMap.empty() &&
+                    m.emission.x==0 && m.emission.y==0 && m.emission.z==0) m.emission={1,1,1};
+                ImGui::SeparatorText("Custom Shaders");
+                DrawMaterialReference("Vertex Shader",m.vertexShader,true);
+                DrawMaterialReference("Pixel Shader",m.pixelShader,true);
+            }
+            catch (const std::exception& e) { myAssetStatus=e.what(); }
+            ImGui::DragFloat4("Custom Parameters",&m.customParameters.x,0.01f);
+            ImGui::TextWrapped("Empty shaders use engine defaults. Save & Apply saves your draft, recompiles custom shaders and updates every entity using this material.");
+            if (ImGui::Button("Save & Apply"))
+            {
+                try
+                {
+                    myResources.SaveMaterial(EditorPathText(path.lexically_relative(EditorProjectRoot())),m);
+                    myAssetStatus="Material saved; all references updated.";
+                }
+                catch(const std::exception& e) { myAssetStatus=e.what(); }
+            }
+        }
+        else if (myAssetLoaded && ext==L".hlsl")
+        {
+            ImGui::TextWrapped("Use main as the entry point. Assign this shader in a material and Save & Apply to compile.");
+            ImGui::InputTextMultiline("##Shader",myShaderText.data(),myShaderText.size(),ImVec2(-1,360),ImGuiInputTextFlags_AllowTabInput);
+            if (ImGui::Button("Save Shader"))
+            {
+                try
+                {
+                    auto temp=path; temp+=L".tmp";
+                    std::ofstream f(temp,std::ios::binary|std::ios::trunc);
+                    f<<myShaderText.data(); f.close();
+                    if (!f || !MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+                        throw std::runtime_error("Cannot save shader.");
+                    myAssetStatus="Shader saved. Reapply referencing materials to compile.";
+                }
+                catch(const std::exception& e) { myAssetStatus=e.what(); }
+            }
+        }
+        else if (myAssetLoaded && ScriptSource::IsSourceFile(path) && fs::is_regular_file(path))
+        {
+            ImGui::TextWrapped("C/C++ source file. Save changes in your code editor, then press Ctrl+R to build and reload game scripts.");
+            if (ImGui::Button("Open Script"))
+            {
+                try { ScriptSource::Open(path); myAssetStatus = "Script opened."; }
+                catch (const std::exception& e) { myAssetStatus = e.what(); }
+            }
+        }
+        else if (myAssetLoaded)
+        {
+            std::error_code ec;
+            if (fs::is_regular_file(path,ec))
+            {
+                const auto size=fs::file_size(path,ec);
+                if (!ec) ImGui::Text("Size: %llu bytes",static_cast<unsigned long long>(size));
+                ImGui::TextWrapped("Drag this asset onto a compatible component or material field.");
+            }
+            else ImGui::TextUnformatted("Folder");
+        }
+        ImGui::EndDisabled();
+    }
+    catch(const std::exception& e) { myAssetStatus=e.what(); }
+    if (!myAssetStatus.empty()) ImGui::TextWrapped("%s",myAssetStatus.c_str());
+    ImGui::End();
 }

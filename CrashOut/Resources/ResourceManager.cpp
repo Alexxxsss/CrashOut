@@ -9,6 +9,8 @@
 
 #include <stdexcept>
 #include <iostream>
+#include <algorithm>
+#include <cwctype>
 
 ResourceManager::ResourceManager(Renderer& aRenderer)
     : myRenderer(aRenderer)
@@ -47,9 +49,10 @@ std::shared_ptr<Model> ResourceManager::LoadModel(
 }
 
 std::shared_ptr<Texture> ResourceManager::LoadTexture(
-    const std::wstring& aPath)
+    const std::wstring& aPath, bool linear)
 {
-    auto it = myTextures.find(aPath);
+    const auto key=(linear ? L"linear:" : L"color:")+aPath;
+    auto it = myTextures.find(key);
 
     if (it != myTextures.end())
     {
@@ -58,9 +61,9 @@ std::shared_ptr<Texture> ResourceManager::LoadTexture(
 
     auto texture = std::make_shared<Texture>();
 
-    texture->Load(myRenderer, aPath);
+    texture->Load(myRenderer, aPath,linear);
 
-    myTextures.emplace(aPath, texture);
+    myTextures.emplace(key, texture);
 
     return texture;
 }
@@ -94,16 +97,81 @@ std::shared_ptr<Material> ResourceManager::CreateMaterial(
     return material;
 }
 
+namespace
+{
+    std::string MaterialKey(const std::string& path)
+    {
+        auto p=std::filesystem::u8path(path).lexically_normal();
+        if (p.empty() || p.has_root_path() || *p.begin()!=L"Assets")
+            throw std::runtime_error("Expected an Assets/*.material file.");
+        auto ext=p.extension().wstring();
+        std::transform(ext.begin(),ext.end(),ext.begin(),[](wchar_t c){return std::towlower(c);});
+        if (ext!=L".material") throw std::runtime_error("Expected a .material file.");
+        for (const auto& part:p) if (part==L"..") throw std::runtime_error("Invalid material path.");
+        auto utf8=p.generic_u8string();
+        return std::string(utf8.begin(),utf8.end());
+    }
+}
+std::shared_ptr<Material> ResourceManager::BuildMaterial(const MaterialAsset& settings)
+{
+    settings.Validate();
+    auto result=std::make_shared<Material>();
+    result->Init(&myRenderer);
+    result->settings=settings;
+    const std::string* paths[]={&settings.albedo,&settings.normal,&settings.roughnessMap,
+        &settings.metallicMap,&settings.occlusion,&settings.emissiveMap};
+    for (size_t i=0;i<6;++i)
+        if (!paths[i]->empty()) result->textures[i]=LoadTexture(ResolveAssetPath(std::filesystem::u8path(*paths[i])).wstring(),i>=1 && i<=4);
+    if (!settings.vertexShader.empty() || !settings.pixelShader.empty())
+    {
+        // Compile fresh before committing the asset, so shader edits are picked up.
+        auto shader=std::make_shared<Shader>();
+        shader->Init(&myRenderer);
+        auto resolve=[&](const std::string& custom,const wchar_t* standard) {
+            return custom.empty() ? CrashOut::AssetPath(standard) : ResolveAssetPath(std::filesystem::u8path(custom));
+        };
+        shader->LoadVertexShader(resolve(settings.vertexShader,L"Shaders/Vertex.hlsl"));
+        shader->LoadPixelShader(resolve(settings.pixelShader,L"Shaders/Pixel.hlsl"));
+        shader->CreateObjectConstantBuffer();
+        result->customShader=std::move(shader);
+    }
+    return result;
+}
+std::shared_ptr<Material> ResourceManager::LoadMaterial(const std::string& path)
+{
+    auto key=MaterialKey(path);
+    auto cacheKey=key;
+    std::transform(cacheKey.begin(),cacheKey.end(),cacheKey.begin(),[](unsigned char c){return c>='A' && c<='Z' ? static_cast<char>(c-'A'+'a') : static_cast<char>(c);});
+    auto it=myMaterials.find(cacheKey);
+    if (it!=myMaterials.end()) return it->second;
+    auto material=BuildMaterial(MaterialAsset::Load(ResolveAssetPath(std::filesystem::u8path(key))));
+    myMaterials.emplace(cacheKey,material);
+    return material;
+}
+void ResourceManager::SaveMaterial(const std::string& path,const MaterialAsset& settings)
+{
+    auto key=MaterialKey(path);
+    auto candidate=BuildMaterial(settings);
+    settings.Save(ResolveAssetPath(std::filesystem::u8path(key)));
+    auto cacheKey=key;
+    std::transform(cacheKey.begin(),cacheKey.end(),cacheKey.begin(),[](unsigned char c){return c>='A' && c<='Z' ? static_cast<char>(c-'A'+'a') : static_cast<char>(c);});
+    auto it=myMaterials.find(cacheKey);
+    if (it!=myMaterials.end()) *it->second=std::move(*candidate);
+    else myMaterials.emplace(cacheKey,std::move(candidate));
+}
 std::shared_ptr<Material> ResourceManager::GetMaterial(
     const std::string& aName) const
 {
     auto it = myMaterials.find(aName);
-
-    if (it != myMaterials.end())
+    if (it != myMaterials.end()) return it->second;
+    try
     {
-        return it->second;
+        auto key=MaterialKey(aName);
+        std::transform(key.begin(),key.end(),key.begin(),[](unsigned char c){return c>='A' && c<='Z' ? static_cast<char>(c-'A'+'a') : static_cast<char>(c);});
+        it=myMaterials.find(key);
+        if (it!=myMaterials.end()) return it->second;
     }
-
+    catch (const std::exception&) {} // Not a file-based material name.
     return nullptr;
 }
 

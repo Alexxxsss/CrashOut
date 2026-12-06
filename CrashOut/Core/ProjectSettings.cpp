@@ -55,9 +55,10 @@ namespace CrashOut
         Validate();
         const char* mode = windowMode == WindowMode::Windowed ? "windowed" :
             windowMode == WindowMode::Borderless ? "borderless" : "fullscreen";
-        Json j = {{"version", 1}, {"skybox", skyboxPath}, {"preview_skybox", previewSkybox},
+        Json j = {{"version", 1},
             {"window_mode", mode}, {"width", width}, {"height", height},
             {"vsync", vsync}, {"resizable", resizable}};
+        if (!skyboxPath.empty() || !previewSkybox) { j["skybox"]=skyboxPath; j["preview_skybox"]=previewSkybox; }
         auto temp = file;
         temp += L".tmp";
         std::ofstream output(temp, std::ios::binary | std::ios::trunc);

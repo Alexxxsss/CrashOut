@@ -40,7 +40,7 @@
     {
       "components": {
         "Material": {
-          "texture_path": "Assets/Textures/brick.png"
+          "asset_path": "Assets/Materials/Brick.material"
         },
         "Mesh": {
           "asset_path": "Assets/Models/Cube.obj",

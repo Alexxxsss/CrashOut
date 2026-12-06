@@ -92,6 +92,7 @@ namespace CrashOut
         LightingSystem myLightingSystem;
         ShadowSystem myShadowSystem;
         SkyboxRenderer mySkybox;
+        std::string myLoadedSkybox;
 
     private:
         std::unique_ptr<Scene> myEditScene;

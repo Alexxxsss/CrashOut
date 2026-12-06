@@ -159,8 +159,19 @@ namespace CrashOut
 
     void Application::RenderScene(Camera& camera, Material& defaultMaterial)
     {
-        mySkybox.Draw(myRenderer, camera);
         auto& scene = GetScene();
+        if (scene.skyboxPath != myLoadedSkybox)
+        {
+            myLoadedSkybox=scene.skyboxPath;
+            mySkybox.Clear();
+            try
+            {
+                if (!myLoadedSkybox.empty())
+                    mySkybox.Load(myRenderer,myResourceManager.ResolveAssetPath(std::filesystem::u8path(myLoadedSkybox)));
+            }
+            catch (const std::exception& e) { mySkybox.Clear(); std::cerr << "[Skybox] " << e.what() << '\n'; }
+        }
+        mySkybox.Draw(myRenderer, camera);
         myLightingSystem.SetAmbient(scene.ambientColor, scene.ambientIntensity);
         myRenderSystem.Render(scene.GetRegistry(), camera, GetShader(),
             defaultMaterial, myLightingSystem, myShadowSystem);
@@ -217,17 +228,7 @@ namespace CrashOut
                 }
             }
         }
-        // ProcessEvents handles the WM_SIZE and recreates the swap-chain buffers before rendering.
-        try
-        {
-            if (settings.skyboxPath.empty()) mySkybox.Clear();
-            else mySkybox.Load(myRenderer, myResourceManager.ResolveAssetPath(std::filesystem::u8path(settings.skyboxPath)));
-        }
-        catch (const std::exception& e)
-        {
-            mySkybox.Clear();
-            std::cerr << "[Skybox] " << e.what() << '\n';
-        }
+        // ProcessEvents handles WM_SIZE before rendering.
     }
 
     void Application::DestroyEntity(Entity entity)

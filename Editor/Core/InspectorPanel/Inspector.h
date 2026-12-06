@@ -7,6 +7,7 @@
 #include <Resources/ResourceManager.h>
 #include "Scripting/ScriptRegistry.h"
 #include <string>
+#include "Renderer/MaterialAsset.h"
 
 class EditorDocument;
 
@@ -22,10 +23,12 @@ public:
 	~Inspector() = default;
 
 
-	void Init();
-	void Update(CrashOut::Scene& scene, Entity& selectedEntity, const CrashOut::ScriptRegistry& scriptRegistry);
+    void DrawAsset(const std::filesystem::path& path, bool disabled);
+    void Init();
+	void Update(CrashOut::Scene& scene, Entity& selectedEntity, const CrashOut::ScriptRegistry& scriptRegistry, bool canEdit = true);
 	void LoadInspectorComponents(CrashOut::Scene& scene, Entity& selectedEntity);
 	bool SaveInspector(CrashOut::Scene& scene);
+    void RequestAddComponent(Entity entity) { myAddComponentEntity = entity; }
 	bool ConsumeBuildRequest()
 	{
 		bool requested = myBuildRequested;
@@ -35,6 +38,14 @@ public:
 		return requested;
 	}
 private:
+    std::filesystem::path myInspectedAsset;
+    MaterialAsset myMaterialDraft;
+    std::string myAssetStatus;
+    std::string myScriptSourceStatus;
+    std::vector<char> myShaderText;
+    bool myAssetLoaded=false;
+    Entity myAddComponentEntity = 0;
+
 	void DrawPrefab(
 		CrashOut::Scene& scene,
 		Entity entity);

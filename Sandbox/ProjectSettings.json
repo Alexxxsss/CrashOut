@@ -1,8 +1,6 @@
 {
   "height": 1080,
-  "preview_skybox": true,
   "resizable": true,
-  "skybox": "Assets/Skyboxes/Panorama_Sky_04-512x512.png",
   "version": 1,
   "vsync": false,
   "width": 1920,

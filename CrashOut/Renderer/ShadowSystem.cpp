@@ -1,3 +1,4 @@
+#include "Material.h"
 #include "ShadowSystem.h"
 #include "Ecs/TransformSystem.h"
 #include "Renderer.h"
@@ -262,6 +263,8 @@ void ShadowSystem::RenderDepth(Registry& registry)
         {
             if (!mesh.model || !mesh.castShadows)
                 continue;
+            const auto* material=registry.GetComponent<MaterialComponent>(entity);
+            if (material && material->material && material->material->IsTransparent()) continue;
             const auto* transform = registry.GetComponent<TransformComponent>(entity);
             if (!transform)
                 continue;

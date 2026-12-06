@@ -64,3 +64,22 @@ cbuffer ShadowBuffer : register(b2)
 };
 Texture2D<float> gShadowMap : register(t1);
 SamplerComparisonState gShadowSampler : register(s1);
+
+// Shared material contract, also available to custom VS/PS shaders.
+cbuffer MaterialBuffer : register(b3)
+{
+    float4 cBaseColor;
+    float4 cEmission;
+    float4 cSurface; // normal strength, roughness, metallic, reserved
+    float4 cCameraPosition;
+    float4 cCustomParameters;
+    uint cTextureFlags; // albedo, normal, roughness, metallic, AO, emission
+    uint cTransparent;
+    uint cUnlit;
+    uint cMaterialPadding;
+};
+Texture2D gNormalMap : register(t2);
+Texture2D gRoughnessMap : register(t3);
+Texture2D gMetallicMap : register(t4);
+Texture2D gOcclusionMap : register(t5);
+Texture2D gEmissiveMap : register(t6);

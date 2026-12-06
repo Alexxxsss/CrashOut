@@ -249,20 +249,20 @@ void GameBuildPanel::RefreshScenes(const fs::path& scenePath)
 
 void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, const fs::path& scenePath, bool unavailable)
 {
-    ImGui::BeginDisabled(unavailable);
-    if (ImGui::Button("Build"))
+    if (!myOpen) return;
+    if (myRefreshOnOpen)
     {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNextWindowCollapsed(false);
+        myRefreshOnOpen = false;
         if (!IsBuilding())
         {
             try { RefreshScenes(scenePath); }
             catch (const std::exception& e) { myStatus = e.what(); }
         }
-        ImGui::OpenPopup("Build Project");
     }
-    ImGui::EndDisabled();
-
-    ImGui::SetNextWindowSize(ImVec2(480, 0), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Build Project", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    ImGui::SetNextWindowSize(ImVec2(480, 0), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Build Project", &myOpen, ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::BeginDisabled(IsBuilding() || unavailable);
         ImGui::TextUnformatted("Game Name");
@@ -341,12 +341,12 @@ void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, const fs::pa
             catch (const std::exception& e) { myStatus = e.what(); }
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
         ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Close")) myOpen = false;
         if (!myStatus.empty()) ImGui::TextWrapped("%s", myStatus.c_str());
-        ImGui::EndPopup();
     }
+    ImGui::End();
 }
 
 void GameBuildPanel::Update()

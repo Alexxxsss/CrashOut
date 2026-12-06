@@ -36,6 +36,8 @@ namespace CrashOut
         void SetMaterial(Entity entity, ResourceManager& resources,
             const std::string& texturePath);
 
+        void SetMaterialAsset(Entity entity, ResourceManager& resources, const std::string& path);
+
         void SetPrimaryCamera(Entity entity); // 0 clears primary camera
         Entity GetPrimaryCamera() const;
         bool BuildPrimaryCamera(Camera& camera, int width, int height) const;
@@ -50,6 +52,8 @@ namespace CrashOut
 
         std::vector<Entity> GetSubtree(Entity root) const;
 
+        std::string skyboxPath;
+        bool previewSkybox = true;
         DirectX::XMFLOAT3 ambientColor = {1, 1, 1};
         float ambientIntensity = 0.15f;
 

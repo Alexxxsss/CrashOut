@@ -130,6 +130,19 @@ namespace CrashOut
         else myRegistry.AddComponent<MaterialComponent>(entity, std::move(material));
     }
 
+    void Scene::SetMaterialAsset(Entity entity, ResourceManager& resources, const std::string& path)
+    {
+        if (!myRegistry.HasEntity(entity)) throw std::runtime_error("Invalid entity");
+        MaterialComponent material;
+        if (!path.empty())
+        {
+            material.assetPath=NormalizeAssetPath(path);
+            material.material=resources.LoadMaterial(material.assetPath);
+        }
+        if (auto* old=myRegistry.GetComponent<MaterialComponent>(entity)) *old=std::move(material);
+        else myRegistry.AddComponent<MaterialComponent>(entity,std::move(material));
+    }
+
     void Scene::SetPrimaryCamera(Entity entity)
     {
         if (entity != 0 && !myRegistry.HasComponent<CameraComponent>(entity))

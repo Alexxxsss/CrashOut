@@ -24,15 +24,26 @@ float SampleSunShadow(float3 worldPosition)
         gShadowSampler, uv, projected.z - cShadowSettings.y);
 }
 
-float3 CalculateLighting(float3 worldPosition, float3 normal)
+float3 SurfaceLight(float3 n, float3 l, float3 v, float3 base, float roughness, float metallic)
 {
-    float3 total = cAmbient.rgb * cAmbient.a;
+    float nl = saturate(dot(n,l));
+    float3 h = l + v;
+    h *= rsqrt(max(dot(h,h), 1e-8));
+    float power = max(2.0, 2.0 / max(roughness*roughness, 0.0025) - 2.0);
+    float3 f0 = lerp(float3(0.04,0.04,0.04), base, metallic);
+    return nl * (base * (1.0-metallic) + f0 * pow(saturate(dot(n,h)),power));
+}
+float3 CalculateLighting(float3 worldPosition, float3 normal, float3 base, float roughness, float metallic, float ao)
+{
+    float3 total = cAmbient.rgb * cAmbient.a * base * ao;
+    float3 v = cCameraPosition.xyz-worldPosition;
+    v *= rsqrt(max(dot(v,v), 1e-8));
 
     // 1. Directional (sun): same light direction everywhere.
     for (uint i = 0; i < cDirectionalCount; ++i)
     {
         float3 toLight = -normalize(cDirectionalLights[i].direction.xyz);
-        float lambert = max(dot(normal, toLight), 0.0f);
+        float3 lambert = SurfaceLight(normal,toLight,v,base,roughness,metallic);
         total += cDirectionalLights[i].colorIntensity.rgb *
                  cDirectionalLights[i].colorIntensity.a * lambert *
                  SampleSunShadow(worldPosition);
@@ -48,7 +59,7 @@ float3 CalculateLighting(float3 worldPosition, float3 normal)
             continue;
 
         float3 toLight = delta / distanceToLight;
-        float lambert = max(dot(normal, toLight), 0.0f);
+        float3 lambert = SurfaceLight(normal,toLight,v,base,roughness,metallic);
         float falloff = saturate(1.0f - distanceToLight / range);
         falloff *= falloff;
         total += cPointLights[j].colorIntensity.rgb *
@@ -65,7 +76,7 @@ float3 CalculateLighting(float3 worldPosition, float3 normal)
             continue;
 
         float3 toLight = delta / distanceToLight;
-        float lambert = max(dot(normal, toLight), 0.0f);
+        float3 lambert = SurfaceLight(normal,toLight,v,base,roughness,metallic);
         float falloff = saturate(1.0f - distanceToLight / range);
         falloff *= falloff;
 
@@ -84,8 +95,34 @@ float3 CalculateLighting(float3 worldPosition, float3 normal)
 
 float4 main(PixelInput input) : SV_TARGET
 {
-    float4 albedo = gTextureDiffuse.Sample(gTextureSampler, input.tex);
+    float4 albedo = cBaseColor;
+    if (cTextureFlags & 1u) albedo *= gTextureDiffuse.Sample(gTextureSampler,input.tex);
     float3 normal = normalize(input.worldNormal);
-    float3 lighting = CalculateLighting(input.worldPosition, normal);
-    return float4(albedo.rgb * lighting, albedo.a);
+    // Derivative tangent frame supports existing OBJ meshes without tangent vertices.
+    float3 dpdx = ddx(input.worldPosition), dpdy = ddy(input.worldPosition);
+    float2 duvdx = ddx(input.tex), duvdy = ddy(input.tex);
+    float det = duvdx.x*duvdy.y - duvdx.y*duvdy.x;
+    if ((cTextureFlags & 2u) && cSurface.x>0 && abs(det)>1e-8)
+    {
+        float3 tangent = (dpdx*duvdy.y-dpdy*duvdx.y)/det;
+        float3 bitangent = (dpdy*duvdx.x-dpdx*duvdy.x)/det;
+        tangent -= normal*dot(normal,tangent);
+        if (dot(tangent,tangent)>1e-10)
+        {
+            tangent = normalize(tangent);
+            float handedness = dot(cross(normal,tangent),bitangent)<0 ? -1 : 1;
+            bitangent = cross(normal,tangent)*handedness;
+            float3 mapped = gNormalMap.SampleGrad(gTextureSampler,input.tex,duvdx,duvdy).xyz*2-1;
+            // Tangent-space normal maps may be RGB or two-channel (BC5).
+            mapped.z = max(1e-4,sqrt(saturate(1-dot(mapped.xy,mapped.xy))));
+            mapped.xy *= cSurface.x;
+            normal = normalize(tangent*mapped.x+bitangent*mapped.y+normal*mapped.z);
+        }
+    }
+    float roughness = saturate(cSurface.y * ((cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,input.tex).r : 1));
+    float metallic = saturate(cSurface.z * ((cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,input.tex).r : 1));
+    float ao = (cTextureFlags & 16u) ? gOcclusionMap.Sample(gTextureSampler,input.tex).r : 1;
+    float3 emission = cEmission.rgb * ((cTextureFlags & 32u) ? gEmissiveMap.Sample(gTextureSampler,input.tex).rgb : float3(1,1,1));
+    float3 lit = cUnlit ? albedo.rgb : CalculateLighting(input.worldPosition,normal,albedo.rgb,roughness,metallic,ao);
+    return float4(lit+emission,cTransparent ? albedo.a : 1);
 }

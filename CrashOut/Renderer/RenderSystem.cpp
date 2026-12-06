@@ -11,6 +11,9 @@
 #include "../Ecs/Components.h"
 #include "Ecs/TransformSystem.h"
 #include <DirectXMath.h>
+#include "DXError.h"
+#include <algorithm>
+#include <vector>
 
 using namespace DirectX;
 
@@ -38,34 +41,64 @@ void RenderSystem::Render(
     aLightingSystem.UpdateAndBind(aRegistry); // PS b1: colors/intensity.
     aShadowSystem.BindForLighting();          // PS b2/t1/s1: sun shadows.
 
+    auto* context = aDefaultMaterial.GetContext();
+    auto cameraWorld = XMMatrixInverse(nullptr,view);
+    XMFLOAT3 eye;
+    XMStoreFloat3(&eye,cameraWorld.r[3]);
+
+    struct DrawItem { MeshComponent* mesh; Material* material; XMFLOAT4X4 world; float z; };
+    std::vector<DrawItem> opaque, transparent;
     for (auto& [entity, mesh] : meshPool->data)
     {
-        if (!mesh.model)
-            continue;
-
-        auto* transform =
-            aRegistry.GetComponent<TransformComponent>(entity);
-
-        if (!transform)
-            continue;
-
+        if (!mesh.model || !aRegistry.GetComponent<TransformComponent>(entity)) continue;
+        auto* component = aRegistry.GetComponent<MaterialComponent>(entity);
+        Material* material = component && component->material ? component->material.get() : &aDefaultMaterial;
         XMMATRIX world = CrashOut::TransformSystem::GetWorldMatrix(aRegistry, entity);
-        XMMATRIX mvp = world * viewProjection;
-
-        aShader.UpdateObjectBuffer(world, mvp);
-
-        auto* material =
-            aRegistry.GetComponent<MaterialComponent>(entity);
-
-        if (material && material->material)
-        {
-            material->material->Use();
-        }
-        else
-        {
-            aDefaultMaterial.Use();
-        }
-
-        mesh.model->Render();
+        DrawItem item{&mesh, material, {}, XMVectorGetZ(XMVector3TransformCoord(world.r[3],view))};
+        XMStoreFloat4x4(&item.world,world);
+        (material->IsTransparent() ? transparent : opaque).push_back(item);
     }
+    auto draw = [&](const DrawItem& item) {
+        Shader& shader = item.material->customShader ? *item.material->customShader : aShader;
+        auto world = XMLoadFloat4x4(&item.world);
+        shader.Use();
+        shader.UpdateObjectBuffer(world,world*viewProjection);
+        item.material->Use(eye);
+        item.mesh->model->Render();
+    };
+    // Save incoming state. Opaque geometry uses the ordinary depth-write state.
+    Microsoft::WRL::ComPtr<ID3D11BlendState> oldBlend;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> oldDepth;
+    FLOAT factors[4]; UINT mask, reference;
+    context->OMGetBlendState(oldBlend.GetAddressOf(),factors,&mask);
+    context->OMGetDepthStencilState(oldDepth.GetAddressOf(),&reference);
+    context->OMSetBlendState(nullptr,nullptr,0xffffffff);
+    for (const auto& item:opaque) draw(item);
+    if (!transparent.empty())
+    {
+        if (!myTransparentBlend || !myTransparentDepth)
+        {
+            Microsoft::WRL::ComPtr<ID3D11Device> device;
+            context->GetDevice(device.GetAddressOf());
+            D3D11_BLEND_DESC blend{};
+            auto& rt=blend.RenderTarget[0];
+            rt.BlendEnable=TRUE;
+            rt.SrcBlend=D3D11_BLEND_SRC_ALPHA; rt.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
+            rt.BlendOp=D3D11_BLEND_OP_ADD; rt.SrcBlendAlpha=D3D11_BLEND_ONE;
+            rt.DestBlendAlpha=D3D11_BLEND_INV_SRC_ALPHA; rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+            rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+            DX::Check(device->CreateBlendState(&blend,myTransparentBlend.ReleaseAndGetAddressOf()));
+            D3D11_DEPTH_STENCIL_DESC depth{};
+            depth.DepthEnable=TRUE; depth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
+            depth.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;
+            DX::Check(device->CreateDepthStencilState(&depth,myTransparentDepth.ReleaseAndGetAddressOf()));
+        }
+        std::stable_sort(transparent.begin(),transparent.end(),[](const auto& a,const auto& b){ return a.z>b.z; });
+        context->OMSetBlendState(myTransparentBlend.Get(),nullptr,0xffffffff);
+        context->OMSetDepthStencilState(myTransparentDepth.Get(),0);
+        for (const auto& item:transparent) draw(item);
+    }
+    context->OMSetBlendState(oldBlend.Get(),factors,mask);
+    context->OMSetDepthStencilState(oldDepth.Get(),reference);
+    aShader.Use();
 }

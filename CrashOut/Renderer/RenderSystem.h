@@ -1,5 +1,7 @@
 #pragma once
 
+#include <d3d11.h>
+#include <wrl/client.h>
 class Registry;
 class Camera;
 class Shader;
@@ -21,4 +23,7 @@ public:
         LightingSystem& aLightingSystem,
         ShadowSystem& aShadowSystem
     );
+private:
+    Microsoft::WRL::ComPtr<ID3D11BlendState> myTransparentBlend;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> myTransparentDepth;
 };

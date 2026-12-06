@@ -7,6 +7,7 @@
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
 #include"InspectorPanel/Inspector.h"
+#include "AssetDragDrop.h"
 #include "HierarchyPanel/Hierarchy.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
@@ -85,6 +86,7 @@ int EditorApp::Init()
 		document.path,
 		resources
 	);
+    document.ResetHistory(*scene);
 
 
 
@@ -116,12 +118,74 @@ bool EditorApp::CanEditAssets() const
         !gameBuildPanel.IsBuilding();
 }
 
-void EditorApp::HandleAssetRequest(const AssetBrowser::Request& request)
+// The existing asynchronous GameScripts target build reloads its DLL only
+// after a successful compilation (see Update). Keep all entry points in sync.
+void EditorApp::BuildAndReloadScripts()
+{
+    if (!CanEditAssets()) return;
+    try
+    {
+        scriptBuildManager.StartBuild();
+        scriptBuildStatus = "Compiling GameScripts...";
+    }
+    catch (const std::exception& e) { scriptBuildStatus = e.what(); }
+}
+
+void EditorApp::UndoSceneEdit()
 {
     if (!CanEditAssets()) return;
     sceneView.Finish(*scene, document);
+    if (document.Undo(scene, resources))
+    {
+        if (!scene->GetRegistry().HasEntity(selectedEntity))
+            selectedEntity = document.IsPrefab() ? document.prefabRoot : 0;
+        assetBrowser.ClearSelection();
+        inspector.LoadInspectorComponents(*scene, selectedEntity);
+    }
+}
+
+void EditorApp::PerformSceneClipboard(Hierarchy::ClipboardAction action)
+{
+    if (!CanEditAssets() || !hierarchy.CanClipboardAction(action, *scene, selectedEntity)) return;
+    sceneView.Finish(*scene, document);
+    if (hierarchy.PerformClipboardAction(action, *scene, selectedEntity, inspector) &&
+        action != Hierarchy::ClipboardAction::Copy)
+        assetBrowser.ClearSelection();
+}
+
+void EditorApp::HandleAssetRequest(const AssetBrowser::Request& request)
+{
+    if (request.action==AssetBrowser::Action::Inspect)
+    {
+        selectedEntity=0;
+        return;
+    }
+    if (!CanEditAssets()) return;
+    assetBrowser.ClearSelection();
+    sceneView.Finish(*scene, document);
     try
     {
+        if (request.action==AssetBrowser::Action::CreateEntity)
+        {
+            selectedEntity=scene->CreateEntity("New Entity");
+            if (document.IsPrefab()) scene->SetParent(selectedEntity,document.prefabRoot,false);
+            document.Save(*scene);
+            return;
+        }
+        if (request.action==AssetBrowser::Action::CreateScene || request.action==AssetBrowser::Action::CreatePrefab)
+        {
+            if (std::filesystem::exists(request.path)) throw std::runtime_error("Document already exists.");
+            std::filesystem::create_directories(request.path.parent_path());
+            CrashOut::Scene newScene(EditorPathText(request.path.stem()));
+            if (request.action==AssetBrowser::Action::CreatePrefab)
+            {
+                auto root=newScene.CreateEntity(newScene.GetName());
+                CrashOut::SceneSerializer::SavePrefab(newScene,root,request.path);
+            }
+            else CrashOut::SceneSerializer::Save(newScene,request.path);
+            HandleAssetRequest({AssetBrowser::Action::Open,request.path});
+            return;
+        }
         if (request.action == AssetBrowser::Action::Instantiate)
         {
             if (document.IsPrefab()) return;
@@ -149,15 +213,19 @@ void EditorApp::HandleAssetRequest(const AssetBrowser::Request& request)
             previousGameCamera = useGameCamera;
             previousEditorCamera = editorCamera;
             previousScene = std::move(scene);
+            previousDocument.emplace(std::move(document));
+            document = EditorDocument{};
         }
         else if (!prefab)
         {
             previousScene.reset();
             previousScenePath.clear();
+            previousDocument.reset();
         }
         scene = std::move(next);
         document.path = std::move(nextPath);
         document.prefabRoot = root;
+        document.ResetHistory(*scene);
         selectedEntity = root;
         useGameCamera = false;
         editorCamera = Camera{};
@@ -181,8 +249,18 @@ void EditorApp::ReturnToScene()
     sceneView.Finish(*scene, document);
     if (!document.Save(*scene)) return;
     scene = std::move(previousScene);
-    document.path = std::move(previousScenePath);
-    document.prefabRoot = 0;
+    if (previousDocument)
+    {
+        document = std::move(*previousDocument);
+        previousDocument.reset();
+    }
+    else
+    {
+        document.path = previousScenePath;
+        document.prefabRoot = 0;
+        document.ResetHistory(*scene);
+    }
+    previousScenePath.clear();
     selectedEntity = previousSelection;
     useGameCamera = previousGameCamera;
     editorCamera = previousEditorCamera;
@@ -209,7 +287,7 @@ int EditorApp::Update()
 	ImGui_ImplWin32_NewFrame();
 	ImGui::NewFrame();
 
-	ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+
 
 	gameBuildPanel.Update();
 
@@ -240,24 +318,77 @@ int EditorApp::Update()
 	}
 
 
-	// Check if the Inspector has requested a script build.
-	if (!runtime.IsPlaying() &&
-		!scriptBuildManager.IsBuilding() &&
-		!gameBuildPanel.IsBuilding() &&
-		inspector.ConsumeBuildRequest())
-	{
-		try
-		{
-			scriptBuildManager.StartBuild();
+    // New scripts and Ctrl+R use the same build-and-reload pipeline.
+    if (CanEditAssets() && inspector.ConsumeBuildRequest())
+        BuildAndReloadScripts();
 
-			scriptBuildStatus = "Compiling new script...";
-		}
-		catch (const std::exception& e)
-		{
-			scriptBuildStatus = e.what();
-		}
-	}
+    if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_R))
+    {
+        if (CanEditAssets()) BuildAndReloadScripts();
+        else if (runtime.IsPlaying()) scriptBuildStatus = "Stop Play before building and reloading scripts.";
+    }
 
+    // Main menu bar reserves the top of the viewport; the dockspace begins underneath.
+    if (ImGui::BeginMainMenuBar())
+    {
+        const bool canEdit = CanEditAssets();
+        if (ImGui::BeginMenu("File"))
+        {
+            if (ImGui::MenuItem(document.IsPrefab() ? "Save Prefab" : "Save Scene", "Ctrl+S", false, canEdit))
+            {
+                sceneView.Finish(*scene, document);
+                document.Save(*scene);
+            }
+            if (document.IsPrefab() && ImGui::MenuItem("Save & Back to Scene", nullptr, false, canEdit))
+                ReturnToScene();
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Edit"))
+        {
+            using ClipboardAction = Hierarchy::ClipboardAction;
+            if (ImGui::MenuItem("Undo Scene Edit", "Ctrl+Z", false, canEdit && document.CanUndo()))
+                UndoSceneEdit();
+            ImGui::Separator();
+            if (ImGui::MenuItem("Copy", "Ctrl+C", false, canEdit && hierarchy.CanClipboardAction(ClipboardAction::Copy, *scene, selectedEntity)))
+                PerformSceneClipboard(ClipboardAction::Copy);
+            if (ImGui::MenuItem("Paste", "Ctrl+V", false, canEdit && hierarchy.CanClipboardAction(ClipboardAction::Paste, *scene, selectedEntity)))
+                PerformSceneClipboard(ClipboardAction::Paste);
+            if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, canEdit && hierarchy.CanClipboardAction(ClipboardAction::Duplicate, *scene, selectedEntity)))
+                PerformSceneClipboard(ClipboardAction::Duplicate);
+            ImGui::Separator();
+            if (ImGui::MenuItem("Project Settings...", nullptr, false, canEdit))
+                projectSettingsPanel.Open();
+            if (ImGui::MenuItem("Scene Settings...", nullptr, false, canEdit))
+                projectSettingsPanel.OpenScene();
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Build"))
+        {
+            const bool canOpenBuild = gameBuildPanel.IsBuilding() ||
+                (!document.IsPrefab() && !runtime.IsPlaying() && !scriptBuildManager.IsBuilding());
+            if (ImGui::MenuItem("Build Project...", nullptr, false, canOpenBuild))
+                gameBuildPanel.Open();
+            ImGui::Separator();
+            if (ImGui::MenuItem("Build & Reload Scripts", "Ctrl+R", false, canEdit))
+                BuildAndReloadScripts();
+            if (ImGui::MenuItem("Reload Scripts", nullptr, false, canEdit))
+            {
+                try
+                {
+                    scriptModule.Reload(CRASHOUT_SCRIPT_DLL);
+                    scriptBuildStatus = "Scripts reloaded successfully!";
+                }
+                catch (const std::exception& e)
+                {
+                    scriptBuildStatus = std::string("Reload failed: ") + e.what();
+                    std::cerr << scriptBuildStatus << '\n';
+                }
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndMainMenuBar();
+    }
+	ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
 	// Toolbar.
 	ImGui::Begin("Toolbar");
@@ -301,64 +432,15 @@ int EditorApp::Update()
 	ImGui::Checkbox("Game Camera", &useGameCamera);
 	ImGui::SameLine();
 
-	ImGui::Checkbox("Gizmos", &useGizmos);
-	ImGui::SameLine();
+    ImGui::Checkbox("Gizmos", &useGizmos);
 
+    // Transform modes live in the main Toolbar, not inside the Scene viewport.
+    ImGui::BeginDisabled(!CanEditAssets() || useGameCamera);
+    sceneView.DrawToolbar();
+    ImGui::EndDisabled();
 
-	
-
-
-	ImGui::BeginDisabled(
-		runtime.IsPlaying() ||
-		scriptBuildManager.IsBuilding() || gameBuildPanel.IsBuilding()
-	);
-
-
-	if (ImGui::Button("Build & Reload Scripts"))
-	{
-		try
-		{
-			scriptBuildManager.StartBuild();
-
-			scriptBuildStatus = "Compiling GameScripts...";
-		}
-		catch (const std::exception& e)
-		{
-			scriptBuildStatus = e.what();
-		}
-	}
-
-	ImGui::SameLine();
-
-
-	if (ImGui::Button("Reload Scripts"))
-	{
-		try
-		{
-			scriptModule.Reload(CRASHOUT_SCRIPT_DLL);
-
-			scriptBuildStatus =
-				"Scripts reloaded successfully!";
-		}
-		catch (const std::exception& e)
-		{
-			scriptBuildStatus =
-				std::string("Reload failed: ") + e.what();
-
-			std::cerr << scriptBuildStatus << '\n';
-		}
-	}
-	ImGui::SameLine();
-
-	if (ImGui::Button("Project Settings")) projectSettingsPanel.Open();
-
-	ImGui::EndDisabled();
-
-
-	ImGui::SameLine();
-	gameBuildPanel.Draw(editorWindow.GetHwnd(), *scene, document.path,
-		document.IsPrefab() || runtime.IsPlaying() || scriptBuildManager.IsBuilding());
-
+    if (gameBuildPanel.IsBuilding())
+        ImGui::TextDisabled("Building game...");
 	ImGui::Separator();
 
 	if (scriptBuildManager.IsBuilding())
@@ -391,7 +473,10 @@ int EditorApp::Update()
     ImGui::TextWrapped("%s", document.status.c_str());
 	ImGui::End();
 
-    if (auto request = assetBrowser.Draw(document.path, CanEditAssets(), document.IsPrefab()))
+    gameBuildPanel.Draw(editorWindow.GetHwnd(), *scene, document.path,
+        document.IsPrefab() || runtime.IsPlaying() || scriptBuildManager.IsBuilding());
+
+    if (auto request = assetBrowser.Draw(document.path, CanEditAssets(), document.IsPrefab(), previousScenePath))
         HandleAssetRequest(*request);
 
     if (CanEditAssets() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
@@ -426,14 +511,14 @@ int EditorApp::Update()
 		hierarchy.Update(
 			*scene,
 			selectedEntity,
-			inspector
+			inspector,
+            CanEditAssets()
 		);
 
-		inspector.Update(
-			*scene,
-			selectedEntity,
-			scriptModule.GetRegistry()
-		);
+        if (selectedEntity != 0) assetBrowser.ClearSelection();
+        if (!assetBrowser.SelectedAsset().empty())
+            inspector.DrawAsset(assetBrowser.SelectedAsset(), !CanEditAssets());
+        else inspector.Update(*scene,selectedEntity,scriptModule.GetRegistry(),CanEditAssets());
 	}
 	else
 	{
@@ -465,8 +550,10 @@ int EditorApp::Update()
 	/// Starting
 	///
 	projectSettingsPanel.Draw(editorWindow.GetHwnd(), renderer, !CanEditAssets());
+    projectSettingsPanel.DrawScene(editorWindow.GetHwnd(), renderer,*scene,document,!CanEditAssets());
     const bool sceneVisible = ImGui::Begin("Scene", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     const bool sceneEditable = CanEditAssets() && !useGameCamera;
+    const bool sceneFocused = sceneVisible && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
 	ImVec2 size = ImGui::GetContentRegionAvail();
 
@@ -499,6 +586,29 @@ int EditorApp::Update()
         // An interactive item captures clicks rather than moving the dock window.
         ImGui::InvisibleButton("##SceneViewport", size, ImGuiButtonFlags_MouseButtonLeft |
             ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        if (sceneEditable)
+        {
+            if (auto path=AcceptAsset({L".prefab",L".obj"}))
+            {
+                try
+                {
+                    auto full=EditorProjectRoot()/std::filesystem::u8path(*path);
+                    Entity parent=document.IsPrefab()?document.prefabRoot:0;
+                    if (full.extension()==L".prefab")
+                        selectedEntity=CrashOut::SceneSerializer::InstantiatePrefab(*scene,full,resources,parent);
+                    else
+                    {
+                        auto entity=scene->CreateEntity(EditorPathText(full.stem()));
+                        try { scene->SetMesh(entity,resources,*path); if(parent) scene->SetParent(entity,parent,false); }
+                        catch (...) { scene->DestroyEntity(entity); throw; }
+                        selectedEntity=entity;
+                    }
+                    assetBrowser.ClearSelection();
+                    document.Save(*scene);
+                }
+                catch(const std::exception& e) { document.status=e.what(); }
+            }
+        }
         const ImVec2 imageMin = ImGui::GetItemRectMin();
         const ImVec2 imageMax = ImGui::GetItemRectMax();
         ImGui::GetWindowDrawList()->AddImage((ImTextureID)(intptr_t)sceneTarget.GetSRV(), imageMin, imageMax);
@@ -508,7 +618,7 @@ int EditorApp::Update()
         else
             sceneView.Finish(*scene, document);
 
-        projectSettingsPanel.DrawBackground(renderer, *activeCamera, activeCamera == &editorCamera);
+        projectSettingsPanel.DrawBackground(renderer, *activeCamera, activeCamera == &editorCamera,activeScene);
 		renderSystem.Render(
 			activeScene.GetRegistry(),
 			*activeCamera,
@@ -532,8 +642,32 @@ int EditorApp::Update()
 	}
     else
         sceneView.Finish(*scene, document);
+    sceneView.DrawObjectMenus(*scene, document, selectedEntity, sceneEditable && sceneVisible);
 
 	ImGui::End();
+
+    // Execute only once, after both the hierarchy and the viewport are finished
+    // drawing. Undo can replace the scene, so no activeScene reference is used after this.
+    const auto& input = ImGui::GetIO();
+    const bool sceneShortcuts = CanEditAssets() && !input.AppFocusLost &&
+        !input.WantTextInput && !ImGui::IsAnyItemActive() &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+        !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle);
+    if (sceneShortcuts)
+    {
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z))
+            UndoSceneEdit();
+        else if ((sceneFocused && sceneEditable) || hierarchy.IsFocused())
+        {
+            using ClipboardAction = Hierarchy::ClipboardAction;
+            if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D))
+                PerformSceneClipboard(ClipboardAction::Duplicate);
+            else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C))
+                PerformSceneClipboard(ClipboardAction::Copy);
+            else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V))
+                PerformSceneClipboard(ClipboardAction::Paste);
+        }
+    }
 	///
 	/// ENDING
 	///

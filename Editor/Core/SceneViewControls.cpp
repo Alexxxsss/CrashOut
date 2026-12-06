@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <array>
 
 using namespace DirectX;
 namespace
@@ -136,18 +137,118 @@ namespace
         if (!first)
             camera.Frame(total.Center,(std::max)(0.25f,XMVectorGetX(XMVector3Length(XMLoadFloat3(&total.Extents)))));
     }
+    constexpr float HandlePixels = 85.f;
+    constexpr float RingPixels = 65.f;
+    constexpr int RingSegments = 64;
+    constexpr float Pi = 3.14159265358979323846f;
     struct Handle { ImVec2 tip{}; bool visible=false; };
-    void MakeHandles(const Viewport& vp, FXMVECTOR center, ImVec2& origin, Handle (&handles)[3])
+    struct Ring
+    {
+        std::array<ImVec2,RingSegments+1> points{};
+        std::array<bool,RingSegments+1> visible{};
+    };
+
+    float GizmoUnits(const Viewport& vp, FXMVECTOR center, float pixels, ImVec2& origin)
     {
         float depth;
-        if (!vp.Project(center,origin,&depth)) return;
-        const float units = 85.f * 2.f * depth / (vp.Height()*XMVectorGetY(vp.projection.r[1]));
+        if (!vp.Project(center,origin,&depth)) return 0;
+        const float denominator=vp.Height()*std::abs(XMVectorGetY(vp.projection.r[1]));
+        if (denominator <= 1e-6f) return 0;
+        const float units=pixels*2.f*depth/denominator;
+        return std::isfinite(units) && units>0 ? units : 0;
+    }
+
+    // Move is world-aligned. Rotation and scale use the object's local axes.
+    // For scale, preserve the direction of its own positive local axes even
+    // when a parent has non-uniform scale.
+    XMVECTOR GizmoAxis(const CrashOut::Scene& scene, Entity entity, int axis, bool local, bool scale)
+    {
+        if (!local) return Axis(axis);
+        const auto& registry=scene.GetRegistry();
+        if (scale)
+        {
+            const auto* transform=registry.GetComponent<TransformComponent>(entity);
+            const Entity parent=scene.GetParent(entity);
+            const auto basis=XMMatrixRotationQuaternion(XMLoadFloat4(&transform->rotation)) *
+                (parent?CrashOut::TransformSystem::GetWorldMatrix(registry,parent):XMMatrixIdentity());
+            const auto direction=XMVectorSetW(basis.r[axis],0);
+            if (XMVectorGetX(XMVector3Length(direction))>1e-6f)
+                return XMVector3Normalize(direction);
+        }
+        const auto rotation=CrashOut::TransformSystem::GetWorldRotation(registry,entity);
+        return XMVector3Rotate(Axis(axis),XMLoadFloat4(&rotation));
+    }
+
+    void MakeHandles(const Viewport& vp, FXMVECTOR center, const XMVECTOR (&axes)[3],
+        ImVec2& origin, Handle (&handles)[3], float& units)
+    {
+        units=GizmoUnits(vp,center,HandlePixels,origin);
+        if (units<=0) return;
         for (int i=0;i<3;++i)
         {
-            auto end=XMVectorMultiplyAdd(Axis(i),XMVectorReplicate(units),center);
+            auto end=XMVectorMultiplyAdd(axes[i],XMVectorReplicate(units),center);
             handles[i].visible=vp.Project(end,handles[i].tip) && Distance(origin,handles[i].tip)>12.f;
         }
     }
+
+    void MakeRings(const Viewport& vp, FXMVECTOR center, const XMVECTOR (&axes)[3],
+        ImVec2& origin, Ring (&rings)[3])
+    {
+        const float radius=GizmoUnits(vp,center,RingPixels,origin);
+        if (radius<=0) return;
+        for (int axis=0;axis<3;++axis)
+        {
+            const auto a=axes[(axis+1)%3], b=axes[(axis+2)%3];
+            for (int i=0;i<=RingSegments;++i)
+            {
+                const float angle=2.f*Pi*i/RingSegments;
+                auto offset=XMVectorAdd(XMVectorScale(a,std::cos(angle)*radius),
+                    XMVectorScale(b,std::sin(angle)*radius));
+                rings[axis].visible[i]=vp.Project(XMVectorAdd(center,offset),rings[axis].points[i]);
+            }
+        }
+    }
+
+    bool PlaneDirection(const Ray& ray, FXMVECTOR center, FXMVECTOR normal, XMFLOAT3& result)
+    {
+        const float denominator=Dot(ray.direction,normal);
+        if (std::abs(denominator)<0.06f) return false;
+        const float distance=Dot(XMVectorSubtract(center,ray.origin),normal)/denominator;
+        if (!std::isfinite(distance) || distance<0) return false;
+        auto relative=XMVectorSubtract(XMVectorMultiplyAdd(ray.direction,XMVectorReplicate(distance),ray.origin),center);
+        const float length=XMVectorGetX(XMVector3Length(relative));
+        if (!std::isfinite(length) || length<1e-5f) return false;
+        XMStoreFloat3(&result,XMVectorScale(relative,1.f/length));
+        return true;
+    }
+
+    float ScaledValue(float initial, float factor)
+    {
+        // Keep negative scales mirrored and avoid creating singular transforms.
+        // A zero scale can be recovered by dragging outward.
+        if (initial==0.f)
+            return (std::max)(factor-1.f,0.001f);
+        const float magnitude=std::abs(initial)*factor;
+        return std::isfinite(magnitude) ? std::copysign((std::max)(magnitude,0.001f),initial) : initial;
+    }
+
+    bool CanDelete(const CrashOut::Scene& scene, const EditorDocument& document, Entity entity)
+    {
+        return scene.GetRegistry().HasEntity(entity) &&
+            (!document.IsPrefab() || entity!=document.prefabRoot);
+    }
+}
+
+void SceneViewControls::DrawToolbar()
+{
+    ImGui::BeginDisabled(dragEntity!=0 || looking || rightPending || panning);
+    if (ImGui::RadioButton("Move (W)",mode==Mode::Move)) mode=Mode::Move;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Rotate (E)",mode==Mode::Rotate)) mode=Mode::Rotate;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Scale (R)",mode==Mode::Scale)) mode=Mode::Scale;
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag an axis or the center square for uniform scale.");
 }
 
 void SceneViewControls::Finish(CrashOut::Scene& scene, EditorDocument& document, bool cancel)
@@ -156,11 +257,64 @@ void SceneViewControls::Finish(CrashOut::Scene& scene, EditorDocument& document,
     {
         if (auto* t=scene.GetRegistry().GetComponent<TransformComponent>(dragEntity))
         {
-            if (cancel) t->position=startLocal;
+            if (cancel)
+            {
+                t->position=startLocal;
+                t->rotation=startRotation;
+                t->scale=startScale;
+            }
             else if (changed) document.Save(scene);
         }
     }
-    dragEntity=0; dragAxis=-1; changed=false; looking=false; panning=false;
+    dragEntity=0; dragAxis=-1; changed=false;
+    rightPending=looking=panning=false;
+    rotationPlaneValid=false; accumulatedAngle=0;
+}
+
+void SceneViewControls::DrawObjectMenus(CrashOut::Scene& scene, EditorDocument& document,
+    Entity& selection, bool canEdit)
+{
+    bool requestDelete=false;
+    if (ImGui::BeginPopup("SceneObjectActions"))
+    {
+        auto* name=scene.GetRegistry().GetComponent<NameComponent>(contextEntity);
+        if (name)
+        {
+            ImGui::TextUnformatted(name->name.c_str());
+            ImGui::Separator();
+            if (ImGui::MenuItem("Delete...", "Del", false, canEdit && CanDelete(scene,document,contextEntity)))
+            {
+                deleteEntity=contextEntity;
+                requestDelete=true;
+            }
+        }
+        else ImGui::TextDisabled("No object selected.");
+        ImGui::EndPopup();
+    }
+    // Open the confirmation in the Scene window, not as a child of the menu
+    // that just closed. The Delete key uses the same confirmation.
+    if (requestDelete) ImGui::OpenPopup("Delete Scene Object");
+    if (ImGui::BeginPopupModal("Delete Scene Object",nullptr,ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        const auto* name=scene.GetRegistry().GetComponent<NameComponent>(deleteEntity);
+        const bool allowed=canEdit && name && CanDelete(scene,document,deleteEntity);
+        ImGui::Text("Delete %s and its children?",name?name->name.c_str():"this entity");
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape,false))
+            ImGui::CloseCurrentPopup();
+        ImGui::SetItemDefaultFocus();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!allowed);
+        if (ImGui::Button("Delete") && allowed)
+        {
+            scene.DestroyEntity(deleteEntity);
+            if (!scene.GetRegistry().HasEntity(selection)) selection=0;
+            document.Save(scene);
+            deleteEntity=0;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
 }
 
 void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDocument& document,
@@ -170,20 +324,48 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
     auto& registry=scene.GetRegistry();
     const bool focused=ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     const bool blocked=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
-    if (io.AppFocusLost || blocked || ((dragEntity || looking || panning) && !focused))
+    if (io.AppFocusLost || blocked || ((dragEntity || rightPending || looking || panning) && !focused))
         Finish(scene,document,true);
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) looking=false;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) panning=false;
-    if (dragEntity && (selection!=dragEntity || !registry.HasEntity(dragEntity))) Finish(scene,document,true);
+    if (dragEntity && (selection!=dragEntity || !registry.HasComponent<TransformComponent>(dragEntity)))
+        Finish(scene,document,true);
     if (dragEntity && ImGui::IsKeyPressed(ImGuiKey_Escape,false)) Finish(scene,document,true);
     if (blocked || io.AppFocusLost) return;
+
     if (hovered && !dragEntity)
     {
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !panning)
-        { ImGui::SetWindowFocus(); looking=true; }
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) && !looking)
+        { ImGui::SetWindowFocus(); rightPending=true; }
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) && !looking && !rightPending)
         { ImGui::SetWindowFocus(); panning=true; }
     }
+    // A short right click selects the clicked object and opens a menu. Moving
+    // the mouse or pressing a fly-navigation key while RMB is held starts look.
+    if (rightPending && ImGui::IsMouseDown(ImGuiMouseButton_Right))
+    {
+        const bool flying=!io.WantTextInput && !io.KeyCtrl && !io.KeyAlt &&
+            (ImGui::IsKeyDown(ImGuiKey_W)||ImGui::IsKeyDown(ImGuiKey_A)||ImGui::IsKeyDown(ImGuiKey_S)||
+             ImGui::IsKeyDown(ImGuiKey_D)||ImGui::IsKeyDown(ImGuiKey_Q)||ImGui::IsKeyDown(ImGuiKey_E));
+        if (ImGui::IsMouseDragging(ImGuiMouseButton_Right,4.f) || flying)
+        { looking=true; rightPending=false; }
+    }
+    if (rightPending && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+    {
+        rightPending=false;
+        if (hovered && Distance(ImGui::GetMouseDragDelta(ImGuiMouseButton_Right,4.f),ImVec2{})<4.f)
+        {
+            Viewport vp{min,max,camera.GetView(),camera.GetProjection()};
+            contextEntity=Pick(scene,vp,io.MousePos);
+            if (contextEntity)
+            {
+                selection=contextEntity;
+                ImGui::OpenPopup("SceneObjectActions");
+                return;
+            }
+        }
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) { looking=false; rightPending=false; }
+
     const float speed=5.f*(io.KeyShift?4.f:1.f)*(std::min)(io.DeltaTime,0.1f);
     if (looking)
     {
@@ -201,69 +383,188 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         if (ImGui::IsMousePosValid() && !ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) camera.MoveLocal(-io.MouseDelta.x*0.015f,io.MouseDelta.y*0.015f,0);
     }
-    if (hovered && !dragEntity && !looking && !panning && io.MouseWheel != 0.f)
+    if (hovered && !dragEntity && !looking && !rightPending && !panning && io.MouseWheel != 0.f)
         camera.MoveLocal(0,0,io.MouseWheel*(io.KeyShift?4.f:1.f));
-    if (focused && !looking && !panning && !dragEntity && !io.WantTextInput && !ImGui::IsAnyItemActive() &&
-        ImGui::IsKeyChordPressed(ImGuiKey_F)) FrameSelection(scene,selection,camera);
+    if (focused && !looking && !rightPending && !panning && !dragEntity && !io.WantTextInput &&
+        !ImGui::IsAnyItemActive() && !io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !io.KeySuper)
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_W,false)) mode=Mode::Move;
+        else if (ImGui::IsKeyPressed(ImGuiKey_E,false)) mode=Mode::Rotate;
+        else if (ImGui::IsKeyPressed(ImGuiKey_R,false)) mode=Mode::Scale;
+        else if (ImGui::IsKeyPressed(ImGuiKey_F,false)) FrameSelection(scene,selection,camera);
+        else if (ImGui::IsKeyPressed(ImGuiKey_Delete,false) && CanDelete(scene,document,selection))
+        {
+            deleteEntity=selection;
+            ImGui::OpenPopup("Delete Scene Object");
+            return;
+        }
+    }
 
     Viewport vp{min,max,camera.GetView(),camera.GetProjection()};
     if (dragEntity && ImGui::IsMousePosValid())
     {
-        float parameter;
-        const auto origin=XMLoadFloat3(&startWorld);
-        const auto axis=Axis(dragAxis);
-        if (AxisParameter(vp.MouseRay(io.MousePos),origin,axis,parameter))
+        auto* t=registry.GetComponent<TransformComponent>(dragEntity);
+        const auto center=XMLoadFloat3(&startWorld);
+        const auto axis=XMLoadFloat3(&startWorldAxis);
+        if (mode==Mode::Rotate)
         {
-            float delta=parameter-startParameter;
-            if (io.KeyCtrl) delta=std::round(delta*2.f)*0.5f;
-            XMMATRIX inverse;
-            auto parent=scene.GetParent(dragEntity);
-            if (InverseWorld(parent?CrashOut::TransformSystem::GetWorldMatrix(registry,parent):XMMatrixIdentity(),inverse))
+            float angle=accumulatedAngle;
+            if (rotationPlaneValid)
             {
-                auto* t=registry.GetComponent<TransformComponent>(dragEntity);
-                auto localDelta=XMVector3TransformNormal(XMVectorScale(axis,delta),inverse);
-                XMFLOAT3 result;
-                XMStoreFloat3(&result,XMVectorAdd(XMLoadFloat3(&startLocal),localDelta));
-                if (std::isfinite(result.x) && std::isfinite(result.y) && std::isfinite(result.z))
+                XMFLOAT3 direction;
+                if (PlaneDirection(vp.MouseRay(io.MousePos),center,axis,direction))
                 {
-                    t->position=result;
-                    changed=result.x!=startLocal.x || result.y!=startLocal.y || result.z!=startLocal.z;
+                    auto last=XMLoadFloat3(&lastPlaneVector), next=XMLoadFloat3(&direction);
+                    accumulatedAngle+=std::atan2(Dot(axis,XMVector3Cross(last,next)),Dot(last,next));
+                    lastPlaneVector=direction;
+                    angle=accumulatedAngle;
+                }
+            }
+            else
+            {
+                // Near edge-on rings cannot be intersected reliably. Drag along
+                // the projected ring tangent instead.
+                angle=((io.MousePos.x-startMouse.x)*rotationTangent.x+
+                    (io.MousePos.y-startMouse.y)*rotationTangent.y)/RingPixels;
+            }
+            if (io.KeyCtrl) angle=std::round(angle/(Pi/12.f))*(Pi/12.f);
+            if (std::isfinite(angle) && std::abs(angle)>1e-6f)
+            {
+                const auto delta=XMQuaternionRotationAxis(Axis(dragAxis),angle);
+                XMStoreFloat4(&t->rotation,XMQuaternionNormalize(
+                    XMQuaternionMultiply(delta,XMLoadFloat4(&startRotation))));
+            }
+            else t->rotation=startRotation;
+            changed=std::isfinite(angle) && std::abs(angle)>1e-6f;
+        }
+        else if (mode==Mode::Scale)
+        {
+            float factor=1.f, parameter;
+            bool valid=dragAxis==3;
+            if (dragAxis==3)
+                factor+=(io.MousePos.x-startMouse.x-(io.MousePos.y-startMouse.y))/(HandlePixels*1.41421356f);
+            else if (AxisParameter(vp.MouseRay(io.MousePos),center,axis,parameter))
+            {
+                factor+=(parameter-startParameter)/handleUnits;
+                valid=true;
+            }
+            if (valid && std::isfinite(factor))
+            {
+                if (io.KeyCtrl) factor=std::round(factor*10.f)*0.1f;
+                factor=std::clamp(factor,0.001f,10000.f);
+                auto result=startScale;
+                if (std::abs(factor-1.f)>1e-6f)
+                {
+                    if (dragAxis==0 || dragAxis==3) result.x=ScaledValue(startScale.x,factor);
+                    if (dragAxis==1 || dragAxis==3) result.y=ScaledValue(startScale.y,factor);
+                    if (dragAxis==2 || dragAxis==3) result.z=ScaledValue(startScale.z,factor);
+                }
+                t->scale=result;
+                changed=result.x!=startScale.x || result.y!=startScale.y || result.z!=startScale.z;
+            }
+        }
+        else
+        {
+            float parameter;
+            if (AxisParameter(vp.MouseRay(io.MousePos),center,axis,parameter))
+            {
+                float delta=parameter-startParameter;
+                if (io.KeyCtrl) delta=std::round(delta*2.f)*0.5f;
+                XMMATRIX inverse;
+                auto parent=scene.GetParent(dragEntity);
+                if (InverseWorld(parent?CrashOut::TransformSystem::GetWorldMatrix(registry,parent):XMMatrixIdentity(),inverse))
+                {
+                    auto localDelta=XMVector3TransformNormal(XMVectorScale(axis,delta),inverse);
+                    XMFLOAT3 result;
+                    XMStoreFloat3(&result,XMVectorAdd(XMLoadFloat3(&startLocal),localDelta));
+                    if (std::isfinite(result.x) && std::isfinite(result.y) && std::isfinite(result.z))
+                    {
+                        t->position=result;
+                        changed=result.x!=startLocal.x || result.y!=startLocal.y || result.z!=startLocal.z;
+                    }
                 }
             }
         }
     }
     if (dragEntity && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) Finish(scene,document);
+
     int hot=-1;
     ImVec2 origin{};
-    Handle handles[3]{};
     if (registry.HasComponent<TransformComponent>(selection))
     {
         auto center=CrashOut::TransformSystem::GetWorldMatrix(registry,selection).r[3];
-        MakeHandles(vp,center,origin,handles);
-        if (hovered && !looking && !panning && !dragEntity)
+        XMVECTOR axes[3];
+        for (int i=0;i<3;++i) axes[i]=GizmoAxis(scene,selection,i,mode!=Mode::Move,mode==Mode::Scale);
+        Handle handles[3]{};
+        Ring rings[3]{};
+        float units=0;
+        if (mode==Mode::Rotate) MakeRings(vp,center,axes,origin,rings);
+        else MakeHandles(vp,center,axes,origin,handles,units);
+
+        if (hovered && !looking && !rightPending && !panning && !dragEntity)
         {
             float nearest=8.f;
-            for (int i=0;i<3;++i) if (handles[i].visible)
+            ImVec2 tangent{};
+            if (mode==Mode::Rotate)
             {
-                ImVec2 start{origin.x+(handles[i].tip.x-origin.x)*0.18f,origin.y+(handles[i].tip.y-origin.y)*0.18f};
-                float distance=SegmentDistance(io.MousePos,start,handles[i].tip);
-                if (distance<nearest) {nearest=distance; hot=i;}
+                for (int i=0;i<3;++i) for (int j=0;j<RingSegments;++j)
+                    if (rings[i].visible[j] && rings[i].visible[j+1])
+                    {
+                        const auto a=rings[i].points[j], b=rings[i].points[j+1];
+                        const float length=Distance(a,b);
+                        if (length<0.5f) continue;
+                        const float distance=SegmentDistance(io.MousePos,a,b);
+                        if (distance<nearest)
+                        {
+                            nearest=distance; hot=i;
+                            tangent={(b.x-a.x)/length,(b.y-a.y)/length};
+                        }
+                    }
+            }
+            else
+            {
+                if (mode==Mode::Scale && units>0 && std::abs(io.MousePos.x-origin.x)<=8.f &&
+                    std::abs(io.MousePos.y-origin.y)<=8.f) hot=3;
+                if (hot!=3)
+                    for (int i=0;i<3;++i) if (handles[i].visible)
+                    {
+                        ImVec2 start{origin.x+(handles[i].tip.x-origin.x)*0.18f,origin.y+(handles[i].tip.y-origin.y)*0.18f};
+                        float distance=SegmentDistance(io.MousePos,start,handles[i].tip);
+                        if (distance<nearest) {nearest=distance; hot=i;}
+                    }
             }
             if (hot>=0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             {
-                XMMATRIX inverse;
-                Entity parent=scene.GetParent(selection);
-                if (InverseWorld(parent?CrashOut::TransformSystem::GetWorldMatrix(registry,parent):XMMatrixIdentity(),inverse) &&
-                    AxisParameter(vp.MouseRay(io.MousePos),center,Axis(hot),startParameter))
+                bool valid=false;
+                if (mode==Mode::Rotate)
+                {
+                    rotationPlaneValid=PlaneDirection(vp.MouseRay(io.MousePos),center,axes[hot],lastPlaneVector);
+                    rotationTangent=tangent;
+                    accumulatedAngle=0;
+                    valid=true;
+                }
+                else if (mode==Mode::Scale && hot==3) valid=true;
+                else
+                {
+                    XMMATRIX inverse;
+                    Entity parent=scene.GetParent(selection);
+                    valid=AxisParameter(vp.MouseRay(io.MousePos),center,axes[hot],startParameter) &&
+                        (mode==Mode::Scale || InverseWorld(parent?CrashOut::TransformSystem::GetWorldMatrix(registry,parent):XMMatrixIdentity(),inverse));
+                }
+                if (valid)
                 {
                     ImGui::SetWindowFocus(); dragEntity=selection; dragAxis=hot;
-                    startLocal=registry.GetComponent<TransformComponent>(selection)->position;
-                    XMStoreFloat3(&startWorld,center); changed=false;
+                    const auto* t=registry.GetComponent<TransformComponent>(selection);
+                    startLocal=t->position; startRotation=t->rotation; startScale=t->scale;
+                    XMStoreFloat3(&startWorld,center);
+                    XMStoreFloat3(&startWorldAxis,hot<3?axes[hot]:Axis(0));
+                    handleUnits=units>0?units:1.f; startMouse=io.MousePos; changed=false;
                 }
             }
         }
     }
-    if (hovered && !looking && !panning && !dragEntity && hot<0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+    if (hovered && !looking && !rightPending && !panning && !dragEntity && hot<0 &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left))
     {
         ImGui::SetWindowFocus(); selection=Pick(scene,vp,io.MousePos);
     }
@@ -283,22 +584,58 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
     }
     if (registry.HasComponent<TransformComponent>(selection))
     {
-        for (auto& h:handles) h={};
-        MakeHandles(vp,CrashOut::TransformSystem::GetWorldMatrix(registry,selection).r[3],origin,handles);
+        const auto center=CrashOut::TransformSystem::GetWorldMatrix(registry,selection).r[3];
+        XMVECTOR axes[3];
+        for (int i=0;i<3;++i) axes[i]=GizmoAxis(scene,selection,i,mode!=Mode::Move,mode==Mode::Scale);
+
         const ImU32 colors[]={IM_COL32(239,75,75,255),IM_COL32(75,220,110,255),IM_COL32(75,145,255,255)};
         const char* labels[]={"X","Y","Z"};
-        for (int i=0;i<3;++i) if (handles[i].visible)
+        if (mode==Mode::Rotate)
         {
-            ImVec2 tip=handles[i].tip;
-            const float length=Distance(origin,tip), dx=(tip.x-origin.x)/length, dy=(tip.y-origin.y)/length;
-            ImU32 color=(hot==i || dragAxis==i)?IM_COL32(255,220,80,255):colors[i];
-            ImVec2 base{tip.x-dx*13.f,tip.y-dy*13.f};
-            draw->AddLine(origin,base,color,3.f);
-            draw->AddTriangleFilled(tip,{base.x-dy*5.f,base.y+dx*5.f},{base.x+dy*5.f,base.y-dx*5.f},color);
-            draw->AddText({tip.x+5.f,tip.y+3.f},color,labels[i]);
+            Ring rings[3]{};
+            MakeRings(vp,center,axes,origin,rings);
+            for (int i=0;i<3;++i)
+            {
+                const ImU32 color=(hot==i || dragAxis==i)?IM_COL32(255,220,80,255):colors[i];
+                for (int j=0;j<RingSegments;++j)
+                    if (rings[i].visible[j] && rings[i].visible[j+1])
+                        draw->AddLine(rings[i].points[j],rings[i].points[j+1],color,2.f);
+                const int labelIndex=RingSegments/8;
+                if (rings[i].visible[labelIndex])
+                    draw->AddText({rings[i].points[labelIndex].x+4,rings[i].points[labelIndex].y+3},color,labels[i]);
+            }
         }
-        if (handles[0].visible || handles[1].visible || handles[2].visible)
-            draw->AddCircleFilled(origin,4.f,IM_COL32(250,230,160,255));
+        else
+        {
+            Handle handles[3]{};
+            float units=0;
+            MakeHandles(vp,center,axes,origin,handles,units);
+            for (int i=0;i<3;++i) if (handles[i].visible)
+            {
+                ImVec2 tip=handles[i].tip;
+                const float length=Distance(origin,tip), dx=(tip.x-origin.x)/length, dy=(tip.y-origin.y)/length;
+                ImU32 color=(hot==i || dragAxis==i)?IM_COL32(255,220,80,255):colors[i];
+                ImVec2 base{tip.x-dx*13.f,tip.y-dy*13.f};
+                if (mode==Mode::Move)
+                {
+                    draw->AddLine(origin,base,color,3.f);
+                    draw->AddTriangleFilled(tip,{base.x-dy*5.f,base.y+dx*5.f},{base.x+dy*5.f,base.y-dx*5.f},color);
+                }
+                else
+                {
+                    draw->AddLine(origin,tip,color,3.f);
+                    draw->AddRectFilled({tip.x-6.f,tip.y-6.f},{tip.x+6.f,tip.y+6.f},color);
+                }
+                draw->AddText({tip.x+8.f,tip.y+4.f},color,labels[i]);
+            }
+            if (units>0)
+            {
+                if (mode==Mode::Scale)
+                    draw->AddRectFilled({origin.x-6.f,origin.y-6.f},{origin.x+6.f,origin.y+6.f},
+                        (hot==3 || dragAxis==3)?IM_COL32(255,220,80,255):IM_COL32(235,235,235,255));
+                else draw->AddCircleFilled(origin,4.f,IM_COL32(250,230,160,255));
+            }
+        }
     }
     draw->PopClipRect();
 }

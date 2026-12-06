@@ -1,5 +1,7 @@
 #include "ProjectSettingsPanel.h"
 #include "EditorScenePath.h"
+#include "EditorDocument.h"
+#include "AssetDragDrop.h"
 #include "Renderer/Camera.h"
 #include "imgui.h"
 #include <commdlg.h>
@@ -59,8 +61,7 @@ void ProjectSettingsPanel::Init(Renderer& renderer)
     try
     {
         mySettings = CrashOut::ProjectSettings::Load(SettingsFile());
-        if (!mySettings.skyboxPath.empty())
-            mySkybox.Load(renderer, EditorProjectRoot() / fs::u8path(mySettings.skyboxPath));
+
     }
     catch (const std::exception& e)
     {
@@ -73,33 +74,16 @@ void ProjectSettingsPanel::Init(Renderer& renderer)
 void ProjectSettingsPanel::Draw(HWND owner, Renderer& renderer, bool disabled)
 {
     if (!myOpen) return;
+    if (myFocusProject)
+    {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNextWindowCollapsed(false);
+        myFocusProject = false;
+    }
     ImGui::SetNextWindowSize(ImVec2(480, 430), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Project Settings", &myOpen))
     {
         ImGui::BeginDisabled(disabled);
-        ImGui::SeparatorText("Environment");
-        ImGui::TextWrapped("Skybox: %s", myDraft.skyboxPath.empty() ? "None" : myDraft.skyboxPath.c_str());
-        if (ImGui::Button("Browse / Import Skybox..."))
-        {
-            try
-            {
-                if (auto path = BrowseSkybox(owner))
-                {
-                    // Validate the image before importing it into the project.
-                    SkyboxRenderer validation;
-                    validation.Load(renderer, *path);
-                    myDraft.skyboxPath = ImportSkybox(*path);
-                    myStatus = "Skybox selected. Save & Apply to use it.";
-                }
-            }
-            catch (const std::exception& e) { myStatus = e.what(); }
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Clear Skybox")) myDraft.skyboxPath.clear();
-        ImGui::TextWrapped("DDS cubemap or 2:1 equirectangular PNG, JPG or BMP.");
-        ImGui::Checkbox("Show skybox in Scene view", &myDraft.previewSkybox);
-        ImGui::TextWrapped("Set a Camera component's Background to Skybox to use it in the game.");
-
         ImGui::SeparatorText("Game Display");
         int mode = static_cast<int>(myDraft.windowMode);
         if (ImGui::Combo("Window Mode", &mode, "Windowed\0Fullscreen Window (Borderless)\0Fullscreen (Exclusive)\0"))
@@ -121,12 +105,8 @@ void ProjectSettingsPanel::Draw(HWND owner, Renderer& renderer, bool disabled)
             try
             {
                 myDraft.Validate();
-                SkyboxRenderer candidate;
-                if (!myDraft.skyboxPath.empty())
-                    candidate.Load(renderer, EditorProjectRoot() / fs::u8path(myDraft.skyboxPath));
                 myDraft.Save(SettingsFile());
                 mySettings = myDraft;
-                mySkybox = std::move(candidate);
                 myStatus = "Project settings saved.";
             }
             catch (const std::exception& e) { myStatus = e.what(); }
@@ -142,10 +122,74 @@ void ProjectSettingsPanel::Draw(HWND owner, Renderer& renderer, bool disabled)
     ImGui::End();
 }
 
-void ProjectSettingsPanel::DrawBackground(Renderer& renderer, Camera& camera, bool editorView)
+void ProjectSettingsPanel::DrawScene(HWND owner, Renderer& renderer, CrashOut::Scene& scene, EditorDocument& document, bool disabled)
 {
+    if (!mySceneOpen) return;
+    if (myFocusScene)
+    {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNextWindowCollapsed(false);
+        myFocusScene = false;
+    }
+    if (ImGui::Begin("Scene Settings",&mySceneOpen))
+    {
+        ImGui::TextWrapped("%s",scene.GetName().c_str());
+        ImGui::BeginDisabled(disabled || document.IsPrefab());
+        ImGui::SeparatorText("Environment");
+        auto assign=[&](const std::string& path) {
+            try
+            {
+                SkyboxRenderer candidate;
+                if (!path.empty()) candidate.Load(renderer,EditorProjectRoot()/fs::u8path(path));
+                scene.skyboxPath=path;
+                mySkybox=std::move(candidate);
+                myLoadedSkybox=path;
+                document.Save(scene);
+                mySceneStatus=document.status;
+            }
+            catch (const std::exception& e) { mySceneStatus=e.what(); }
+        };
+        ImGui::Button((scene.skyboxPath.empty() ? std::string("Drop skybox here###Skybox") : scene.skyboxPath+"###Skybox").c_str(),ImVec2(-1,0));
+        if (!disabled && !document.IsPrefab())
+            if (auto path=AcceptAsset({L".dds",L".png",L".jpg",L".jpeg",L".bmp"})) assign(*path);
+        if (ImGui::Button("Browse / Import Skybox..."))
+        {
+            try
+            {
+                if (auto path=BrowseSkybox(owner))
+                {
+                    SkyboxRenderer validation; validation.Load(renderer,*path);
+                    assign(ImportSkybox(*path));
+                }
+            }
+            catch (const std::exception& e) { mySceneStatus=e.what(); }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Clear Skybox")) assign("");
+        if (ImGui::Checkbox("Show skybox in Scene view",&scene.previewSkybox)) document.Save(scene);
+        ImGui::TextWrapped("Set a camera's Background to Skybox to show it in game.");
+        ImGui::SeparatorText("Ambient Lighting");
+        ImGui::ColorEdit3("Ambient Color",&scene.ambientColor.x);
+        if (ImGui::IsItemDeactivatedAfterEdit()) document.Save(scene);
+        ImGui::DragFloat("Ambient Intensity",&scene.ambientIntensity,0.01f,0,10,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemDeactivatedAfterEdit()) document.Save(scene);
+        ImGui::EndDisabled();
+        if (document.IsPrefab()) ImGui::TextDisabled("Environment belongs to the scene, not the prefab.");
+        if (!mySceneStatus.empty()) ImGui::TextWrapped("%s",mySceneStatus.c_str());
+    }
+    ImGui::End();
+}
+void ProjectSettingsPanel::DrawBackground(Renderer& renderer, Camera& camera, bool editorView, const CrashOut::Scene& scene)
+{
+    if (scene.skyboxPath!=myLoadedSkybox)
+    {
+        myLoadedSkybox=scene.skyboxPath;
+        mySkybox.Clear();
+        try { if (!myLoadedSkybox.empty()) mySkybox.Load(renderer,EditorProjectRoot()/fs::u8path(myLoadedSkybox)); }
+        catch (const std::exception& e) { mySkybox.Clear(); mySceneStatus=e.what(); }
+    }
     if (editorView)
-        camera.SetBackground(mySettings.previewSkybox ? CameraBackground::Skybox : CameraBackground::Color,
-            {0.12f, 0.12f, 0.15f});
-    mySkybox.Draw(renderer, camera);
+        camera.SetBackground(scene.previewSkybox ? CameraBackground::Skybox : CameraBackground::Color,
+            {0.12f,0.12f,0.15f});
+    mySkybox.Draw(renderer,camera);
 }

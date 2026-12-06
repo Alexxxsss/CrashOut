@@ -17096,6 +17096,12 @@
     {
       "components": {
         "Camera": {
+          "background_color": [
+            0.10000000149011612,
+            0.20000000298023224,
+            0.4000000059604645
+          ],
+          "background_mode": "color",
           "far_plane": 180.0,
           "fov": 55.0,
           "is_primary": true,
@@ -17125,6 +17131,10 @@
       "parent_id": 0
     }
   ],
+  "environment": {
+    "preview_skybox": true,
+    "skybox": ""
+  },
   "scene": "EmberCitadel",
   "version": 1
 }

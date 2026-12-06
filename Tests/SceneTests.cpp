@@ -2,6 +2,7 @@
 #include "Scene/SceneSerializer.h"
 #include "Renderer/Renderer.h"
 #include "Renderer/Camera.h"
+#include "Renderer/MaterialAsset.h"
 #include "Core/ProjectSettings.h"
 #include <External/nlohmann/json.hpp>
 #include "Resources/ResourceManager.h"
@@ -35,6 +36,35 @@ int main()
         Renderer renderer; // No device needed for this asset-free test.
         ResourceManager resources(renderer);
         CrashOut::Scene edit("Test");
+        edit.skyboxPath="Assets/Skyboxes/ExampleSky.png";
+        edit.previewSkybox=false;
+        edit.ambientColor={0.2f,0.4f,0.6f};
+        edit.ambientIntensity=0.7f;
+        auto environmentClone=CrashOut::SceneSerializer::Clone(edit,resources);
+        CHECK(environmentClone->skyboxPath==edit.skyboxPath && !environmentClone->previewSkybox);
+        CHECK(environmentClone->ambientIntensity==edit.ambientIntensity);
+        CrashOut::Scene other("Other");
+        CHECK(other.skyboxPath.empty() && other.previewSkybox);
+        const auto materialPath=std::filesystem::current_path()/"CrashOutMaterialTest.material";
+        MaterialAsset material;
+        material.albedo="Assets/Textures/Albedo.png";
+        material.normal="Assets/Textures/Normal.png";
+        material.pixelShader="Assets/Shaders/Custom.hlsl";
+        material.transparent=true;
+        material.color.w=0.4f;
+        material.roughness=0.2f;
+        material.customParameters={1,2,3,4};
+        material.Save(materialPath);
+        auto savedMaterial=MaterialAsset::Load(materialPath);
+        CHECK(savedMaterial.albedo==material.albedo && savedMaterial.normal==material.normal);
+        CHECK(savedMaterial.pixelShader==material.pixelShader && savedMaterial.transparent);
+        CHECK(savedMaterial.color.w==material.color.w && savedMaterial.roughness==material.roughness);
+        CHECK(savedMaterial.customParameters.w==4);
+        savedMaterial.normal="Assets/../Invalid.png";
+        bool invalidMaterial=false;
+        try { savedMaterial.Validate(); } catch (const std::exception&) { invalidMaterial=true; }
+        CHECK(invalidMaterial);
+        std::filesystem::remove(materialPath);
         Entity id = edit.RestoreEntity(42, "Box");
         auto& registry = edit.GetRegistry();
         registry.GetComponent<TransformComponent>(id)->position.y = 4;
@@ -101,6 +131,8 @@ int main()
         CrashOut::SceneSerializer::Save(edit, path);
         auto loaded = CrashOut::SceneSerializer::Load(path, resources);
         CHECK(loaded->GetName() == "Test");
+        CHECK(loaded->skyboxPath==edit.skyboxPath && loaded->previewSkybox==edit.previewSkybox);
+        CHECK(loaded->ambientColor.z==edit.ambientColor.z && loaded->ambientIntensity==edit.ambientIntensity);
         CHECK(loaded->FindEntityByName("Box") == id);
         CHECK(loaded->GetPrimaryCamera() == cameraId);
         CHECK(loaded->GetRegistry().GetComponent<CameraComponent>(cameraId)->backgroundMode == CameraBackground::Skybox);

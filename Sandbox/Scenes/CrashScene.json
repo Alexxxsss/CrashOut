@@ -5,7 +5,7 @@
       0.8700000047683716,
       1.0
     ],
-    "intensity": 0.25
+    "intensity": 0.44999998807907104
   },
   "entities": [
     {
@@ -85,7 +85,7 @@
         },
         "Transform": {
           "position": [
-            0.0,
+            -0.7067403793334961,
             -2.9000000953674316,
             0.0
           ],
@@ -566,8 +566,41 @@
       "entity_id": 18,
       "name": "Sound",
       "parent_id": 0
+    },
+    {
+      "components": {
+        "Mesh": {
+          "asset_path": "Assets/Models/Basic.obj",
+          "cast_shadows": true
+        },
+        "Transform": {
+          "position": [
+            -7.0478973388671875,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 19,
+      "name": "New Entity",
+      "parent_id": 0
     }
   ],
+  "environment": {
+    "preview_skybox": true,
+    "skybox": ""
+  },
   "scene": "TemplateScene",
   "version": 1
 }

@@ -1,5 +1,6 @@
 #include "SceneSerializer.h"
 #include "Resources/ResourceManager.h"
+#include "Core/ProjectSettings.h"
 #include <External/nlohmann/json.hpp>
 #include <windows.h>
 #include <fstream>
@@ -185,8 +186,8 @@ namespace CrashOut
                 }
                 if (auto* m = registry.GetComponent<MaterialComponent>(id))
                 {
-                    Require(bool(m->material) == !m->texturePath.empty(), "Material/path mismatch; use SetMaterial");
-                    c["Material"] = {{"texture_path", m->texturePath}};
+                    Require(bool(m->material) == (!m->assetPath.empty() || !m->texturePath.empty()), "Material/path mismatch");
+                    c["Material"] = m->assetPath.empty() ? Json{{"texture_path", m->texturePath}} : Json{{"asset_path",m->assetPath}};
                 }
                 if (auto* a = registry.GetComponent<CameraComponent>(id))
                 {
@@ -265,6 +266,7 @@ namespace CrashOut
             Require(primaryCount <= 1, "Multiple primary cameras");
             return {{"version", Version}, {"scene", scene.GetName()},
                 {"ambient", {{"color", Write3(scene.ambientColor)}, {"intensity", Number(scene.ambientIntensity)}}},
+                {"environment", {{"skybox", scene.skyboxPath}, {"preview_skybox", scene.previewSkybox}}},
                 {"entities", entities}};
         }
 
@@ -273,6 +275,25 @@ namespace CrashOut
             Require(root.at("version").is_number_integer() && root.at("version") == Version,
                 "Unsupported scene version");
             auto scene = std::make_unique<Scene>(root.at("scene").get<std::string>());
+            if (root.contains("environment"))
+            {
+                const auto& environment=root.at("environment");
+                scene->skyboxPath=environment.value("skybox",std::string{});
+                scene->previewSkybox=environment.value("preview_skybox",true);
+            }
+            else if (!root.contains("prefab_root"))
+            {
+                // Migration for scenes written before environments became scene-specific.
+                auto legacy=ProjectSettings::Load(resources.ResolveAssetPath("ProjectSettings.json"));
+                scene->skyboxPath=legacy.skyboxPath;
+                scene->previewSkybox=legacy.previewSkybox;
+            }
+            if (!scene->skyboxPath.empty())
+            {
+                auto path=std::filesystem::u8path(scene->skyboxPath);
+                Require(!path.has_root_path() && *path.begin()==L"Assets","Invalid skybox path");
+                for (const auto& part:path) Require(part!=L"..","Invalid skybox path");
+            }
             const auto& ambient = root.at("ambient");
             scene->ambientColor = Read3(ambient.at("color"));
             scene->ambientIntensity = Number(ambient.at("intensity"));
@@ -306,9 +327,14 @@ namespace CrashOut
                     }
                     else if (key == "Material")
                     {
-                        auto path = d.at("texture_path").get<std::string>();
-                        if (path.empty()) registry.AddComponent<MaterialComponent>(id);
-                        else scene->SetMaterial(id, resources, path);
+                        if (d.contains("asset_path"))
+                            scene->SetMaterialAsset(id, resources, d.at("asset_path").get<std::string>());
+                        else
+                        {
+                            auto path = d.value("texture_path", std::string{});
+                            if (path.empty()) registry.AddComponent<MaterialComponent>(id);
+                            else scene->SetMaterial(id, resources, path);
+                        }
                     }
                     else if (key == "Camera")
                     {
@@ -479,6 +505,7 @@ namespace CrashOut
         Json data = Encode(scene, &entities);
 
         data["prefab_root"] = root;
+        data.erase("environment");
 
         for (auto& entity : data["entities"])
         {
@@ -674,6 +701,17 @@ namespace CrashOut
         std::ifstream file(path, std::ios::binary);
         if (!file) throw std::runtime_error("Cannot open scene: " + path.string());
         return Decode(Json::parse(file), resources);
+    }
+
+    std::string SceneSerializer::Snapshot(const Scene& scene)
+    {
+        return Encode(scene).dump();
+    }
+
+    std::unique_ptr<Scene> SceneSerializer::RestoreSnapshot(const std::string& snapshot,
+        ResourceManager& resources)
+    {
+        return Decode(Json::parse(snapshot), resources);
     }
 
     std::unique_ptr<Scene> SceneSerializer::Clone(const Scene& scene, ResourceManager& resources)

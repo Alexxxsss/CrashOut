@@ -17,7 +17,7 @@ public:
 
     void Load(
         Renderer& aRenderer,
-        const std::wstring& aPath
+        const std::wstring& aPath, bool linear = false
     );
 
     void Bind(

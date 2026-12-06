@@ -127,7 +127,8 @@ struct MeshComponent
 struct MaterialComponent
 {
     std::shared_ptr<Material> material = nullptr;
-    std::string texturePath;
+    std::string texturePath; // Legacy texture-only scenes.
+    std::string assetPath; // Shared .material asset.
 };
 
 struct DirectionalLightComponent

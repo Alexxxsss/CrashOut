@@ -12,6 +12,7 @@ class Renderer;
 class Model;
 class Texture;
 class Material;
+struct MaterialAsset;
 
 class ResourceManager
 {
@@ -23,7 +24,7 @@ public:
     );
 
     std::shared_ptr<Texture> LoadTexture(
-        const std::wstring& aPath
+        const std::wstring& aPath, bool linear = false
     );
 
     std::shared_ptr<Material> CreateMaterial(
@@ -31,6 +32,8 @@ public:
         std::shared_ptr<Texture> aTexture
     );
 
+    std::shared_ptr<Material> LoadMaterial(const std::string& path);
+    void SaveMaterial(const std::string& path, const MaterialAsset& settings);
     std::shared_ptr<Material> GetMaterial(
         const std::string& aName
     ) const;
@@ -47,6 +50,7 @@ public:
     std::filesystem::path ResolveAssetPath(const std::filesystem::path& relative) const;
 
 private:
+    std::shared_ptr<Material> BuildMaterial(const MaterialAsset& settings);
     Renderer& myRenderer;
     std::filesystem::path myAssetRoot;
 
