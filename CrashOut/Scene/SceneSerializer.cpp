@@ -184,6 +184,11 @@ namespace CrashOut
                     Require(bool(m->model) == !m->assetPath.empty(), "Mesh/path mismatch; use SetMesh");
                     c["Mesh"] = {{"asset_path", m->assetPath}, {"cast_shadows", m->castShadows}};
                 }
+                if (auto* a = registry.GetComponent<AnimatorComponent>(id))
+                {
+                    Require(std::isfinite(a->speed) && a->speed>=0, "Invalid animator speed");
+                    c["Animator"] = {{"graph_path", a->graphPath}, {"enabled",a->enabled}, {"speed",a->speed}};
+                }
                 if (auto* m = registry.GetComponent<MaterialComponent>(id))
                 {
                     Require(bool(m->material) == (!m->assetPath.empty() || !m->texturePath.empty()), "Material/path mismatch");
@@ -324,6 +329,15 @@ namespace CrashOut
                         bool shadows = d.at("cast_shadows").get<bool>();
                         if (path.empty()) registry.AddComponent<MeshComponent>(id).castShadows = shadows;
                         else scene->SetMesh(id, resources, path, shadows);
+                    }
+                    else if (key == "Animator")
+                    {
+                        auto& a=registry.AddComponent<AnimatorComponent>(id);
+                        a.graphPath=d.value("graph_path",std::string{});
+                        a.enabled=d.value("enabled",true);
+                        a.speed=d.contains("speed")?Number(d.at("speed")):1.f;
+                        Require(a.speed>=0,"Invalid animator speed");
+                        a.graph=resources.LoadAnimationGraph(a.graphPath);
                     }
                     else if (key == "Material")
                     {
@@ -632,6 +646,7 @@ namespace CrashOut
                 };
 
                 copy.operator() < MeshComponent > ();
+                copy.operator() < AnimatorComponent > ();
                 copy.operator() < MaterialComponent > ();
                 copy.operator() < CameraComponent > ();
                 copy.operator() < DirectionalLightComponent > ();

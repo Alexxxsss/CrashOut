@@ -8,7 +8,7 @@ class AssetBrowser
 public:
     AssetBrowser();
     explicit AssetBrowser(std::filesystem::path projectRoot);
-    enum class Action { Open, Instantiate, CreateEntity, CreateScene, CreatePrefab, Inspect };
+    enum class Action { Open, Instantiate, CreateEntity, CreateScene, CreatePrefab, Inspect, OpenAnimationGraph };
     struct Request { Action action; std::filesystem::path path; };
     const std::filesystem::path& SelectedAsset() const { return selectedAsset; }
     void ClearSelection() { selectedAsset.clear(); }
@@ -18,7 +18,7 @@ public:
 private:
     std::optional<Request> DrawAssets(bool canEdit);
     std::string status;
-    enum class CreateKind { Material, Folder, PixelShader, VertexShader, Prefab, Scene, Delete };
+    enum class CreateKind { AnimationGraph, Material, Folder, PixelShader, VertexShader, Prefab, Scene, Delete };
     CreateKind pendingKind=CreateKind::Material;
     std::filesystem::path pendingPath, myActivePath, myReturnScenePath;
     std::string dialogError;

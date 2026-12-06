@@ -7,6 +7,7 @@
 #include <map>
 #include <utility>
 #include <cstddef>
+namespace CrashOut { struct AnimationGraph; }
 class Shader;
 class Renderer;
 class Model;
@@ -22,6 +23,9 @@ public:
     std::shared_ptr<Model> LoadModel(
         const std::string& aPath
     );
+
+    std::shared_ptr<const CrashOut::AnimationGraph> LoadAnimationGraph(const std::string& path);
+    std::filesystem::path ResolveAnimationAsset(const std::string& path, const wchar_t* extension) const;
 
     std::shared_ptr<Texture> LoadTexture(
         const std::wstring& aPath, bool linear = false

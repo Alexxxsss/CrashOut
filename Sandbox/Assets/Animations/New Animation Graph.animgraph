@@ -1,0 +1,34 @@
+{
+  "editor": {
+    "any_position": [
+      30.0,
+      30.0
+    ],
+    "parameter_types": {
+      "Blend Y": "float",
+      "Speed": "float"
+    },
+    "positions": {
+      "Idle": [
+        25.027299880981445,
+        173.60205078125
+      ]
+    }
+  },
+  "initial": "Idle",
+  "parameters": {
+    "Blend Y": 0.0,
+    "Speed": 0.0
+  },
+  "states": [
+    {
+      "clip": 0,
+      "file": "Assets/Models/Character/Breathing Idle.fbx",
+      "loop": true,
+      "name": "Idle",
+      "speed": 1.0
+    }
+  ],
+  "transitions": [],
+  "version": 1
+}

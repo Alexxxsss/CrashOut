@@ -14,6 +14,7 @@
 #include "Build/GameBuildPanel.h"
 #include "EditorDocument.h"
 #include "AssetBrowser.h"
+#include "AnimationGraph/AnimationGraphPanel.h"
 #include "SceneViewControls.h"
 #include "ProjectSettingsPanel.h"
 #include "ProfilerPanel.h"
@@ -49,6 +50,7 @@ private:
 	Hierarchy hierarchy{ document, resources };
     SceneViewControls sceneView;
 	AssetBrowser assetBrowser;
+    AnimationGraphPanel animationGraph;
 	RenderSystem renderSystem;
 	LightingSystem lightingSystem;
 	ShadowSystem shadowSystem;

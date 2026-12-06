@@ -1,6 +1,7 @@
 #include "Material.h"
 #include "ShadowSystem.h"
 #include "Ecs/TransformSystem.h"
+#include "Animation/AnimationSystem.h"
 #include "Renderer.h"
 #include "Model.h"
 #include "DXError.h"
@@ -275,7 +276,7 @@ void ShadowSystem::RenderDepth(Registry& registry)
 
             context->UpdateSubresource(
                 myDepthObjectBuffer.Get(), 0, nullptr, &object, 0, 0);
-            mesh.model->Render();
+            mesh.model->Render(CrashOut::GetAnimationPose(registry,entity,mesh));
         }
 
         // Restore the viewport, screen framebuffer, depth state, and rasterizer.

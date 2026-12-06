@@ -1,6 +1,7 @@
 #include "Core/Profiler.h"
 #include "SceneRuntime.h"
 #include "SceneSerializer.h"
+#include "Animation/AnimationSystem.h"
 
 #include <algorithm>
 
@@ -35,6 +36,7 @@ namespace CrashOut
                 resources
             );
 
+            UpdateAnimations(myScene->GetRegistry(),0);
             myAudioSystem.Update(*myScene, resources);
         }
         catch (...)
@@ -120,6 +122,7 @@ namespace CrashOut
             myAccumulator -= fixedStep;
         }
 
+        UpdateAnimations(registry,deltaTime);
         myAudioSystem.Update(*myScene, *myResources);
     }
 }

@@ -48,6 +48,24 @@ std::shared_ptr<Model> ResourceManager::LoadModel(
     return model;
 }
 
+std::filesystem::path ResourceManager::ResolveAnimationAsset(const std::string& path,const wchar_t* extension) const
+{
+    auto p=std::filesystem::u8path(path).lexically_normal();
+    if(p.empty() || p.has_root_path() || *p.begin()!=L"Assets")
+        throw std::runtime_error("Animation assets must be inside Assets");
+    for(const auto& part:p) if(part==L"..") throw std::runtime_error("Invalid animation asset path");
+    auto ext=p.extension().wstring();
+    std::transform(ext.begin(),ext.end(),ext.begin(),[](wchar_t c){return std::towlower(c);});
+    if(ext!=extension) throw std::runtime_error("Invalid animation asset extension: "+path);
+    return ResolveAssetPath(p);
+}
+std::shared_ptr<const CrashOut::AnimationGraph> ResourceManager::LoadAnimationGraph(const std::string& path)
+{
+    if(path.empty()) return {};
+    return CrashOut::AnimationGraph::Load(ResolveAnimationAsset(path,L".animgraph"),
+        [this](const std::string& clip){return ResolveAnimationAsset(clip,L".fbx");});
+}
+
 std::shared_ptr<Texture> ResourceManager::LoadTexture(
     const std::wstring& aPath, bool linear)
 {

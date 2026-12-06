@@ -235,6 +235,9 @@ void Inspector::DrawAddComponent(
         changed |= DrawAddComponentItem<MeshComponent>(
             "Mesh", registry, entity);
 
+        changed |= DrawAddComponentItem<AnimatorComponent>(
+            "Animator", registry, entity);
+
         changed |= DrawAddComponentItem<MaterialComponent>(
             "Material", registry, entity);
 
@@ -722,9 +725,9 @@ void Inspector::DrawAsset(const std::filesystem::path& path,bool disabled)
         else if (ext==L".hlsl")
         {
             std::ifstream f(path,std::ios::binary);
-            if (!f) throw std::runtime_error("Cannot open shader.");
+            if (!f) throw std::runtime_error("Cannot open asset.");
             std::string source((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
-            if (source.size()>=256*1024) throw std::runtime_error("Shader too large for built-in editor.");
+            if (source.size()>=256*1024) throw std::runtime_error("Asset too large for built-in editor.");
             myShaderText.assign(256*1024,0);
             std::copy(source.begin(),source.end(),myShaderText.begin());
         }
@@ -775,6 +778,11 @@ void Inspector::DrawAsset(const std::filesystem::path& path,bool disabled)
                 }
                 catch(const std::exception& e) { myAssetStatus=e.what(); }
             }
+        }
+        else if (myAssetLoaded && ext==L".animgraph")
+        {
+            ImGui::TextUnformatted("Animation Graph");
+            ImGui::TextWrapped("Double-click this asset in Assets to open the visual Animation Graph panel. Drag it onto an Animator component to assign it.");
         }
         else if (myAssetLoaded && ext==L".hlsl")
         {

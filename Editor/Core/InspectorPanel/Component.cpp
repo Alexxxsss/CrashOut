@@ -13,6 +13,7 @@
 #include "EditorScenePath.h"
 #include "PropertyDrawer.h"
 #include "AssetDragDrop.h"
+#include "Renderer/Model.h"
 #include <unordered_map>
 #include <commdlg.h>
 #include <filesystem>
@@ -20,7 +21,7 @@
 #include <stdexcept>
 
 
-enum class AssetKind { Model, Texture, Audio, Material };
+enum class AssetKind { Model, Texture, Audio, Material, AnimationGraph };
 
 static std::optional<std::string> OpenFileDialog(AssetKind kind, const std::string& currentPath)
 {
@@ -49,7 +50,8 @@ static std::optional<std::string> OpenFileDialog(AssetKind kind, const std::stri
 	dialog.lpstrInitialDir = directory.c_str();
 
 	dialog.lpstrFilter = kind == AssetKind::Model
-		? L"OBJ Models\0*.obj\0"
+		? L"3D Models\0*.obj;*.fbx\0"
+        : kind == AssetKind::AnimationGraph ? L"Animation Graphs\0*.animgraph\0"
 		: kind == AssetKind::Material ? L"Materials\0*.material\0"
         : kind == AssetKind::Audio ? L"WAV Audio\0*.wav\0"
 		: L"Textures\0*.png;*.jpg;*.jpeg;*.bmp\0";
@@ -116,11 +118,20 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
             std::optional<std::string> path;
             auto label=(component->assetPath.empty() ? std::string("Select / drop model...") : component->assetPath)+"###ModelPath";
             if (ImGui::Button(label.c_str(),ImVec2(-1,0))) path=OpenFileDialog(AssetKind::Model,component->assetPath);
-            if (auto dropped=AcceptAsset({L".obj"})) path=dropped;
+            if (auto dropped=AcceptAsset({L".obj",L".fbx"})) path=dropped;
             if (path && *path!=component->assetPath)
             {
                 scene.SetMesh(entity,inspector.GetResources(),*path,component->castShadows);
                 result.changed=result.finished=true;
+            }
+            if (component->model && component->model->HasSkeleton())
+            {
+                ImGui::Text("FBX nodes: %zu | Embedded clips: %zu",component->model->GetSkeleton().nodes.size(),component->model->GetAnimations().size());
+                for(size_t i=0;i<component->model->GetAnimations().size();++i)
+                {
+                    const auto& clip=component->model->GetAnimations()[i];
+                    ImGui::BulletText("%zu: %s (%.2fs)",i,clip.name.c_str(),clip.duration);
+                }
             }
             if (component->model && ImGui::SmallButton("Clear Model"))
             {
@@ -278,6 +289,56 @@ static void DrawAudioSource(Entity entity, CrashOut::Scene& scene, Inspector& in
     if (finished) inspector.SaveInspector(scene);
 }
 
+static void DrawAnimator(Entity entity,CrashOut::Scene& scene,Inspector& inspector)
+{
+    auto* a=scene.GetRegistry().GetComponent<AnimatorComponent>(entity);
+    if(!a) return;
+    bool changed=ImGui::Checkbox("Enabled",&a->enabled);
+    ImGui::DragFloat("Playback speed",&a->speed,0.01f,0,10,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+    changed |= ImGui::IsItemDeactivatedAfterEdit();
+    try
+    {
+        std::optional<std::string> path;
+        auto label=(a->graphPath.empty()?std::string("Embedded clip 0 / select or drop graph..."):a->graphPath)+"###Graph";
+        if(ImGui::Button(label.c_str(),ImVec2(-1,0))) path=OpenFileDialog(AssetKind::AnimationGraph,a->graphPath);
+        if(auto drop=AcceptAsset({L".animgraph"})) path=drop;
+        if(!a->graphPath.empty())
+        {
+            if(ImGui::SmallButton("Reload graph")) path=a->graphPath;
+            ImGui::SameLine();
+            if(ImGui::SmallButton("Clear graph")) path=std::string{};
+        }
+        if(path)
+        {
+            auto graph=inspector.GetResources().LoadAnimationGraph(*path);
+            a->graphPath=*path; a->graph=std::move(graph); a->player.Reset();
+            changed=true;
+        }
+        if(a->graph)
+        {
+            ImGui::Text("Initial state: %s",a->graph->initialState.c_str());
+            ImGui::Text("%zu states | %zu transitions",a->graph->states.size(),a->graph->transitions.size());
+            for(const auto& state:a->graph->states)
+            {
+                ImGui::BulletText("%s (%s)",state.name.c_str(),!state.blendParameterY.empty()?"2D blend tree":state.children.size()>1?"1D blend tree":"clip");
+            }
+        }
+        else ImGui::TextDisabled("No graph: plays the first embedded FBX clip.");
+        auto* mesh=scene.GetRegistry().GetComponent<MeshComponent>(entity);
+        if(!mesh || !mesh->model || !mesh->model->HasSkeleton())
+            ImGui::TextWrapped("Assign an FBX model to the Mesh component first.");
+        else if(a->graph)
+            a->graph->ValidateForModel(mesh->model->GetSkeleton(),mesh->model->GetAnimations());
+        ImGui::TextWrapped("Animation runs in Play mode. Graph parameters can be set from game scripts.");
+    }
+    catch(const std::exception& e)
+    {
+        ImGui::TextWrapped("Animation asset error: %s",e.what());
+        std::cerr<<e.what()<<std::endl;
+    }
+    if(changed) inspector.SaveInspector(scene);
+}
+
 using DrawFunction = void(*)(Entity, CrashOut::Scene&, Inspector&);
 
 static const std::unordered_map<std::type_index, DrawFunction> componentDrawers =
@@ -291,6 +352,7 @@ static const std::unordered_map<std::type_index, DrawFunction> componentDrawers 
 	{ typeid(CameraComponent), DrawAutoComponent<CameraComponent> },
 
 	{ typeid(MeshComponent), DrawAutoComponent<MeshComponent> },
+    { typeid(AnimatorComponent), DrawAnimator },
 
 	{ typeid(MaterialComponent), DrawAutoComponent<MaterialComponent> },
 
@@ -313,6 +375,7 @@ Component::Component(std::type_index type) : myComponentType(type), myComponentN
     if (type == typeid(NameComponent)) myComponentName = "Name";
     else if (type == typeid(TransformComponent)) myComponentName = "Transform";
     else if (type == typeid(MeshComponent)) myComponentName = "Mesh";
+    else if (type == typeid(AnimatorComponent)) myComponentName = "Animator";
     else if (type == typeid(MaterialComponent)) myComponentName = "Material";
     else if (type == typeid(AudioSourceComponent)) myComponentName = "Audio Source";
     else if (type == typeid(CameraComponent)) myComponentName = "Camera";

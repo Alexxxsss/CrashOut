@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include <string>
 #include <vector>
+#include "Animation/Animation.h"
 class Renderer;
 struct ID3D11Buffer;
 struct ID3D11ShaderResourceView;
@@ -62,7 +63,10 @@ public:
 	void Init(Renderer* renderer);
 
 	void Create(const std::string& path);
-	void Render();
+	void Render(const CrashOut::Pose* pose = nullptr);
+    const CrashOut::Skeleton& GetSkeleton() const { return mySkeleton; }
+    const std::vector<CrashOut::AnimationClip>& GetAnimations() const { return myAnimations; }
+    bool HasSkeleton() const { return !mySkeleton.nodes.empty(); }
     // Local-space ray; direction must be normalized. Returns nearest triangle hit.
     bool Raycast(DirectX::FXMVECTOR origin, DirectX::FXMVECTOR direction, float& distance) const;
     DirectX::BoundingBox GetBounds() const { return myBounds; }
@@ -71,6 +75,13 @@ public:
 	Model& operator=(const Model&) = delete;
 
 private:
+    void CreateFbx(const std::string& path);
+    void SkinVertices(const CrashOut::Pose& pose, std::vector<Vertex>& output) const;
+    CrashOut::Skeleton mySkeleton;
+    std::vector<CrashOut::AnimationClip> myAnimations;
+    std::vector<CrashOut::SkinBinding> myBindings;
+    std::vector<std::vector<CrashOut::SkinInfluence>> myInfluences;
+    std::vector<Vertex> mySourceVertices, myBindVertices, myDeformedVertices;
 	void CreateVertexBuffer(const std::vector<Vertex>& vertices);
 	void CreateIndexBuffer(const std::vector<uint32_t>& indices);
 

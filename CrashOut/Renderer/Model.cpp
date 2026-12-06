@@ -2,6 +2,9 @@
 
 #include "Model.h"
 #include "Renderer.h"
+#include "Animation/FbxImport.h"
+#include <cctype>
+#include <limits>
 
 #include <iostream>
 #include <vector>
@@ -31,6 +34,13 @@ void Model::Create(const std::string& path)
             "Model file does not exist: " + path
         );
     }
+
+    auto extension=std::filesystem::path(path).extension().string();
+    std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+    if(extension==".fbx") { CreateFbx(path); return; }
+    if(extension!=".obj") throw std::runtime_error("Unsupported model type: "+path);
+    mySkeleton={}; myAnimations.clear(); myBindings.clear(); myInfluences.clear();
+    mySourceVertices.clear(); myBindVertices.clear(); myDeformedVertices.clear();
 
     tinyobj::attrib_t attrib;
     std::vector<tinyobj::shape_t> shapes;
@@ -226,11 +236,62 @@ void Model::Create(const std::string& path)
         << std::endl;
 }
 
+void Model::CreateFbx(const std::string& path)
+{
+    auto data=CrashOut::ImportFbxModel(std::filesystem::u8path(path));
+    mySkeleton=std::move(data.skeleton);
+    myAnimations=std::move(data.clips);
+    myBindings=std::move(data.bindings);
+    myInfluences=std::move(data.influences);
+    mySourceVertices=std::move(data.vertices);
+    SkinVertices(mySkeleton.RestPose(),myBindVertices);
+    CreateVertexBuffer(myBindVertices);
+    CreateIndexBuffer(data.indices);
+    myPickPositions.clear();
+    for(const auto& v:myBindVertices) myPickPositions.emplace_back(v.position.x,v.position.y,v.position.z);
+    myPickIndices=std::move(data.indices);
+    DirectX::BoundingBox::CreateFromPoints(myBounds,myPickPositions.size(),myPickPositions.data(),sizeof(DirectX::XMFLOAT3));
+}
+
+void Model::SkinVertices(const CrashOut::Pose& pose,std::vector<Vertex>& output) const
+{
+    using namespace DirectX;
+    const auto globals=mySkeleton.GlobalMatrices(pose);
+    std::vector<XMFLOAT4X4> matrices(myBindings.size()), normals(myBindings.size());
+    for(size_t i=0;i<myBindings.size();++i)
+    {
+        const auto& b=myBindings[i];
+        const auto m=XMLoadFloat4x4(&b.inverseBind)*XMLoadFloat4x4(&globals[b.node]);
+        XMStoreFloat4x4(&matrices[i],m);
+        auto determinant=XMMatrixDeterminant(m);
+        auto normal=std::abs(XMVectorGetX(determinant))>1e-12f ? XMMatrixTranspose(XMMatrixInverse(nullptr,m)) : m;
+        XMStoreFloat4x4(&normals[i],normal);
+    }
+    output=mySourceVertices;
+    for(size_t i=0;i<output.size();++i)
+    {
+        const auto& v=mySourceVertices[i];
+        auto p=XMVectorSet(v.position.x,v.position.y,v.position.z,1);
+        auto n=XMVectorSet(v.normal.x,v.normal.y,v.normal.z,0);
+        auto xp=XMVectorZero(), xn=XMVectorZero();
+        for(const auto& w:myInfluences[i])
+        {
+            xp=XMVectorAdd(xp,XMVectorScale(XMVector3TransformCoord(p,XMLoadFloat4x4(&matrices[w.binding])),w.weight));
+            xn=XMVectorAdd(xn,XMVectorScale(XMVector3TransformNormal(n,XMLoadFloat4x4(&normals[w.binding])),w.weight));
+        }
+        if(XMVectorGetX(XMVector3LengthSq(xn))>1e-12f) xn=XMVector3Normalize(xn); else xn=n;
+        output[i].position=VertexPosition(XMVectorGetX(xp),XMVectorGetY(xp),XMVectorGetZ(xp));
+        output[i].normal=VertexNormal(XMVectorGetX(xn),XMVectorGetY(xn),XMVectorGetZ(xn));
+    }
+}
+
 void Model::CreateVertexBuffer(
     const std::vector<Vertex>& vertices)
 {
     ID3D11Device* device = myRenderer->GetDevice();
 
+    if(vertices.size()>(std::numeric_limits<UINT>::max)()/sizeof(Vertex))
+        throw std::runtime_error("Model vertex buffer too large");
     myVertexCount = static_cast<uint32_t>(vertices.size());
 
     D3D11_BUFFER_DESC desc = {};
@@ -255,6 +316,8 @@ void Model::CreateIndexBuffer(
 {
     ID3D11Device* device = myRenderer->GetDevice();
 
+    if(indices.size()>(std::numeric_limits<UINT>::max)()/sizeof(uint32_t))
+        throw std::runtime_error("Model index buffer too large");
     myIndexCount = static_cast<uint32_t>(indices.size());
 
     D3D11_BUFFER_DESC desc = {};
@@ -274,13 +337,25 @@ void Model::CreateIndexBuffer(
     ));
 }
 
-void Model::Render()
+void Model::Render(const CrashOut::Pose* pose)
 {
     if (!myVertexBuffer || !myIndexBuffer)
         return;
 
     ID3D11DeviceContext* context = myRenderer->GetContext();
 
+    // The resource cache shares models. Upload this entity's vertices immediately before
+    // each draw (including shadows), and restore bind vertices for entities without a pose.
+    if (!mySourceVertices.empty())
+    {
+        const auto* vertices=&myBindVertices;
+        if(pose && pose->size()==mySkeleton.nodes.size())
+        {
+            SkinVertices(*pose,myDeformedVertices);
+            vertices=&myDeformedVertices;
+        }
+        context->UpdateSubresource(myVertexBuffer.Get(),0,nullptr,vertices->data(),0,0);
+    }
     UINT stride = sizeof(Vertex);
     UINT offset = 0;
 

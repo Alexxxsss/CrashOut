@@ -7,6 +7,7 @@
 #include <cmath>
 #include "Registry.h"
 #include "Renderer/CameraBackground.h"
+#include "Animation/Animation.h"
 
 namespace CrashOut { class AudioSystem; }
 
@@ -122,6 +123,23 @@ struct MeshComponent
     std::shared_ptr<Model> model = nullptr;
     bool castShadows = true; 
     std::string assetPath; 
+};
+
+// Serialized settings + independent runtime playback state.
+struct AnimatorComponent
+{
+    std::string graphPath; // Empty = loop the model's first embedded animation.
+    bool enabled = true;
+    float speed = 1.0f;
+    std::shared_ptr<const CrashOut::AnimationGraph> graph;
+    CrashOut::AnimationPlayer player;
+    std::weak_ptr<Model> posedModel;
+    std::weak_ptr<const CrashOut::AnimationGraph> evaluatedGraph;
+    std::string playbackError;
+
+    void SetFloat(const std::string& name, float value) { player.SetFloat(name,value); }
+    void SetBool(const std::string& name, bool value) { player.SetBool(name,value); }
+    const std::string& CurrentState() const { return player.CurrentState(); }
 };
 
 struct MaterialComponent

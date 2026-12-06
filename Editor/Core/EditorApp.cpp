@@ -155,6 +155,12 @@ void EditorApp::PerformSceneClipboard(Hierarchy::ClipboardAction action)
 
 void EditorApp::HandleAssetRequest(const AssetBrowser::Request& request)
 {
+    if (request.action==AssetBrowser::Action::OpenAnimationGraph)
+    {
+        selectedEntity=0;
+        animationGraph.Open(request.path);
+        return;
+    }
     if (request.action==AssetBrowser::Action::Inspect)
     {
         selectedEntity=0;
@@ -484,7 +490,11 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
     if (auto request = assetBrowser.Draw(document.path, CanEditAssets(), document.IsPrefab(), previousScenePath))
         HandleAssetRequest(*request);
 
-    if (CanEditAssets() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
+    animationGraph.Draw(CanEditAssets(), [this](const std::filesystem::path& path) {
+        resources.LoadAnimationGraph(EditorPathText(path.lexically_relative(EditorProjectRoot())));
+    });
+
+    if (CanEditAssets() && !animationGraph.IsFocused() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
     {
         sceneView.Finish(*scene, document);
         document.Save(*scene);
@@ -544,6 +554,23 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 
 		ImGui::Begin("Inspector");
 		ImGui::TextUnformatted("Stop Play to edit components.");
+        // Inspect live playback without editing the runtime scene.
+        if (const auto* animator = activeScene.GetRegistry().GetComponent<AnimatorComponent>(selectedEntity))
+        {
+            ImGui::SeparatorText("Animator (Runtime)");
+            if (!animator->enabled)
+                ImGui::TextDisabled("Disabled");
+            else if (!animator->playbackError.empty())
+                ImGui::TextWrapped("Playback error: %s", animator->playbackError.c_str());
+            else if (animator->player.GetPose().empty())
+                ImGui::TextWrapped("Waiting for a skeletal mesh.");
+            else
+            {
+                const auto& state = animator->player.CurrentState();
+                ImGui::Text("State: %s", state.empty() ? "Embedded clip" : state.c_str());
+                ImGui::Text("Normalized time: %.3f", animator->player.NormalizedTime());
+            }
+        }
 		ImGui::End();
 	}
 
@@ -593,7 +620,7 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
             ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
         if (sceneEditable)
         {
-            if (auto path=AcceptAsset({L".prefab",L".obj"}))
+            if (auto path=AcceptAsset({L".prefab",L".obj",L".fbx"}))
             {
                 try
                 {
@@ -657,7 +684,7 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
     // Execute only once, after both the hierarchy and the viewport are finished
     // drawing. Undo can replace the scene, so no activeScene reference is used after this.
     const auto& input = ImGui::GetIO();
-    const bool sceneShortcuts = CanEditAssets() && !input.AppFocusLost &&
+    const bool sceneShortcuts = CanEditAssets() && !animationGraph.IsFocused() && !input.AppFocusLost &&
         !input.WantTextInput && !ImGui::IsAnyItemActive() &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
         !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle);

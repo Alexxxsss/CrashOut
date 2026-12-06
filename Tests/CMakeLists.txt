@@ -29,3 +29,25 @@ add_executable(CrashOutProfilerTests ProfilerTests.cpp)
 target_link_libraries(CrashOutProfilerTests PRIVATE CrashOut)
 add_test(NAME Profiler.FrameScopes COMMAND CrashOutProfilerTests)
 set_tests_properties(Profiler.FrameScopes PROPERTIES TIMEOUT 30)
+
+add_executable(CrashOutAnimationTests AnimationTests.cpp)
+target_link_libraries(CrashOutAnimationTests PRIVATE CrashOut)
+add_test(NAME Animation.SamplingBlendAndStateMachine COMMAND CrashOutAnimationTests)
+set_tests_properties(Animation.SamplingBlendAndStateMachine PROPERTIES TIMEOUT 30)
+
+# The graph editor document and ImGui panel do not require a D3D device.
+add_executable(CrashOutAnimationGraphEditorTests
+    AnimationGraphEditorTests.cpp
+    "${PROJECT_SOURCE_DIR}/Editor/Core/AnimationGraph/AnimationGraphDocument.cpp"
+    "${PROJECT_SOURCE_DIR}/Editor/Core/AnimationGraph/AnimationGraphPanel.cpp"
+)
+target_include_directories(CrashOutAnimationGraphEditorTests PRIVATE
+    "${PROJECT_SOURCE_DIR}/CrashOut"
+    "${PROJECT_SOURCE_DIR}/Editor/Core"
+)
+target_compile_definitions(CrashOutAnimationGraphEditorTests PRIVATE
+    CRASHOUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
+target_link_libraries(CrashOutAnimationGraphEditorTests PRIVATE ImGui)
+add_test(NAME Editor.AnimationGraph COMMAND CrashOutAnimationGraphEditorTests)
+set_tests_properties(Editor.AnimationGraph PROPERTIES TIMEOUT 30)

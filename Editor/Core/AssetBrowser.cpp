@@ -177,7 +177,7 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                     const auto ext = Extension(path);
                     const bool source = !folder && ScriptSource::IsSourceFile(path);
                     const bool sourceTree = ContainsPath(scripts, path);
-                    const char* type = folder ? "[Folder] " : source ? "[Script] " : ext == L".material" ? "[Material] " : ext == L".hlsl" ? "[Shader] " : ext == L".obj" ? "[Model] " : ext == L".dds" ? "[DDS] " :
+                    const char* type = folder ? "[Folder] " : source ? "[Script] " : ext == L".material" ? "[Material] " : ext == L".hlsl" ? "[Shader] " : (ext == L".obj" || ext == L".fbx") ? "[Model] " : ext == L".animgraph" ? "[Anim Graph] " : ext == L".dds" ? "[DDS] " :
                         (ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".bmp")
                             ? "[Texture] " : "[File] ";
                     auto label = std::string(type) + (path == scripts ? "Scripts (GameScripts)" : Utf8(path.filename()));
@@ -194,6 +194,8 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                                 assetDirectory = path;
                                 selectedAsset.clear();
                             }
+                            else if (ext==L".animgraph")
+                                request=Request{Action::OpenAnimationGraph,path};
                             else if (source)
                             {
                                 try { ScriptSource::Open(path); status = "Opened: " + Utf8(path.filename()); }
@@ -209,6 +211,8 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                     if (!folder && !sourceTree) DragAsset(path);
                     if (ImGui::BeginPopupContextItem("AssetItem"))
                     {
+                        if (ext==L".animgraph" && ImGui::MenuItem("Open Animation Graph"))
+                            request=Request{Action::OpenAnimationGraph,path};
                         if (source && ImGui::MenuItem("Open Script"))
                         {
                             try { ScriptSource::Open(path); status = "Opened: " + Utf8(path.filename()); }
@@ -383,6 +387,7 @@ void AssetBrowser::DrawCreateMenu(const fs::path& directory, bool canEdit, int c
         if (category==0)
         {
             item("Material",CreateKind::Material,"New Material");
+            item("Animation Graph",CreateKind::AnimationGraph,"New Animation Graph");
             item("Folder",CreateKind::Folder,"New Folder");
             item("Pixel Shader",CreateKind::PixelShader,"New Pixel Shader");
             item("Vertex Shader",CreateKind::VertexShader,"New Vertex Shader");
@@ -441,6 +446,7 @@ void AssetBrowser::DrawDialogs(bool canEdit,bool openDialog,std::optional<Reques
             try
             {
                 const wchar_t* extension=pendingKind==CreateKind::Material ? L".material"
+                    : pendingKind==CreateKind::AnimationGraph ? L".animgraph"
                     : pendingKind==CreateKind::PixelShader || pendingKind==CreateKind::VertexShader ? L".hlsl"
                     : pendingKind==CreateKind::Prefab ? L".prefab"
                     : pendingKind==CreateKind::Scene ? L".json" : L"";
@@ -461,7 +467,18 @@ void AssetBrowser::DrawDialogs(bool canEdit,bool openDialog,std::optional<Reques
                     else
                     {
                         std::ofstream f(path);
-                        if (pendingKind==CreateKind::PixelShader)
+                        if (pendingKind==CreateKind::AnimationGraph)
+                            f << R"JSON({
+    "version": 1,
+    "initial": "Idle",
+    "parameters": { "Speed": 0.0 },
+    "states": [
+        { "name": "Idle", "clip": 0, "loop": true }
+    ],
+    "transitions": []
+}
+)JSON";
+                        else if (pendingKind==CreateKind::PixelShader)
                             f << R"HLSL(cbuffer MaterialBuffer : register(b3)
 {
     float4 cBaseColor, cEmission, cSurface, cCameraPosition, cCustomParameters;
@@ -507,7 +524,7 @@ PixelInput main(VertexInput input)
 }
 )HLSL";
                         f.close();
-                        if (!f) throw std::runtime_error("Cannot write shader.");
+                        if (!f) throw std::runtime_error("Cannot write asset.");
                     }
                     assetDirectory=pendingPath;
                     selectedAsset=path;

@@ -11,6 +11,7 @@
 #include "../Ecs/Registry.h"
 #include "../Ecs/Components.h"
 #include "Ecs/TransformSystem.h"
+#include "Animation/AnimationSystem.h"
 #include <DirectXMath.h>
 #include "DXError.h"
 #include <algorithm>
@@ -50,7 +51,7 @@ void RenderSystem::Render(
     XMFLOAT3 eye;
     XMStoreFloat3(&eye,cameraWorld.r[3]);
 
-    struct DrawItem { MeshComponent* mesh; Material* material; XMFLOAT4X4 world; float z; };
+    struct DrawItem { Entity entity; MeshComponent* mesh; Material* material; XMFLOAT4X4 world; float z; };
     std::vector<DrawItem> opaque, transparent;
     for (auto& [entity, mesh] : meshPool->data)
     {
@@ -58,7 +59,7 @@ void RenderSystem::Render(
         auto* component = aRegistry.GetComponent<MaterialComponent>(entity);
         Material* material = component && component->material ? component->material.get() : &aDefaultMaterial;
         XMMATRIX world = CrashOut::TransformSystem::GetWorldMatrix(aRegistry, entity);
-        DrawItem item{&mesh, material, {}, XMVectorGetZ(XMVector3TransformCoord(world.r[3],view))};
+        DrawItem item{entity, &mesh, material, {}, XMVectorGetZ(XMVector3TransformCoord(world.r[3],view))};
         XMStoreFloat4x4(&item.world,world);
         (material->IsTransparent() ? transparent : opaque).push_back(item);
     }
@@ -74,7 +75,7 @@ void RenderSystem::Render(
         shader.Use();
         shader.UpdateObjectBuffer(world,world*viewProjection);
         item.material->Use(eye);
-        item.mesh->model->Render();
+        item.mesh->model->Render(CrashOut::GetAnimationPose(aRegistry,item.entity,*item.mesh));
     };
     // Save incoming state. Opaque geometry uses the ordinary depth-write state.
     Microsoft::WRL::ComPtr<ID3D11BlendState> oldBlend;

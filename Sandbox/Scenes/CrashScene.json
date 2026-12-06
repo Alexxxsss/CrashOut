@@ -569,26 +569,34 @@
     },
     {
       "components": {
+        "Animator": {
+          "enabled": true,
+          "graph_path": "Assets/Animations/New Animation Graph.animgraph",
+          "speed": 1.0
+        },
+        "Material": {
+          "texture_path": ""
+        },
         "Mesh": {
-          "asset_path": "Assets/Models/Basic.obj",
+          "asset_path": "Assets/Models/Character/man.fbx",
           "cast_shadows": true
         },
         "Transform": {
           "position": [
-            -7.0478973388671875,
-            0.0,
-            0.0
+            7.034595012664795,
+            -0.9717000722885132,
+            -7.857940196990967
           ],
           "rotation": [
             0.0,
+            -0.2224208265542984,
             0.0,
-            0.0,
-            1.0
+            0.9749507904052734
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            0.019999999552965164,
+            0.019999999552965164,
+            0.019999999552965164
           ]
         }
       },
