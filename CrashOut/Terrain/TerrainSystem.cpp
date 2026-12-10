@@ -99,6 +99,7 @@ namespace CrashOut
             c.error.clear(); c.surface=std::make_shared<Material>(); c.surface->Init(&renderer);
             c.surface->customShader=shader(L"Shaders/Terrain.hlsl");
             c.surface->settings.customParameters.x=t.textureTiling;
+            c.surface->settings.customParameters.y=TerrainCells*t.cellSize;
             for(int i=0;i<4;++i) if(!t.layers[i].empty())
                 try { c.surface->textures[i]=texture(t.layers[i]); }
                 catch(const std::exception& e){ c.error=e.what(); }
@@ -150,6 +151,8 @@ namespace CrashOut
                 {
                     t.Validate(); c.chunks.clear(); LoadAssets(c,t,resources);
                 }
+                // Tiling changes only a material constant, not the chunk geometry.
+                c.surface->settings.customParameters.x=t.textureTiling;
                 auto world=TransformSystem::GetWorldMatrix(registry,id);
                 float det=XMVectorGetX(XMMatrixDeterminant(world));
                 if(!std::isfinite(det)||std::abs(det)<1e-8f) continue;

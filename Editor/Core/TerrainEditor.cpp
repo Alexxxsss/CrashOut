@@ -116,66 +116,119 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
     auto setting=[&](bool edited){ if(edited){changed=true;rebuild=true;} };
     try
     {
-        ImGui::TextDisabled("%d x %d chunks | %zu resident",t.chunksX,t.chunksZ,TerrainSystem::LoadedChunks(t));
-        changed|=ImGui::Checkbox("Auto chunk streaming",&t.autoStreaming);
-        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Load chunks around the active camera; release distant meshes automatically. Off keeps all chunks loaded.");
-        ImGui::BeginDisabled(!t.autoStreaming);
-        ImGui::SliderInt("Load radius (chunks)",&t.loadRadius,0,16);
-        changed|=ImGui::IsItemDeactivatedAfterEdit();
-        ImGui::EndDisabled();
-        changed|=ImGui::Checkbox("Distance LOD",&t.lodEnabled);
-        ImGui::BeginDisabled(!t.lodEnabled);
-        ImGui::DragFloat("LOD distance",&t.lodDistance,1,1,4096,"%.0f",ImGuiSliderFlags_AlwaysClamp);
-        changed|=ImGui::IsItemDeactivatedAfterEdit();
-        ImGui::EndDisabled();
-        changed|=ImGui::Checkbox("Cast shadows",&t.castShadows);
-        if(ImGui::TreeNode("Terrain layout"))
+        auto brushControls = [&]()
         {
-            // Resizing hides out-of-bounds paint rather than destroying it.
-            setting(ImGui::SliderInt("Chunks X",&t.chunksX,1,TerrainMaxChunks));
-            setting(ImGui::SliderInt("Chunks Z",&t.chunksZ,1,TerrainMaxChunks));
-            // Altering spacing after scattering would change placement relative to sculpting.
-            ImGui::BeginDisabled(!t.samples.empty()||!t.plants.empty());
-            setting(ImGui::DragFloat("Cell size",&t.cellSize,.05f,.25f,16,"%.2f",ImGuiSliderFlags_AlwaysClamp));
-            ImGui::EndDisabled();
-            ImGui::TextDisabled("Paint data is retained if terrain is resized.");
-            ImGui::TreePop();
-        }
-        ImGui::SeparatorText("Paint");
-        ImGui::Checkbox("Paint in Scene view",&paint.enabled);
-        if(paint.enabled) ImGui::TextWrapped("Hold left mouse to paint. Release to save; Esc cancels the stroke. Disable Paint to move the entity.");
-        const char* tools[]={"Raise","Lower","Smooth","Flatten","Texture","Foliage mesh","Foliage texture","Tree","Erase vegetation"};
-        int mode=int(paint.brush.tool);
-        if(ImGui::Combo("Tool",&mode,tools,IM_ARRAYSIZE(tools))) paint.brush.tool=TerrainTool(mode);
-        ImGui::DragFloat("Radius",&paint.brush.radius,.25f,.25f,256,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-        ImGui::DragFloat("Strength",&paint.brush.strength,.1f,.01f,50,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-        if(paint.brush.tool==TerrainTool::Flatten)
-            ImGui::DragFloat("Target height",&paint.brush.flattenHeight,.1f,-256,256,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-        if(paint.brush.tool>=TerrainTool::FoliageMesh && paint.brush.tool<=TerrainTool::Tree)
-            ImGui::DragFloat("Plant spacing",&paint.brush.spacing,.1f,.1f,64,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-        changed|=AssetField("Brush mask (optional)",t.brushAsset,false,true);
-        RefreshTerrainBrush(t.brushAsset);
-        if(!paint.error.empty()) ImGui::TextWrapped("Brush error: %s",paint.error.c_str());
-        if(!t.brushAsset.empty() && ImGui::SmallButton("Reload brush")) { paint.loadedMask.clear(); RefreshTerrainBrush(t.brushAsset); }
-        if(ImGui::TreeNodeEx("Texture layers",paint.brush.tool==TerrainTool::Texture?ImGuiTreeNodeFlags_DefaultOpen:0))
+            ImGui::Checkbox("Paint in Scene view",&paint.enabled);
+            if(paint.enabled)
+                ImGui::TextWrapped("Hold left mouse to paint. Release to save; Esc cancels the stroke.");
+            else
+                ImGui::TextDisabled("Enable painting to use the brush.");
+            ImGui::DragFloat("Radius",&paint.brush.radius,.25f,.25f,256,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Strength",&paint.brush.strength,.1f,.01f,50,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::SmallButton("Reset brush"))
+            {
+                paint.brush.radius=4; paint.brush.strength=3;
+                paint.brush.flattenHeight=0; paint.brush.spacing=1;
+                paint.brush.minPlantScale=.8f; paint.brush.maxPlantScale=1.2f;
+            }
+            changed|=AssetField("Brush mask (optional)",t.brushAsset,false,true);
+            RefreshTerrainBrush(t.brushAsset);
+            if(!paint.error.empty()) ImGui::TextWrapped("Brush error: %s",paint.error.c_str());
+            if(!t.brushAsset.empty() && ImGui::SmallButton("Reload brush"))
+            {
+                paint.loadedMask.clear(); RefreshTerrainBrush(t.brushAsset);
+            }
+        };
+
+        if(ImGui::BeginTabBar("TerrainTabs",ImGuiTabBarFlags_FittingPolicyScroll))
         {
-            const char* labels[]={"1 - Base","2 - Layer","3 - Layer","4 - Layer"};
-            ImGui::Combo("Paint layer",&paint.brush.layer,labels,4);
-            int tiling=int(t.textureTiling);
-            if(ImGui::SliderInt("Repeats per chunk",&tiling,1,64)){t.textureTiling=float(tiling);setting(true);}
-            for(int i=0;i<4;++i) setting(AssetField(labels[i],t.layers[i]));
-            ImGui::TextDisabled("Unassigned layers use fallback ground colors.");
-            ImGui::TreePop();
-        }
-        if(ImGui::TreeNodeEx("Vegetation assets",paint.brush.tool>=TerrainTool::FoliageMesh?ImGuiTreeNodeFlags_DefaultOpen:0))
-        {
-            changed|=AssetField("Foliage mesh",t.plantAssets[0],true);
-            changed|=AssetField("Foliage diffuse (optional)",t.plantTextures[0]);
-            changed|=AssetField("Foliage card texture",t.plantAssets[1]);
-            changed|=AssetField("Tree mesh",t.plantAssets[2],true);
-            changed|=AssetField("Tree diffuse (optional)",t.plantTextures[2]);
-            ImGui::TextWrapped("%zu placements. Select another asset to paint a new species; earlier plants stay intact. Cards use texture alpha.",t.plants.size());
-            ImGui::TreePop();
+            if(ImGui::BeginTabItem("Settings"))
+            {
+                // Settings is not a painting mode; avoid accidental viewport edits.
+                paint.enabled=false;
+                ImGui::TextDisabled("%d x %d chunks | %zu resident",t.chunksX,t.chunksZ,TerrainSystem::LoadedChunks(t));
+                ImGui::SeparatorText("Terrain layout");
+                setting(ImGui::SliderInt("Chunks X",&t.chunksX,1,TerrainMaxChunks));
+                setting(ImGui::SliderInt("Chunks Z",&t.chunksZ,1,TerrainMaxChunks));
+                ImGui::BeginDisabled(!t.samples.empty()||!t.plants.empty());
+                setting(ImGui::DragFloat("Cell size",&t.cellSize,.05f,.25f,16,"%.2f",ImGuiSliderFlags_AlwaysClamp));
+                ImGui::EndDisabled();
+                ImGui::TextDisabled("Size: %.1f x %.1f local units",t.Width()*t.cellSize,t.Depth()*t.cellSize);
+                ImGui::TextWrapped("Paint data is retained if terrain is resized. Cell size is locked after painting.");
+
+                ImGui::SeparatorText("Rendering & streaming");
+                changed|=ImGui::Checkbox("Auto chunk streaming",&t.autoStreaming);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Load chunks around the active camera; off keeps all chunks loaded.");
+                ImGui::BeginDisabled(!t.autoStreaming);
+                ImGui::SliderInt("Load radius (chunks)",&t.loadRadius,0,16);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::EndDisabled();
+                changed|=ImGui::Checkbox("Distance LOD",&t.lodEnabled);
+                ImGui::BeginDisabled(!t.lodEnabled);
+                ImGui::DragFloat("LOD distance",&t.lodDistance,1,1,4096,"%.0f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::EndDisabled();
+                changed|=ImGui::Checkbox("Cast shadows",&t.castShadows);
+                ImGui::EndTabItem();
+            }
+            if(ImGui::BeginTabItem("Terrain"))
+            {
+                paint.brush.tool=paint.sculptTool;
+                ImGui::SeparatorText("Sculpt");
+                const char* tools[]={"Raise","Lower","Smooth","Flatten"};
+                int mode=int(paint.brush.tool);
+                if(ImGui::Combo("Tool",&mode,tools,IM_ARRAYSIZE(tools))) paint.sculptTool=paint.brush.tool=TerrainTool(mode);
+                if(paint.brush.tool==TerrainTool::Flatten)
+                    ImGui::DragFloat("Target height",&paint.brush.flattenHeight,.1f,-256,256,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SeparatorText("Brush");
+                brushControls();
+                ImGui::EndTabItem();
+            }
+            if(ImGui::BeginTabItem("Texture"))
+            {
+                paint.brush.tool=TerrainTool::Texture;
+                ImGui::SeparatorText("Texture layers");
+                ImGui::DragFloat("Texture scale",&t.textureTiling,.1f,.1f,128,"%.2f repeats/chunk",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Higher values repeat textures more often (smaller details).");
+                if(ImGui::SmallButton("Reset texture scale")) {t.textureTiling=8; changed=true;}
+                const char* labels[]={"1 - Base","2 - Layer","3 - Layer","4 - Layer"};
+                ImGui::Combo("Paint layer",&paint.brush.layer,labels,4);
+                for(int i=0;i<4;++i) setting(AssetField(labels[i],t.layers[i]));
+                ImGui::TextWrapped("Unassigned layers use fallback ground colors.");
+                ImGui::SeparatorText("Paint brush");
+                brushControls();
+                ImGui::EndTabItem();
+            }
+            if(ImGui::BeginTabItem("Foliage"))
+            {
+                paint.brush.tool=paint.foliageTool;
+                const char* tools[]={"Foliage mesh","Foliage texture","Tree","Erase vegetation"};
+                int mode=int(paint.brush.tool)-int(TerrainTool::FoliageMesh);
+                ImGui::SeparatorText("Scatter vegetation");
+                if(ImGui::Combo("Tool",&mode,tools,IM_ARRAYSIZE(tools)))
+                    paint.foliageTool=paint.brush.tool=TerrainTool(mode+int(TerrainTool::FoliageMesh));
+                if(paint.brush.tool!=TerrainTool::Erase)
+                {
+                    ImGui::DragFloat("Plant spacing",&paint.brush.spacing,.1f,.1f,64,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                    if(ImGui::DragFloat("Min plant scale",&paint.brush.minPlantScale,.02f,.01f,100,"%.2f",ImGuiSliderFlags_AlwaysClamp))
+                        paint.brush.maxPlantScale=(std::max)(paint.brush.minPlantScale,paint.brush.maxPlantScale);
+                    if(ImGui::DragFloat("Max plant scale",&paint.brush.maxPlantScale,.02f,.01f,100,"%.2f",ImGuiSliderFlags_AlwaysClamp))
+                        paint.brush.minPlantScale=(std::min)(paint.brush.minPlantScale,paint.brush.maxPlantScale);
+                    ImGui::TextWrapped("Scale range affects new placements only.");
+                }
+                ImGui::SeparatorText("Vegetation assets");
+                changed|=AssetField("Foliage mesh",t.plantAssets[0],true);
+                changed|=AssetField("Foliage diffuse (optional)",t.plantTextures[0]);
+                changed|=AssetField("Foliage card texture",t.plantAssets[1]);
+                changed|=AssetField("Tree mesh",t.plantAssets[2],true);
+                changed|=AssetField("Tree diffuse (optional)",t.plantTextures[2]);
+                ImGui::TextWrapped("%zu placements. New assets create new species; earlier plants stay intact. Cards use texture alpha.",t.plants.size());
+                ImGui::SeparatorText("Paint brush");
+                brushControls();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
         }
         if(!importError.empty())
         {

@@ -9,6 +9,7 @@ struct TerrainPaintSettings
 {
     bool enabled=false;
     CrashOut::TerrainBrush brush;
+    CrashOut::TerrainTool sculptTool=CrashOut::TerrainTool::Raise, foliageTool=CrashOut::TerrainTool::FoliageMesh;
     CrashOut::TerrainBrushMask mask;
     std::string loadedMask, error;
 };

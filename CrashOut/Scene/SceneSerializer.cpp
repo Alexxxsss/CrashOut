@@ -9,6 +9,7 @@
 #include <limits>
 #include <system_error>
 #include "Scripting/ScriptComponent.h"
+#include "Terrain/TerrainSerialization.h"
 #include <unordered_map>
 
 namespace CrashOut
@@ -179,6 +180,8 @@ namespace CrashOut
                 c["Transform"] = {{"position", Write3(t->position)},
                     {"rotation", q}, {"scale", Write3(t->scale)}};
 
+                if (auto* terrain = registry.GetComponent<TerrainComponent>(id))
+                    c["Terrain"] = EncodeTerrain(*terrain);
                 if (auto* m = registry.GetComponent<MeshComponent>(id))
                 {
                     Require(bool(m->model) == !m->assetPath.empty(), "Mesh/path mismatch; use SetMesh");
@@ -323,6 +326,12 @@ namespace CrashOut
                     const auto& key = it.key();
                     const auto& d = it.value();
                     if (key == "Transform") continue;
+                    else if (key == "Terrain")
+                    {
+                        auto data = DecodeTerrain(d);
+                        auto& terrain = registry.AddComponent<TerrainComponent>(id);
+                        static_cast<TerrainData&>(terrain) = std::move(data);
+                    }
                     else if (key == "Mesh")
                     {
                         auto path = d.at("asset_path").get<std::string>();
@@ -645,6 +654,7 @@ namespace CrashOut
                     }
                 };
 
+                copy.operator() < TerrainComponent > ();
                 copy.operator() < MeshComponent > ();
                 copy.operator() < AnimatorComponent > ();
                 copy.operator() < MaterialComponent > ();

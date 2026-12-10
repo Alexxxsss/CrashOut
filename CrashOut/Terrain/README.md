@@ -4,12 +4,12 @@ Terrain is a normal ECS component, not a collection of generated scene entities.
 
 ## Quick start
 
-1. Create an empty entity in the hierarchy. Select **Add Component > Terrain**.
+1. Create an empty entity in the hierarchy. Select **Add Component**, type "Terrain" in the search field, and select it. The picker also searches registered game scripts.
 2. Select the entity in the scene view and press **F** to frame the terrain. Use the existing right-mouse camera navigation and mouse wheel to move closer.
-3. In the Terrain Inspector enable **Paint in Scene view**. Select Raise, Lower, Smooth or Flatten, set radius and strength, and hold the left mouse button over the terrain. Release to commit the stroke (Ctrl+Z undoes it); Esc cancels an active stroke. Disable Paint mode to use the usual transform gizmos.
-4. Open **Texture layers**, assign up to four ground textures, choose the layer to paint, and use the Texture tool. No texture is required to begin: the unassigned layers have distinct fallback colors. Repeats per chunk controls texture scale.
-5. Under **Vegetation assets**, choose a mesh (OBJ/FBX), optionally a separate diffuse texture, or choose an alpha-containing texture for crossed foliage cards. Use the Foliage mesh, Foliage texture, or Tree tool to scatter with spacing and variation. Changing the selected asset paints a new species; previously painted instances keep their asset. Use Erase vegetation to remove them. Mesh pivots should be at ground level.
-6. Toggle **Auto chunk streaming** to automatically load/unload terrain around the active editor/game camera. Turn it off to keep every chunk resident. **Load radius** controls the horizontal range in chunks. Toggle **Distance LOD** separately; the LOD distance is in terrain-local units. Set a larger Far Plane on runtime cameras for large landscapes.
+3. In the Terrain tab of the Terrain Inspector enable **Paint in Scene view**. Select Raise, Lower, Smooth or Flatten, set radius and strength, and hold the left mouse button over the terrain. Release to commit the stroke (Ctrl+Z undoes it); Esc cancels an active stroke. Disable Paint mode to use the usual transform gizmos.
+4. Open the **Texture** tab, enable painting, assign up to four ground textures, choose the layer to paint, and use the Texture tool. No texture is required to begin: the unassigned layers have distinct fallback colors. **Texture scale** controls repeats per chunk, including fractional values. Higher repeats make details smaller; reset returns to 8. The scale updates live without rebuilding chunks.
+5. In the **Foliage** tab, enable painting and under Vegetation assets, choose a mesh (OBJ/FBX), optionally a separate diffuse texture, or choose an alpha-containing texture for crossed foliage cards. Use the Foliage mesh, Foliage texture, or Tree tool to scatter with spacing and adjustable minimum/maximum size. The size range applies only to newly scattered plants. Changing the selected asset paints a new species; previously painted instances keep their asset. Use Erase vegetation to remove them. Mesh pivots should be at ground level.
+6. In the **Settings** tab, toggle **Auto chunk streaming** to automatically load/unload terrain around the active editor/game camera. Turn it off to keep every chunk resident. **Load radius** controls the horizontal range in chunks. Toggle **Distance LOD** separately; the LOD distance is in terrain-local units. Set a larger Far Plane on runtime cameras for large landscapes.
 
 ## Brushes and asset importing
 
@@ -41,7 +41,7 @@ terrain.Paint(12.0f, 18.0f, brush, 1.0f / 60.0f, 42);
 float localHeight = terrain.Height(12.0f, 18.0f);
 ```
 
-All coordinates, height, spacing and radius are terrain-local. The entity's transform is applied for rendering and viewport picking. Set `autoStreaming=false` at any time to disable streaming. For direct C++ edits to layout, layer references, tiling, or raw samples, call `terrain.Touch()` to rebuild the render cache; brush methods mark affected chunks automatically. Application and Editor pass their ResourceManager to the existing RenderSystem; custom rendering callers should pass theirs as the final argument as well.
+All coordinates, height, spacing and radius are terrain-local. The entity's transform is applied for rendering and viewport picking. Set `autoStreaming=false` at any time to disable streaming. Texture tiling updates live; for direct C++ edits to layout, layer references, or raw samples, call `terrain.Touch()` to rebuild the render cache; brush methods mark affected chunks automatically. Application and Editor pass their ResourceManager to the existing RenderSystem; custom rendering callers should pass theirs as the final argument as well.
 
 ## Current scope
 
@@ -56,4 +56,4 @@ g++ -std=c++20 -I CrashOut Tests/TerrainTests.cpp CrashOut/Terrain/TerrainData.c
 ./terrain-tests
 ```
 
-`Tests/SceneTests.cpp` includes terrain scene/clone persistence checks for Windows. Run the existing Windows CMake project and CTest to validate the editor and rendering path on a DirectX-capable machine. The CPU-only tests were run in a Linux environment; the DirectX editor, HLSL shaders and Windows scene test require a Windows build and were not executed here.
+`Tests/SceneTests.cpp` includes terrain scene/clone persistence checks for Windows. Run the existing Windows CMake project and CTest to validate the editor and rendering path on a DirectX-capable machine. The CPU-only tests include the terrain JSON round trip and were run in a Linux environment; the DirectX editor, HLSL shaders and Windows scene test require a Windows build and were not executed here.

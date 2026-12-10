@@ -49,6 +49,7 @@ namespace CrashOut
         TerrainTool tool = TerrainTool::Raise;
         float radius = 4, strength = 3, flattenHeight = 0, spacing = 1;
         int layer = 1;
+        float minPlantScale = .8f, maxPlantScale = 1.2f;
         const TerrainBrushMask* mask = nullptr;
     };
     struct TerrainData

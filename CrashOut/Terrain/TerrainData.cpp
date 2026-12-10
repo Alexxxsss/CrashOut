@@ -106,6 +106,8 @@ namespace CrashOut
         }
         else if (b.tool>=TerrainTool::FoliageMesh && b.tool<=TerrainTool::Tree)
         {
+            if(!std::isfinite(b.minPlantScale)||!std::isfinite(b.maxPlantScale)||
+                b.minPlantScale<=0||b.maxPlantScale>100||b.minPlantScale>b.maxPlantScale) return false;
             int kind=int(b.tool)-int(TerrainTool::FoliageMesh);
             if (plantAssets[kind].empty()) return false;
             TerrainPlantSpecies type{kind,plantAssets[kind],kind==1?std::string{}:plantTextures[kind]};
@@ -128,7 +130,7 @@ namespace CrashOut
                     if(species.size()>=1024) break;
                     speciesIndex=int(species.size()); species.push_back(type);
                 }
-                plants.push_back({px,pz,unit(rng)*6.2831853f,0.8f+unit(rng)*0.4f,kind,speciesIndex}); nearby.push_back(plants.back()); changed=true;
+                plants.push_back({px,pz,unit(rng)*6.2831853f,std::lerp(b.minPlantScale,b.maxPlantScale,unit(rng)),kind,speciesIndex}); nearby.push_back(plants.back()); changed=true;
             }
         }
         else

@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iterator>
 #include <algorithm>
+#include <cfloat>
 #include "Inspector.h"
 #include "imgui.h"
 #include "imgui_impl_win32.h"
@@ -223,114 +224,86 @@ void Inspector::DrawAddComponent(
     // The hierarchy's Add > Component action uses this same picker.
     const bool requested = myAddComponentEntity == entity;
     myAddComponentEntity = 0;
+    static ImGuiTextFilter search;
     if (ImGui::Button("Add Component", ImVec2(-1, 0)) || requested)
+    {
+        search.Clear();
         ImGui::OpenPopup("AddComponentPopup");
+    }
 
-    // Add Component popup.
+    ImGui::SetNextWindowSizeConstraints(ImVec2(300, 0), ImVec2(FLT_MAX, 450));
     if (ImGui::BeginPopup("AddComponentPopup"))
     {
         bool changed = false;
-        ImGui::TextDisabled("Built-in Components");
+        int matches = 0;
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::InputTextWithHint("##ComponentSearch", "Search components and scripts...",
+                                   search.InputBuf, sizeof(search.InputBuf)))
+            search.Build();
 
-        changed |= DrawAddComponentItem<TerrainComponent>("Terrain", registry, entity);
-
-        changed |= DrawAddComponentItem<MeshComponent>(
-            "Mesh", registry, entity);
-
-        changed |= DrawAddComponentItem<AnimatorComponent>(
-            "Animator", registry, entity);
-
-        changed |= DrawAddComponentItem<MaterialComponent>(
-            "Material", registry, entity);
-
-        if (ImGui::MenuItem("Audio Source", nullptr, false,
-            !registry.HasComponent<AudioSourceComponent>(entity)))
+        auto matchesSearch = [&](const char* name)
         {
-            registry.AddComponent<AudioSourceComponent>(entity);
-            changed = true;
-        }
-
-        changed |= DrawAddComponentItem<CameraComponent>(
-            "Camera", registry, entity);
-
-        if (scene.GetParent(entity) == 0)
-            changed |= DrawAddComponentItem<BoxColliderComponent>(
-                "Box Collider (Physics)", registry, entity);
-        else
-            ImGui::TextDisabled("Box Collider (Physics) - root only");
-
-        if (ImGui::MenuItem("Box Collider (No Physics)", nullptr, false,
-            !registry.HasComponent<StandaloneBoxColliderComponent>(entity)))
+            if (!search.PassFilter(name)) return false;
+            ++matches;
+            return true;
+        };
+        auto add = [&]<typename T>(const char* name, bool allowed = true)
         {
-            registry.AddComponent<StandaloneBoxColliderComponent>(entity);
-            changed = true;
-        }
+            if (!matchesSearch(name)) return;
+            if (allowed)
+                changed |= DrawAddComponentItem<T>(name, registry, entity);
+            else
+                ImGui::MenuItem("Box Collider (Physics) - root only", nullptr, false, false);
+        };
 
-        changed |= DrawAddComponentItem<PointLightComponent>(
-            "Point Light", registry, entity);
+        ImGui::SeparatorText("Built-in Components");
+        add.operator()<TerrainComponent>("Terrain");
+        add.operator()<MeshComponent>("Mesh");
+        add.operator()<AnimatorComponent>("Animator");
+        add.operator()<MaterialComponent>("Material");
+        add.operator()<AudioSourceComponent>("Audio Source");
+        add.operator()<CameraComponent>("Camera");
+        add.operator()<BoxColliderComponent>("Box Collider (Physics)", scene.GetParent(entity) == 0);
+        add.operator()<StandaloneBoxColliderComponent>("Box Collider (No Physics)");
+        add.operator()<PointLightComponent>("Point Light");
+        add.operator()<DirectionalLightComponent>("Directional Light");
+        add.operator()<SpotLightComponent>("Spot Light");
 
-        changed |= DrawAddComponentItem<DirectionalLightComponent>(
-            "Directional Light", registry, entity);
-
-        changed |= DrawAddComponentItem<SpotLightComponent>(
-            "Spot Light", registry, entity);
-
-        ImGui::Separator();
-
-        ImGui::TextDisabled("Game Scripts");
-
-        if (scriptRegistry.GetTypes().empty())
-        {
+        ImGui::SeparatorText("Game Scripts");
+        if (scriptRegistry.GetTypes().empty() && !search.IsActive())
             ImGui::TextDisabled("No scripts registered");
-        }
 
-        for (const auto& [name, type] :
-            scriptRegistry.GetTypes())
+        for (const auto& [name, type] : scriptRegistry.GetTypes())
         {
+            if (!matchesSearch(name.c_str())) continue;
+            ImGui::PushID("GameScript");
             if (ImGui::MenuItem(name.c_str()))
             {
-                auto* scripts =
-                    registry.GetComponent<
-                    CrashOut::ScriptComponent
-                    >(entity);
-
+                auto* scripts = registry.GetComponent<CrashOut::ScriptComponent>(entity);
                 if (!scripts)
-                {
-                    scripts =
-                        &registry.AddComponent<
-                        CrashOut::ScriptComponent
-                        >(entity);
-                }
+                    scripts = &registry.AddComponent<CrashOut::ScriptComponent>(entity);
 
                 CrashOut::ScriptEntry entry;
-
                 entry.type = name;
-
                 for (const auto& field : type.fields)
-                {
-                    entry.properties[field.name] =
-                        field.defaultValue;
-                }
-
-                scripts->scripts.push_back(
-                    std::move(entry)
-                );
+                    entry.properties[field.name] = field.defaultValue;
+                scripts->scripts.push_back(std::move(entry));
                 changed = true;
             }
+            ImGui::PopID();
         }
 
-        ImGui::Separator();
-
-        if (ImGui::MenuItem("Create New Script"))
+        if (matchesSearch("Create New Script"))
         {
-            openCreateScript = true;
+            ImGui::Separator();
+            if (ImGui::MenuItem("Create New Script")) openCreateScript = true;
         }
+        if (!matches) ImGui::TextDisabled("No matching components or scripts.");
 
         ImGui::EndPopup();
         if (changed) SaveInspector(scene);
-
-    } // IMPORTANT: Close the Add Component if here.
-
+    }
 
     // Open the modal outside the previous popup.
     if (openCreateScript)

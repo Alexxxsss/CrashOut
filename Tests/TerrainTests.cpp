@@ -1,5 +1,6 @@
 #include "TestSupport.h"
 #include "Terrain/TerrainData.h"
+#include "Terrain/TerrainSerialization.h"
 #include <iostream>
 #include <numeric>
 #include <cmath>
@@ -91,10 +92,33 @@ int main()
         }
         CHECK(!t.plants.empty() && t.species.size()==3);
         t.plantAssets[2]="Assets/OtherTree.obj"; b.tool=TerrainTool::Tree;
+        b.minPlantScale=2.5f; b.maxPlantScale=3.5f;
         CHECK(t.Paint(90,90,b,.5f,20));
         CHECK(t.species.size()==4 && t.species[2].asset=="Assets/Tree.obj");
         CHECK(t.species[3].asset=="Assets/OtherTree.obj");
-        for(auto& p:t.plants) CHECK(t.InBounds(p.x,p.z));
+        for(auto& p:t.plants)
+        {
+            CHECK(t.InBounds(p.x,p.z));
+            if(p.species==3) CHECK(p.scale>=2.5f && p.scale<=3.5f);
+            else CHECK(p.scale>=.8f && p.scale<=1.2f);
+        }
+        b.minPlantScale=4; b.maxPlantScale=3;
+        CHECK(!t.Paint(90,90,b,.5f,20));
+        t.textureTiling=3.75f;
+        t.brushAsset="Assets/Brush.png";
+        const auto encoded=EncodeTerrain(t);
+        const auto restored=DecodeTerrain(nlohmann::json::parse(encoded.dump()));
+        CHECK(restored.textureTiling==3.75f && restored.brushAsset==t.brushAsset);
+        CHECK(restored.plants.size()==t.plants.size() && restored.species==t.species);
+        CHECK(restored.Get(32,32).weights==t.Get(32,32).weights);
+        CHECK(restored.Get(32,32).height==t.Get(32,32).height);
+        CHECK(restored.chunkVersions.empty());
+        CHECK(EncodeTerrain(restored)==encoded);
+        CHECK(DecodeTerrain(nlohmann::json::object()).textureTiling==8);
+        auto invalidJson=encoded; invalidJson["texture_tiling"]=0;
+        bool invalidScale=false;
+        try { DecodeTerrain(invalidJson); } catch(const std::exception&) {invalidScale=true;}
+        CHECK(invalidScale);
         b.tool=TerrainTool::Erase; b.radius=50;
         CHECK(t.Paint(60,60,b,.1f,15));
         CHECK(t.Paint(90,90,b,.1f,16));

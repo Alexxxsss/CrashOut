@@ -19,6 +19,7 @@ struct PixelInput
     float2 tex : TEXTURE;
     float3 worldPosition : TEXCOORD0;
     float3 worldNormal : TEXCOORD1;
+    float3 localPosition : TEXCOORD2;
 };
 
 SamplerState gTextureSampler : register(s0);

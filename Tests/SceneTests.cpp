@@ -70,7 +70,7 @@ int main()
         registry.GetComponent<TransformComponent>(id)->position.y = 4;
         registry.AddComponent<BoxColliderComponent>(id);
         auto& terrain=registry.AddComponent<TerrainComponent>(id);
-        terrain.autoStreaming=false; terrain.chunksX=2; terrain.layers[1]="Assets/Textures/Dirt.png";
+        terrain.autoStreaming=false; terrain.chunksX=2; terrain.textureTiling=3.75f; terrain.layers[1]="Assets/Textures/Dirt.png";
         terrain.plantAssets[2]="Assets/Models/Tree.obj"; terrain.brushAsset="Assets/Terrain/Brushes/Soft.png";
         CrashOut::TerrainBrush sculpt; sculpt.radius=4; sculpt.strength=5;
         CHECK(terrain.Paint(10,10,sculpt,.2f,1));
@@ -112,6 +112,7 @@ int main()
         CHECK(runtime->GetPrimaryCamera() == cameraId);
         auto* clonedTerrain=rr.GetComponent<TerrainComponent>(id);
         CHECK(clonedTerrain && !clonedTerrain->autoStreaming && clonedTerrain->chunksX==2);
+        CHECK(clonedTerrain->textureTiling==terrain.textureTiling);
         CHECK(clonedTerrain->layers[1]==terrain.layers[1] && clonedTerrain->brushAsset==terrain.brushAsset);
         CHECK(clonedTerrain->Get(10,10).height==terrain.Get(10,10).height && clonedTerrain->plants.size()==1);
         CHECK(!clonedTerrain->runtime.cache);
@@ -147,6 +148,7 @@ int main()
         CHECK(loaded->GetName() == "Test");
         auto* restoredTerrain=loaded->GetRegistry().GetComponent<TerrainComponent>(id);
         CHECK(restoredTerrain && restoredTerrain->Get(10,10).height==terrain.Get(10,10).height);
+        CHECK(restoredTerrain->textureTiling==terrain.textureTiling);
         CHECK(restoredTerrain->plants.size()==1 && restoredTerrain->plants[0].kind==2);
         CHECK(loaded->skyboxPath==edit.skyboxPath && loaded->previewSkybox==edit.previewSkybox);
         CHECK(loaded->ambientColor.z==edit.ambientColor.z && loaded->ambientIntensity==edit.ambientIntensity);
@@ -176,6 +178,9 @@ int main()
         CHECK(pasted != id);
         CHECK(lr.GetComponent<TransformComponent>(pasted)->position.y == 4);
         CHECK(!lr.GetComponent<BoxColliderComponent>(pasted)->isInitialized);
+        auto* pastedTerrain=lr.GetComponent<TerrainComponent>(pasted);
+        CHECK(pastedTerrain && pastedTerrain->textureTiling==3.75f);
+        CHECK(pastedTerrain->plants.size()==1 && !pastedTerrain->runtime.cache);
         const auto pastedChildren = loaded->GetChildren(pasted);
         CHECK(pastedChildren.size() == 1 && pastedChildren.front() != childId);
         CHECK(lr.GetComponent<StandaloneBoxColliderComponent>(pastedChildren.front())->isSensor);

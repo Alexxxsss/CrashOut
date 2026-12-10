@@ -102,7 +102,9 @@ float4 main(PixelInput input) : SV_TARGET
     // Texel-centred coordinates keep shared edge samples identical.
     float2 blendUV = (saturate(input.tex)*32.0+0.5)/33.0;
     float4 weights = gTerrainSplat.Sample(gTextureSampler,blendUV);
-    float2 uv = input.tex*cCustomParameters.x;
+    // Continuous terrain-local coordinates avoid seams even at fractional scales.
+    // Splat sampling above still uses chunk-local UVs.
+    float2 uv = input.localPosition.xz * (cCustomParameters.x / max(cCustomParameters.y, 0.001f));
     float3 a = (cTextureFlags & 1u) ? gTextureDiffuse.Sample(gTextureSampler,uv).rgb : float3(.28,.43,.20);
     float3 b = (cTextureFlags & 2u) ? gNormalMap.Sample(gTextureSampler,uv).rgb : float3(.36,.24,.13);
     float3 c = (cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,uv).rgb : float3(.44,.45,.43);
