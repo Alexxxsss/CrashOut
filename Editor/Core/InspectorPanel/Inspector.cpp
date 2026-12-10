@@ -232,6 +232,8 @@ void Inspector::DrawAddComponent(
         bool changed = false;
         ImGui::TextDisabled("Built-in Components");
 
+        changed |= DrawAddComponentItem<TerrainComponent>("Terrain", registry, entity);
+
         changed |= DrawAddComponentItem<MeshComponent>(
             "Mesh", registry, entity);
 

@@ -25,7 +25,7 @@ void RenderSystem::Render(
     Shader& aShader,
     Material& aDefaultMaterial,
     LightingSystem& aLightingSystem,
-    ShadowSystem& aShadowSystem)
+    ShadowSystem& aShadowSystem, ResourceManager* resources)
 {
     XMMATRIX view = aCamera.GetView();
     XMMATRIX projection = aCamera.GetProjection();
@@ -34,12 +34,15 @@ void RenderSystem::Render(
 
     auto* meshPool = aRegistry.GetPool<MeshComponent>();
 
-    if (!meshPool)
-        return;
+    auto cameraWorld = XMMatrixInverse(nullptr,view);
+    XMFLOAT3 eye;
+    XMStoreFloat3(&eye,cameraWorld.r[3]);
+    auto terrain = resources ? myTerrainSystem.Prepare(aRegistry,*resources,eye) :
+        std::vector<CrashOut::TerrainDraw>{};
 
     {
         CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Shadows);
-        aShadowSystem.RenderDepth(aRegistry); // First pass: write sun depth map.
+        aShadowSystem.RenderDepth(aRegistry,terrain); // First pass: write sun depth map.
     }
 
     aShader.Use(); // Restore normal main-pass VS, PS, and input layout.
@@ -47,13 +50,9 @@ void RenderSystem::Render(
     aShadowSystem.BindForLighting();          // PS b2/t1/s1: sun shadows.
 
     auto* context = aDefaultMaterial.GetContext();
-    auto cameraWorld = XMMatrixInverse(nullptr,view);
-    XMFLOAT3 eye;
-    XMStoreFloat3(&eye,cameraWorld.r[3]);
-
     struct DrawItem { Entity entity; MeshComponent* mesh; Material* material; XMFLOAT4X4 world; float z; };
     std::vector<DrawItem> opaque, transparent;
-    for (auto& [entity, mesh] : meshPool->data)
+    if (meshPool) for (auto& [entity, mesh] : meshPool->data)
     {
         if (!mesh.model || !aRegistry.GetComponent<TransformComponent>(entity)) continue;
         auto* component = aRegistry.GetComponent<MaterialComponent>(entity);
@@ -67,7 +66,7 @@ void RenderSystem::Render(
     {
         sample->opaqueMeshes += opaque.size();
         sample->transparentMeshes += transparent.size();
-        sample->skippedMeshes += meshPool->data.size() - opaque.size() - transparent.size();
+        if(meshPool) sample->skippedMeshes += meshPool->data.size() - opaque.size() - transparent.size();
     }
     auto draw = [&](const DrawItem& item) {
         Shader& shader = item.material->customShader ? *item.material->customShader : aShader;
@@ -86,6 +85,7 @@ void RenderSystem::Render(
     context->OMSetBlendState(nullptr,nullptr,0xffffffff);
     {
         CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Opaque);
+        CrashOut::TerrainSystem::Draw(terrain,aShader,viewProjection,eye);
         for (const auto& item:opaque) draw(item);
     }
     if (!transparent.empty())

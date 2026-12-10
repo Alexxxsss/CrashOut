@@ -51,3 +51,10 @@ target_compile_definitions(CrashOutAnimationGraphEditorTests PRIVATE
 target_link_libraries(CrashOutAnimationGraphEditorTests PRIVATE ImGui)
 add_test(NAME Editor.AnimationGraph COMMAND CrashOutAnimationGraphEditorTests)
 set_tests_properties(Editor.AnimationGraph PROPERTIES TIMEOUT 30)
+
+# CPU-only terrain authoring/streaming logic can run without a D3D device.
+add_executable(CrashOutTerrainTests TerrainTests.cpp
+    "${PROJECT_SOURCE_DIR}/CrashOut/Terrain/TerrainData.cpp")
+target_include_directories(CrashOutTerrainTests PRIVATE "${PROJECT_SOURCE_DIR}/CrashOut")
+add_test(NAME Terrain.PaintAndStreaming COMMAND CrashOutTerrainTests)
+set_tests_properties(Terrain.PaintAndStreaming PROPERTIES TIMEOUT 30)

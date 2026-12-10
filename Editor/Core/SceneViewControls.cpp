@@ -1,5 +1,7 @@
 #include "SceneViewControls.h"
 #include "EditorDocument.h"
+#include "TerrainEditor.h"
+#include "Terrain/TerrainSystem.h"
 #include <Scene/Scene.h>
 #include <Renderer/Camera.h>
 #include <Renderer/Model.h>
@@ -82,6 +84,19 @@ namespace
         {
             if (!registry.HasComponent<TransformComponent>(id)) continue;
             const auto world = CrashOut::TransformSystem::GetWorldMatrix(registry,id);
+            auto* terrain=registry.GetComponent<TerrainComponent>(id);
+            if(terrain)
+            {
+                XMMATRIX inverse;
+                if(InverseWorld(world,inverse))
+                {
+                    auto o=XMVector3TransformCoord(ray.origin,inverse);
+                    auto d=XMVector3TransformNormal(ray.direction,inverse);
+                    float l=XMVectorGetX(XMVector3Length(d)),hit=0;
+                    if(l>1e-8f && CrashOut::TerrainSystem::Raycast(*terrain,o,XMVectorScale(d,1/l),hit) && hit/l<nearest)
+                    {ImVec2 screen; if(vp.Project(XMVectorMultiplyAdd(ray.direction,XMVectorReplicate(hit/l),ray.origin),screen)){nearest=hit/l;best=id;}}
+                }
+            }
             auto* mesh = registry.GetComponent<MeshComponent>(id);
             if (mesh && mesh->model)
             {
@@ -103,7 +118,7 @@ namespace
                     }
                 }
             }
-            else // Non-mesh entities have selectable viewport markers at their pivots.
+            else if (!terrain) // Non-mesh entities have selectable viewport markers at their pivots.
             {
                 ImVec2 screen;
                 if (vp.Project(world.r[3],screen) && Distance(screen,mouse) <= 8.f)
@@ -129,6 +144,14 @@ namespace
             BoundingBox bounds({0,0,0},{0.25f,0.25f,0.25f});
             if (const auto* mesh=registry.GetComponent<MeshComponent>(id); mesh && mesh->model)
                 bounds=mesh->model->GetBounds();
+            if(const auto* terrain=registry.GetComponent<TerrainComponent>(id))
+            {
+                float low=0, high=0;
+                for(auto& [key,s]:terrain->samples){low=(std::min)(low,s.height);high=(std::max)(high,s.height);}
+                float w=terrain->Width()*terrain->cellSize*.5f, d=terrain->Depth()*terrain->cellSize*.5f;
+                float focus=terrain->autoStreaming?(std::max)(terrain->cellSize*8,terrain->cellSize*CrashOut::TerrainCells*(terrain->loadRadius+.5f)*.3f):(std::max)(w,d);
+                bounds=BoundingBox({w,(low+high)*.5f,d},{(std::min)(w,focus),(std::max)(.25f,(high-low)*.5f),(std::min)(d,focus)});
+            }
             BoundingBox transformed;
             bounds.Transform(transformed,world);
             if (first) {total=transformed; first=false;}
@@ -253,6 +276,18 @@ void SceneViewControls::DrawToolbar()
 
 void SceneViewControls::Finish(CrashOut::Scene& scene, EditorDocument& document, bool cancel)
 {
+    if(paintEntity)
+    {
+        if(auto* t=scene.GetRegistry().GetComponent<TerrainComponent>(paintEntity))
+        {
+            if(cancel && terrainBefore)
+            {
+                static_cast<CrashOut::TerrainData&>(*t)=*terrainBefore; t->runtime.cache.reset();
+            }
+            else if(paintChanged) document.Save(scene);
+        }
+        paintEntity=0; paintChanged=false; terrainBefore.reset(); lastPaintPoint.reset();
+    }
     if (dragEntity)
     {
         if (auto* t=scene.GetRegistry().GetComponent<TransformComponent>(dragEntity))
@@ -331,6 +366,10 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
         Finish(scene,document,true);
     if (dragEntity && ImGui::IsKeyPressed(ImGuiKey_Escape,false)) Finish(scene,document,true);
     if (blocked || io.AppFocusLost) return;
+    auto& paint=GetTerrainPaintSettings();
+    auto* selectedTerrain=registry.GetComponent<TerrainComponent>(selection);
+    if(paintEntity && (!paint.enabled || selection!=paintEntity || !selectedTerrain || !ImGui::IsMouseDown(ImGuiMouseButton_Left))) Finish(scene,document);
+    if(paintEntity && ImGui::IsKeyPressed(ImGuiKey_Escape,false)) { Finish(scene,document,true); return; }
 
     if (hovered && !dragEntity)
     {
@@ -401,6 +440,59 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
     }
 
     Viewport vp{min,max,camera.GetView(),camera.GetProjection()};
+    if(paint.enabled && selectedTerrain && !dragEntity)
+    {
+        bool stamped=false;
+        if(!looking && !panning && !rightPending && hovered && ImGui::IsMousePosValid())
+        {
+            const auto world=CrashOut::TransformSystem::GetWorldMatrix(registry,selection);
+            XMMATRIX inv;
+            if(InverseWorld(world,inv))
+            {
+                auto ray=vp.MouseRay(io.MousePos);
+                auto origin=XMVector3TransformCoord(ray.origin,inv);
+                auto direction=XMVector3Normalize(XMVector3TransformNormal(ray.direction,inv));
+                float distance=0;
+                if(CrashOut::TerrainSystem::Raycast(*selectedTerrain,origin,direction,distance))
+                {
+                    XMFLOAT3 point; XMStoreFloat3(&point,XMVectorMultiplyAdd(direction,XMVectorReplicate(distance),origin));
+                    if(ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                    {
+                        ImGui::SetWindowFocus(); paintEntity=selection; terrainBefore=static_cast<const CrashOut::TerrainData&>(*selectedTerrain);
+                    }
+                    // Synchronize the shared mask to the active component (e.g. after changing selection).
+                    RefreshTerrainBrush(selectedTerrain->brushAsset);
+                    if(paintEntity==selection && ImGui::IsMouseDown(ImGuiMouseButton_Left) && paint.error.empty())
+                    {
+                        XMFLOAT2 current{point.x,point.z}, start=lastPaintPoint.value_or(current);
+                        float dist=std::hypot(current.x-start.x,current.y-start.y);
+                        int stamps=std::clamp(int(std::ceil(dist/(std::max)(paint.brush.radius*.3f,.1f))),1,32);
+                        for(int i=1;i<=stamps;++i)
+                        {
+                            float a=float(i)/stamps;
+                            paintChanged|=selectedTerrain->Paint(std::lerp(start.x,current.x,a),std::lerp(start.y,current.y,a),
+                                paint.brush,(std::min)(io.DeltaTime,.05f)/stamps,paintSeed++);
+                        }
+                        lastPaintPoint=current; stamped=true;
+                    }
+                    auto* draw=ImGui::GetWindowDrawList();
+                    draw->PushClipRect(min,max,true);
+                    ImVec2 previous{}; bool wasVisible=false;
+                    for(int i=0;i<=64;++i)
+                    {
+                        float a=float(i)*6.2831853f/64, x=point.x+std::cos(a)*paint.brush.radius,z=point.z+std::sin(a)*paint.brush.radius;
+                        ImVec2 pixel{}; bool visible=selectedTerrain->InBounds(x,z) &&
+                            vp.Project(XMVector3TransformCoord(XMVectorSet(x,selectedTerrain->Height(x,z)+.08f,z,1),world),pixel);
+                        if(visible && wasVisible) draw->AddLine(previous,pixel,IM_COL32(255,215,100,255),2);
+                        previous=pixel;wasVisible=visible;
+                    }
+                    draw->PopClipRect();
+                }
+            }
+        }
+        if(!stamped) lastPaintPoint.reset();
+        return; // Paint mode consumes left mouse and suppresses transform gizmos.
+    }
     if (dragEntity && ImGui::IsMousePosValid())
     {
         auto* t=registry.GetComponent<TransformComponent>(dragEntity);

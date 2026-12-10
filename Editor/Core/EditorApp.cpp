@@ -64,6 +64,7 @@ int EditorApp::Init()
 	
 
 	editorCamera.Init(1280, 720);
+    editorCamera.UpdateClipPlanes(.1f, 50000.f);
 
 	shader = resources.LoadShader(
 		CrashOut::AssetPath(L"Shaders/Vertex.hlsl"),
@@ -659,7 +660,7 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
                 *shader,
                 *defaultMaterial,
                 lightingSystem,
-                shadowSystem
+                shadowSystem, &resources
             );
         }
 		if (useGizmos && !useGameCamera && !runtime.IsPlaying())

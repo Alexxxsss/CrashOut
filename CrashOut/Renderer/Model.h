@@ -63,6 +63,7 @@ public:
 	void Init(Renderer* renderer);
 
 	void Create(const std::string& path);
+    void CreateProcedural(const std::vector<Vertex>& vertices,const std::vector<uint32_t>& indices);
 	void Render(const CrashOut::Pose* pose = nullptr);
     const CrashOut::Skeleton& GetSkeleton() const { return mySkeleton; }
     const std::vector<CrashOut::AnimationClip>& GetAnimations() const { return myAnimations; }

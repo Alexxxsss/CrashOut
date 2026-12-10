@@ -174,7 +174,7 @@ namespace CrashOut
         mySkybox.Draw(myRenderer, camera);
         myLightingSystem.SetAmbient(scene.ambientColor, scene.ambientIntensity);
         myRenderSystem.Render(scene.GetRegistry(), camera, GetShader(),
-            defaultMaterial, myLightingSystem, myShadowSystem);
+            defaultMaterial, myLightingSystem, myShadowSystem, &myResourceManager);
     }
 
     void Application::ApplyProjectSettings(const ProjectSettings& settings)

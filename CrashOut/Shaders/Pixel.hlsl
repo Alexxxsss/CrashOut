@@ -93,10 +93,28 @@ float3 CalculateLighting(float3 worldPosition, float3 normal, float3 base, float
     return total;
 }
 
+#ifdef CRASHOUT_TERRAIN
+Texture2D gTerrainSplat : register(t7);
+#endif
 float4 main(PixelInput input) : SV_TARGET
 {
+#ifdef CRASHOUT_TERRAIN
+    // Texel-centred coordinates keep shared edge samples identical.
+    float2 blendUV = (saturate(input.tex)*32.0+0.5)/33.0;
+    float4 weights = gTerrainSplat.Sample(gTextureSampler,blendUV);
+    float2 uv = input.tex*cCustomParameters.x;
+    float3 a = (cTextureFlags & 1u) ? gTextureDiffuse.Sample(gTextureSampler,uv).rgb : float3(.28,.43,.20);
+    float3 b = (cTextureFlags & 2u) ? gNormalMap.Sample(gTextureSampler,uv).rgb : float3(.36,.24,.13);
+    float3 c = (cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,uv).rgb : float3(.44,.45,.43);
+    float3 d = (cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,uv).rgb : float3(.72,.65,.42);
+    float3 base = a*weights.x+b*weights.y+c*weights.z+d*weights.w;
+    return float4(CalculateLighting(input.worldPosition,normalize(input.worldNormal),base,.85,0,1),1);
+#else
     float4 albedo = cBaseColor;
     if (cTextureFlags & 1u) albedo *= gTextureDiffuse.Sample(gTextureSampler,input.tex);
+#ifdef CRASHOUT_TERRAIN_FOLIAGE
+    clip(albedo.a-.45);
+#endif
     float3 normal = normalize(input.worldNormal);
     // Derivative tangent frame supports existing OBJ meshes without tangent vertices.
     float3 dpdx = ddx(input.worldPosition), dpdy = ddy(input.worldPosition);
@@ -125,4 +143,5 @@ float4 main(PixelInput input) : SV_TARGET
     float3 emission = cEmission.rgb * ((cTextureFlags & 32u) ? gEmissiveMap.Sample(gTextureSampler,input.tex).rgb : float3(1,1,1));
     float3 lit = cUnlit ? albedo.rgb : CalculateLighting(input.worldPosition,normal,albedo.rgb,roughness,metallic,ao);
     return float4(lit+emission,cTransparent ? albedo.a : 1);
+#endif
 }

@@ -19,6 +19,7 @@ class ResourceManager
 {
 public:
     explicit ResourceManager(Renderer& aRenderer);
+    Renderer& GetRenderer() const { return myRenderer; }
 
     std::shared_ptr<Model> LoadModel(
         const std::string& aPath

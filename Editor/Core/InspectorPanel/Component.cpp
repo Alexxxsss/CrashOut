@@ -1,4 +1,5 @@
 #include "Component.h"
+#include "TerrainEditor.h"
 #include "imgui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
@@ -353,6 +354,7 @@ static const std::unordered_map<std::type_index, DrawFunction> componentDrawers 
 
 	{ typeid(MeshComponent), DrawAutoComponent<MeshComponent> },
     { typeid(AnimatorComponent), DrawAnimator },
+    { typeid(TerrainComponent), DrawTerrainComponent },
 
 	{ typeid(MaterialComponent), DrawAutoComponent<MaterialComponent> },
 
@@ -375,6 +377,7 @@ Component::Component(std::type_index type) : myComponentType(type), myComponentN
     if (type == typeid(NameComponent)) myComponentName = "Name";
     else if (type == typeid(TransformComponent)) myComponentName = "Transform";
     else if (type == typeid(MeshComponent)) myComponentName = "Mesh";
+    else if (type == typeid(TerrainComponent)) myComponentName = "Terrain";
     else if (type == typeid(AnimatorComponent)) myComponentName = "Animator";
     else if (type == typeid(MaterialComponent)) myComponentName = "Material";
     else if (type == typeid(AudioSourceComponent)) myComponentName = "Audio Source";

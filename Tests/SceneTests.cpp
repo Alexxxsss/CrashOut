@@ -69,6 +69,13 @@ int main()
         auto& registry = edit.GetRegistry();
         registry.GetComponent<TransformComponent>(id)->position.y = 4;
         registry.AddComponent<BoxColliderComponent>(id);
+        auto& terrain=registry.AddComponent<TerrainComponent>(id);
+        terrain.autoStreaming=false; terrain.chunksX=2; terrain.layers[1]="Assets/Textures/Dirt.png";
+        terrain.plantAssets[2]="Assets/Models/Tree.obj"; terrain.brushAsset="Assets/Terrain/Brushes/Soft.png";
+        CrashOut::TerrainBrush sculpt; sculpt.radius=4; sculpt.strength=5;
+        CHECK(terrain.Paint(10,10,sculpt,.2f,1));
+        terrain.species.push_back({2,terrain.plantAssets[2],{}});
+        terrain.plants.push_back({10,10,.5f,1.2f,2,0});
         auto cameraId = edit.CreateEntity("Camera");
         CHECK(cameraId == 43);
         auto& cameraComponent = registry.AddComponent<CameraComponent>(cameraId);
@@ -103,6 +110,13 @@ int main()
         auto runtime = CrashOut::SceneSerializer::Clone(edit, resources);
         auto& rr = runtime->GetRegistry();
         CHECK(runtime->GetPrimaryCamera() == cameraId);
+        auto* clonedTerrain=rr.GetComponent<TerrainComponent>(id);
+        CHECK(clonedTerrain && !clonedTerrain->autoStreaming && clonedTerrain->chunksX==2);
+        CHECK(clonedTerrain->layers[1]==terrain.layers[1] && clonedTerrain->brushAsset==terrain.brushAsset);
+        CHECK(clonedTerrain->Get(10,10).height==terrain.Get(10,10).height && clonedTerrain->plants.size()==1);
+        CHECK(!clonedTerrain->runtime.cache);
+        clonedTerrain->Paint(10,10,sculpt,.2f,2);
+        CHECK(clonedTerrain->Get(10,10).height!=terrain.Get(10,10).height);
         CHECK(rr.GetComponent<CameraComponent>(cameraId)->backgroundMode == CameraBackground::Skybox);
         CHECK(rr.GetComponent<CameraComponent>(cameraId)->backgroundColor.z == 0.75f);
         CHECK(!rr.GetComponent<BoxColliderComponent>(id)->isInitialized);
@@ -131,6 +145,9 @@ int main()
         CrashOut::SceneSerializer::Save(edit, path);
         auto loaded = CrashOut::SceneSerializer::Load(path, resources);
         CHECK(loaded->GetName() == "Test");
+        auto* restoredTerrain=loaded->GetRegistry().GetComponent<TerrainComponent>(id);
+        CHECK(restoredTerrain && restoredTerrain->Get(10,10).height==terrain.Get(10,10).height);
+        CHECK(restoredTerrain->plants.size()==1 && restoredTerrain->plants[0].kind==2);
         CHECK(loaded->skyboxPath==edit.skyboxPath && loaded->previewSkybox==edit.previewSkybox);
         CHECK(loaded->ambientColor.z==edit.ambientColor.z && loaded->ambientIntensity==edit.ambientIntensity);
         CHECK(loaded->FindEntityByName("Box") == id);

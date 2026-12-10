@@ -25,6 +25,7 @@ public:
 
 	// Set field of view
 	void UpdateFov(float fov);
+    void UpdateClipPlanes(float nearPlane,float farPlane);
 
 	// Get projection matrix
 	inline DirectX::XMMATRIX GetProjection() const { return myProjection; }

@@ -8,6 +8,7 @@
 #include "Registry.h"
 #include "Renderer/CameraBackground.h"
 #include "Animation/Animation.h"
+#include "Terrain/TerrainComponent.h"
 
 namespace CrashOut { class AudioSystem; }
 

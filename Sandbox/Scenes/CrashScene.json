@@ -603,6 +603,56 @@
       "entity_id": 19,
       "name": "New Entity",
       "parent_id": 0
+    },
+    {
+      "components": {
+        "Transform": {
+          "position": [
+            12.641670227050781,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 20,
+      "name": "Terrain",
+      "parent_id": 0
+    },
+    {
+      "components": {
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 21,
+      "name": "wda",
+      "parent_id": 0
     }
   ],
   "environment": {

@@ -183,7 +183,7 @@ void ShadowSystem::Init(Renderer& renderer, UINT resolution)
         "Create shadow vertex layout");
 }
 
-void ShadowSystem::RenderDepth(Registry& registry)
+void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::TerrainDraw>& terrain)
 {
     myHasShadow = false;
     if (!myEnabled || !myRenderer)
@@ -207,7 +207,7 @@ void ShadowSystem::RenderDepth(Registry& registry)
         return;
 
     auto* meshPool = registry.GetPool<MeshComponent>();
-    if (!meshPool)
+    if (!meshPool && terrain.empty())
         return;
 
     const XMFLOAT3 direction = NormalizeOrDefault(sun->direction);
@@ -260,7 +260,7 @@ void ShadowSystem::RenderDepth(Registry& registry)
             0, 1, myDepthObjectBuffer.GetAddressOf());
         context->PSSetShader(nullptr, nullptr, 0);
 
-        for (const auto& [entity, mesh] : meshPool->data)
+        if(meshPool) for (const auto& [entity, mesh] : meshPool->data)
         {
             if (!mesh.model || !mesh.castShadows)
                 continue;
@@ -277,6 +277,15 @@ void ShadowSystem::RenderDepth(Registry& registry)
             context->UpdateSubresource(
                 myDepthObjectBuffer.Get(), 0, nullptr, &object, 0, 0);
             mesh.model->Render(CrashOut::GetAnimationPose(registry,entity,mesh));
+        }
+
+        for(const auto& item:terrain)
+        {
+            if(!item.shadow) continue;
+            ShadowObjectConstants object{};
+            object.worldLightViewProjection=XMMatrixTranspose(XMLoadFloat4x4(&item.world)*myLightViewProjection);
+            context->UpdateSubresource(myDepthObjectBuffer.Get(),0,nullptr,&object,0,0);
+            item.model->Render();
         }
 
         // Restore the viewport, screen framebuffer, depth state, and rasterizer.

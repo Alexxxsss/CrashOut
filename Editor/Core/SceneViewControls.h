@@ -2,6 +2,8 @@
 #include <DirectXMath.h>
 #include <Ecs/Registry.h>
 #include "imgui.h"
+#include "Terrain/TerrainData.h"
+#include <optional>
 
 class Camera;
 class EditorDocument;
@@ -42,4 +44,9 @@ private:
     DirectX::XMFLOAT3 lastPlaneVector{};
     float accumulatedAngle = 0;
     bool changed = false;
+    Entity paintEntity=0;
+    bool paintChanged=false;
+    std::optional<CrashOut::TerrainData> terrainBefore;
+    uint32_t paintSeed=1;
+    std::optional<DirectX::XMFLOAT2> lastPaintPoint;
 };

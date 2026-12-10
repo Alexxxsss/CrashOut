@@ -86,6 +86,14 @@ void Camera::SetFromTransform(const DirectX::XMFLOAT3& position,
     UpdateAspectRatio(width, height);
 }
 
+void Camera::UpdateClipPlanes(float nearPlane,float farPlane)
+{
+    if(!(nearPlane>0 && farPlane>nearPlane) || !std::isfinite(farPlane))
+        throw std::invalid_argument("Invalid clip planes");
+    myNearPlane=nearPlane; myFarPlane=farPlane;
+    if(myAspectRatio>0) CalculateProjection();
+}
+
 void Camera::UpdateFov(float fov)
 {
     if (!(fov > 0 && fov < 180))

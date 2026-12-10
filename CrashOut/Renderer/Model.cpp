@@ -26,6 +26,20 @@ void Model::Init(Renderer* renderer)
     myRenderer = renderer;
 }
 
+void Model::CreateProcedural(const std::vector<Vertex>& vertices,const std::vector<uint32_t>& indices)
+{
+    if(vertices.empty() || indices.empty() || indices.size()%3)
+        throw std::invalid_argument("Invalid procedural mesh");
+    for(auto i:indices) if(i>=vertices.size()) throw std::invalid_argument("Invalid procedural index");
+    mySkeleton={}; myAnimations.clear(); myBindings.clear(); myInfluences.clear();
+    mySourceVertices.clear(); myBindVertices.clear(); myDeformedVertices.clear();
+    myPickPositions.clear();
+    for(const auto& v:vertices) myPickPositions.emplace_back(v.position.x,v.position.y,v.position.z);
+    myPickIndices=indices;
+    DirectX::BoundingBox::CreateFromPoints(myBounds,myPickPositions.size(),myPickPositions.data(),sizeof(DirectX::XMFLOAT3));
+    CreateVertexBuffer(vertices); CreateIndexBuffer(indices);
+}
+
 void Model::Create(const std::string& path)
 {
     if (!std::filesystem::is_regular_file(path))

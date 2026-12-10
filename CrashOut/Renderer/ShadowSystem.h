@@ -3,6 +3,7 @@
 #include <DirectXMath.h>
 #include <d3d11.h>
 #include <wrl/client.h>
+#include "Terrain/TerrainSystem.h"
 
 class Renderer;
 class Registry;
@@ -14,7 +15,7 @@ class ShadowSystem
 {
 public:
     void Init(Renderer& renderer, UINT resolution = 2048);
-    void RenderDepth(Registry& registry);
+    void RenderDepth(Registry& registry, const std::vector<CrashOut::TerrainDraw>& terrain = {});
     void BindForLighting();
 
     void SetEnabled(bool enabled) { myEnabled = enabled; }
