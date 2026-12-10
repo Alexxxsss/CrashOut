@@ -2,6 +2,8 @@
 
 #include <DirectXMath.h>
 #include "CameraBackground.h"
+#include "PostProcessSettings.h"
+#include <cstdint>
 
 // Perspective orbital camera
 class Camera
@@ -43,7 +45,17 @@ public:
     CameraBackground GetBackgroundMode() const { return myBackgroundMode; }
     const DirectX::XMFLOAT3& GetBackgroundColor() const { return myBackgroundColor; }
 
+    void SetPostProcess(const PostProcessSettings* profile, uint32_t entity = 0, uint32_t source = 0)
+    { myPostFx = profile && profile->enabled; myPostEntity = entity; myPostSource = source; if (profile) myPostSettings = *profile; }
+    const PostProcessSettings* GetPostProcess() const { return myPostFx ? &myPostSettings : nullptr; }
+    uint32_t GetPostProcessEntity() const { return myPostEntity; }
+    uint32_t GetPostProcessSource() const { return myPostSource; }
+
 private:
+    bool myPostFx = false;
+    uint32_t myPostEntity = 0;
+    uint32_t myPostSource = 0;
+    PostProcessSettings myPostSettings;
     CameraBackground myBackgroundMode = CameraBackground::Color;
     DirectX::XMFLOAT3 myBackgroundColor = { 0.1f, 0.2f, 0.4f };
 	DirectX::XMFLOAT3 myPosition = { 0.0f, 0.0f, 0.0f };

@@ -264,6 +264,7 @@ void Inspector::DrawAddComponent(
         add.operator()<MaterialComponent>("Material");
         add.operator()<AudioSourceComponent>("Audio Source");
         add.operator()<CameraComponent>("Camera");
+        add.operator()<PostProcessComponent>("Post Processing");
         add.operator()<BoxColliderComponent>("Box Collider (Physics)", scene.GetParent(entity) == 0);
         add.operator()<StandaloneBoxColliderComponent>("Box Collider (No Physics)");
         add.operator()<PointLightComponent>("Point Light");
@@ -723,7 +724,8 @@ void Inspector::DrawAsset(const std::filesystem::path& path,bool disabled)
             ImGui::SliderFloat("Roughness",&m.roughness,0,1);
             ImGui::SliderFloat("Metallic",&m.metallic,0,1);
             ImGui::SliderFloat("Normal Strength",&m.normalStrength,0,4);
-            ImGui::ColorEdit3("Emission",&m.emission.x,ImGuiColorEditFlags_HDR|ImGuiColorEditFlags_Float);
+            ImGui::ColorEdit3("Emission Color",&m.emission.x,ImGuiColorEditFlags_HDR|ImGuiColorEditFlags_Float);
+            ImGui::SliderFloat("Emission Intensity",&m.emissionIntensity,0,100,"%.2f",ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
             ImGui::SeparatorText("Texture Maps");
             // Each picker reports problems without aborting the ImGui ID stack.
             try

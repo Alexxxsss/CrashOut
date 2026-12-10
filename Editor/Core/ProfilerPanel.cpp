@@ -287,6 +287,7 @@ void ProfilerPanel::Draw()
                 TimingRow(f, Stage::Shadows, "Shadow pass", true);
                 TimingRow(f, Stage::Opaque, "Opaque submission", true);
                 TimingRow(f, Stage::Transparent, "Transparent submission", true);
+                TimingRow(f, Stage::PostProcess, "Post FX submission", true);
                 TimingRow(f, Stage::Gizmos, "Gizmos");
                 TimingRow(f, Stage::ImGuiRender, "ImGui rendering");
                 TimingRow(f, Stage::Present, "Present / possible sync wait");

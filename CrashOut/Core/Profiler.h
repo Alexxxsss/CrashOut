@@ -12,7 +12,7 @@ namespace CrashOut::Profiler
     enum class Stage : std::size_t
     {
         Runtime, ScriptsUpdate, ScriptsFixed, ScriptsCollision, Physics,
-        Audio, Scene, Shadows, Opaque, Transparent, Gizmos, ImGuiRender, Present, Count
+        Audio, Scene, Shadows, Opaque, Transparent, Gizmos, ImGuiRender, Present, PostProcess, Count
     };
 
     struct Timing

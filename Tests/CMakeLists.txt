@@ -58,3 +58,10 @@ add_executable(CrashOutTerrainTests TerrainTests.cpp
 target_include_directories(CrashOutTerrainTests PRIVATE "${PROJECT_SOURCE_DIR}/CrashOut")
 add_test(NAME Terrain.PaintAndStreaming COMMAND CrashOutTerrainTests)
 set_tests_properties(Terrain.PaintAndStreaming PROPERTIES TIMEOUT 30)
+
+# Compile every post-processing shader entry point (no GPU/window required).
+add_executable(CrashOutPostProcessShaderTests PostProcessShaderTests.cpp)
+target_compile_definitions(CrashOutPostProcessShaderTests PRIVATE CRASHOUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(CrashOutPostProcessShaderTests PRIVATE d3dcompiler dxguid)
+add_test(NAME Renderer.PostProcessShaders COMMAND CrashOutPostProcessShaderTests)
+set_tests_properties(Renderer.PostProcessShaders PROPERTIES TIMEOUT 60)

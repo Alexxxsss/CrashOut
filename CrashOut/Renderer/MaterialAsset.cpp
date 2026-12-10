@@ -24,6 +24,8 @@ void MaterialAsset::Validate() const
     if (!unit(color.x) || !unit(color.y) || !unit(color.z) || !unit(color.w) ||
         !unit(roughness) || !unit(metallic) || !std::isfinite(normalStrength) || normalStrength < 0 || normalStrength > 4)
         throw std::runtime_error("Invalid material parameters.");
+    if (!std::isfinite(emissionIntensity) || emissionIntensity < 0 || emissionIntensity > 100)
+        throw std::runtime_error("Invalid emission intensity.");
     for (float v : {emission.x,emission.y,emission.z,customParameters.x,customParameters.y,customParameters.z,customParameters.w})
         if (!std::isfinite(v)) throw std::runtime_error("Non-finite material parameter.");
 }
@@ -39,6 +41,7 @@ MaterialAsset MaterialAsset::Load(const fs::path& path)
     a.metallicMap=j.value("metallic_map",a.metallicMap);
     a.occlusion=j.value("occlusion",a.occlusion); a.emissiveMap=j.value("emissive_map",a.emissiveMap);
     a.vertexShader=j.value("vertex_shader",a.vertexShader); a.pixelShader=j.value("pixel_shader",a.pixelShader);
+    a.emissionIntensity=j.value("emission_intensity",a.emissionIntensity);
     a.normalStrength=j.value("normal_strength",a.normalStrength);
     a.roughness=j.value("roughness",a.roughness); a.metallic=j.value("metallic",a.metallic);
     a.transparent=j.value("transparent",false); a.unlit=j.value("unlit",false);
@@ -64,7 +67,7 @@ void MaterialAsset::Save(const fs::path& path) const
         {"metallic_map",metallicMap},{"occlusion",occlusion},{"emissive_map",emissiveMap},
         {"vertex_shader",vertexShader},{"pixel_shader",pixelShader},{"normal_strength",normalStrength},
         {"roughness",roughness},{"metallic",metallic},{"transparent",transparent},{"unlit",unlit},
-        {"color",{color.x,color.y,color.z,color.w}},{"emission",{emission.x,emission.y,emission.z}},
+        {"color",{color.x,color.y,color.z,color.w}},{"emission",{emission.x,emission.y,emission.z}},{"emission_intensity",emissionIntensity},
         {"custom_parameters",{customParameters.x,customParameters.y,customParameters.z,customParameters.w}}};
     auto tmp=path; tmp+=L".tmp";
     std::ofstream f(tmp,std::ios::trunc);

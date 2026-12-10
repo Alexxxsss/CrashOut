@@ -166,7 +166,34 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
 
 	if constexpr (std::is_same_v<T, CameraComponent>)
 	{
-		int mode = component->backgroundMode == CameraBackground::Skybox ? 1 : 0;
+		if (ImGui::Checkbox("Post FX", &component->postFx))
+        {
+            if (component->postFx && !scene.GetPostProcessSource(entity))
+                scene.GetRegistry().AddComponent<PostProcessComponent>(entity);
+            result.finished = true;
+        }
+        if (component->postFx)
+        {
+            const Entity source = scene.GetPostProcessSource(entity);
+            if (source == entity)
+                ImGui::TextDisabled("Using this camera's Post Processing component.");
+            else if (source)
+            {
+                const auto* name = scene.GetRegistry().GetComponent<NameComponent>(source);
+                ImGui::TextWrapped("Using scene Post Processing: %s (#%u)",
+                    name ? name->name.c_str() : "Entity", static_cast<unsigned>(source));
+            }
+            else
+            {
+                ImGui::TextDisabled("Using default settings.");
+                if (ImGui::SmallButton("Add Post Processing"))
+                {
+                    scene.GetRegistry().AddComponent<PostProcessComponent>(entity);
+                    result.finished = true;
+                }
+            }
+        }
+        int mode = component->backgroundMode == CameraBackground::Skybox ? 1 : 0;
         if (ImGui::Combo("Background", &mode, "Color\0Skybox\0"))
         {
             component->backgroundMode = mode == 1 ? CameraBackground::Skybox : CameraBackground::Color;
@@ -342,6 +369,96 @@ static void DrawAnimator(Entity entity,CrashOut::Scene& scene,Inspector& inspect
 
 using DrawFunction = void(*)(Entity, CrashOut::Scene&, Inspector&);
 
+bool DrawPostProcessSettings(PostProcessSettings& settings)
+{
+    auto* p = &settings;
+    bool finished = ImGui::Checkbox("Enabled", &p->enabled);
+    auto slider = [&](const char* name, float& value, float lo, float hi, bool log = false) {
+        ImGui::SliderFloat(name, &value, lo, hi, "%.2f",
+            ImGuiSliderFlags_AlwaysClamp | (log ? ImGuiSliderFlags_Logarithmic : 0));
+        finished |= ImGui::IsItemDeactivatedAfterEdit();
+    };
+    // Checkbox remains reachable when the effect is collapsed. Distinct ID
+    // scopes avoid collisions between repeated labels such as "Strength".
+    auto panel = [&](const char* name, bool& enabled, auto&& draw) {
+        ImGui::PushID(name);
+        finished |= ImGui::Checkbox("##EffectEnabled", &enabled);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s %s", enabled ? "Disable" : "Enable", name);
+        ImGui::SameLine();
+        if (ImGui::TreeNodeEx(name, ImGuiTreeNodeFlags_SpanAvailWidth))
+        {
+            ImGui::BeginDisabled(!enabled);
+            draw();
+            ImGui::EndDisabled();
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    };
+    panel("Color Grading & Exposure", p->colorGradingEnabled, [&] {
+        slider("Exposure (EV)", p->exposure, -8, 8);
+        slider("Contrast", p->contrast, 0, 2);
+        slider("Saturation", p->saturation, 0, 2);
+        slider("Temperature", p->temperature, -1, 1);
+    });
+    panel("Auto Exposure", p->autoExposure, [&] {
+        ImGui::TextWrapped("Automatically adapts scene exposure to brightness.");
+    });
+    panel("Bloom", p->bloomEnabled, [&] {
+        slider("Intensity", p->bloom, 0, 3);
+        slider("Threshold", p->bloomThreshold, 0, 10);
+    });
+    panel("Ambient Occlusion", p->ambientOcclusionEnabled, [&] {
+        slider("Strength", p->ambientOcclusion, 0, 2);
+        slider("Radius", p->aoRadius, .05f, 5, true);
+    });
+    panel("Volumetric Light", p->volumetricLightEnabled, [&] {
+        slider("Strength", p->volumetricLight, 0, 2);
+        slider("Distance", p->volumetricDistance, 1, 500, true);
+    });
+    panel("Depth of Field", p->depthOfFieldEnabled, [&] {
+        slider("Strength", p->depthOfField, 0, 1);
+        slider("Focus Distance", p->focusDistance, .05f, 500, true);
+        slider("Focus Range", p->focusRange, .05f, 500, true);
+    });
+    panel("Camera Motion Blur", p->motionBlurEnabled, [&] {
+        slider("Strength", p->motionBlur, 0, 1);
+    });
+    panel("Vignette", p->vignetteEnabled, [&] {
+        slider("Strength", p->vignette, 0, 1);
+    });
+    panel("Sharpening", p->sharpeningEnabled, [&] {
+        slider("Strength", p->sharpening, 0, 1);
+    });
+    panel("FXAA", p->fxaa, [&] {
+        ImGui::TextWrapped("Smooths high-contrast edges in the final image.");
+    });
+    return finished;
+}
+
+static void DrawPostProcess(Entity entity, CrashOut::Scene& scene, Inspector& inspector)
+{
+    auto* p = scene.GetRegistry().GetComponent<PostProcessComponent>(entity);
+    if (!p) return;
+    const Entity activeCamera = scene.GetPrimaryCamera();
+    const auto* lens = scene.GetRegistry().GetComponent<CameraComponent>(activeCamera);
+    const Entity source = scene.GetPostProcessSource(activeCamera);
+    if (!lens)
+        ImGui::TextWrapped("No primary camera. Mark a Camera as primary to preview Post FX.");
+    else if (!lens->postFx)
+        ImGui::TextWrapped("Enable Post FX on the primary Camera to preview these settings.");
+    else if (source == entity)
+        ImGui::TextDisabled("Active profile for the Game Camera.");
+    else
+    {
+        const auto* name = scene.GetRegistry().GetComponent<NameComponent>(source);
+        ImGui::TextWrapped("Not used by the Game Camera. Active profile: %s (#%u).",
+            source ? (name ? name->name.c_str() : "Entity") : "Defaults",
+            static_cast<unsigned>(source));
+    }
+    if (DrawPostProcessSettings(*p)) inspector.SaveInspector(scene);
+}
+
 static const std::unordered_map<std::type_index, DrawFunction> componentDrawers =
 {
 	{ typeid(NameComponent), DrawAutoComponent<NameComponent> },
@@ -351,6 +468,7 @@ static const std::unordered_map<std::type_index, DrawFunction> componentDrawers 
 	{ typeid(AudioSourceComponent), DrawAudioSource },
 
 	{ typeid(CameraComponent), DrawAutoComponent<CameraComponent> },
+    { typeid(PostProcessComponent), DrawPostProcess },
 
 	{ typeid(MeshComponent), DrawAutoComponent<MeshComponent> },
     { typeid(AnimatorComponent), DrawAnimator },
@@ -382,6 +500,7 @@ Component::Component(std::type_index type) : myComponentType(type), myComponentN
     else if (type == typeid(MaterialComponent)) myComponentName = "Material";
     else if (type == typeid(AudioSourceComponent)) myComponentName = "Audio Source";
     else if (type == typeid(CameraComponent)) myComponentName = "Camera";
+    else if (type == typeid(PostProcessComponent)) myComponentName = "Post Processing";
     else if (type == typeid(BoxColliderComponent)) myComponentName = "Box Collider (Physics)";
     else if (type == typeid(StandaloneBoxColliderComponent)) myComponentName = "Box Collider (No Physics)";
     else if (type == typeid(PointLightComponent)) myComponentName = "Point Light";

@@ -33,6 +33,68 @@ int main()
         for (int i = 0; i < 90; ++i) spinning.RotateDegrees(0, 1, 0);
         CHECK(std::abs(spinning.GetRotationDegrees().y - 90.0f) < 0.01f);
 
+        // Post FX bypasses leave all slider values intact and return neutral render inputs.
+        PostProcessSettings toggles;
+        auto initial = toggles.Effective();
+        CHECK(initial.bloom > 0 && initial.fxaa && initial.ambientOcclusion == 0);
+        CHECK(initial.volumetricLight == 0 && initial.depthOfField == 0 && initial.motionBlur == 0);
+        CHECK(initial.vignette == 0 && initial.sharpening == 0);
+        toggles.colorGradingEnabled = false;
+        toggles.exposure = 2; toggles.contrast = 1.4f; toggles.saturation = .5f; toggles.temperature = .4f;
+        toggles.bloomEnabled = false; toggles.fxaa = false;
+        auto bypass = toggles.Effective();
+        CHECK(!toggles.HasActiveEffects() && bypass.bloom == 0);
+        CHECK(bypass.exposure == 0 && bypass.contrast == 1 && bypass.saturation == 1 && bypass.temperature == 0);
+        CHECK(toggles.exposure == 2 && toggles.bloom == .15f);
+        toggles.colorGradingEnabled = true; toggles.bloomEnabled = true;
+        toggles.ambientOcclusionEnabled = true; toggles.volumetricLightEnabled = true;
+        toggles.depthOfFieldEnabled = true; toggles.motionBlurEnabled = true;
+        toggles.vignetteEnabled = true; toggles.sharpeningEnabled = true;
+        auto restoredFx = toggles.Effective();
+        CHECK(toggles.HasActiveEffects() && restoredFx.exposure == 2 && restoredFx.bloom == .15f);
+        CHECK(restoredFx.ambientOcclusion == toggles.ambientOcclusion &&
+            restoredFx.volumetricLight == toggles.volumetricLight &&
+            restoredFx.depthOfField == toggles.depthOfField &&
+            restoredFx.motionBlur == toggles.motionBlur &&
+            restoredFx.vignette == toggles.vignette && restoredFx.sharpening == toggles.sharpening);
+
+        CrashOut::Scene preview("Live Post FX");
+        auto mainCam = preview.CreateEntity("Primary");
+        auto& previewRegistry = preview.GetRegistry();
+        auto& mainLens = previewRegistry.AddComponent<CameraComponent>(mainCam);
+        mainLens.postFx = true;
+        preview.SetPrimaryCamera(mainCam);
+        Camera liveCamera;
+        CHECK(preview.BuildPrimaryCamera(liveCamera, 1280, 720));
+        CHECK(liveCamera.GetPostProcess() && liveCamera.GetPostProcessSource() == 0);
+        auto otherCam = preview.CreateEntity("Other camera");
+        previewRegistry.AddComponent<CameraComponent>(otherCam);
+        previewRegistry.AddComponent<PostProcessComponent>(otherCam).exposure = -4;
+        CHECK(preview.GetPostProcessSource(mainCam) == 0);
+        auto globalFx = preview.CreateEntity("Scene Post FX");
+        auto& globalProfile = previewRegistry.AddComponent<PostProcessComponent>(globalFx);
+        globalProfile.exposure = -2;
+        auto secondGlobal = preview.CreateEntity("Second Scene Post FX");
+        previewRegistry.AddComponent<PostProcessComponent>(secondGlobal).exposure = 4;
+        CHECK(preview.GetPostProcessSource(mainCam) == globalFx);
+        CHECK(preview.BuildPrimaryCamera(liveCamera, 1280, 720));
+        CHECK(liveCamera.GetPostProcessSource() == globalFx && liveCamera.GetPostProcess()->exposure == -2);
+        globalProfile.exposure = 3;
+        CHECK(preview.BuildPrimaryCamera(liveCamera, 1280, 720));
+        CHECK(liveCamera.GetPostProcess()->Effective().exposure == 3);
+        auto& localProfile = previewRegistry.AddComponent<PostProcessComponent>(mainCam);
+        localProfile.exposure = 1;
+        CHECK(preview.BuildPrimaryCamera(liveCamera, 1280, 720));
+        CHECK(liveCamera.GetPostProcessSource() == mainCam && liveCamera.GetPostProcess()->exposure == 1);
+        localProfile.enabled = false;
+        CHECK(preview.BuildPrimaryCamera(liveCamera, 1280, 720) && !liveCamera.GetPostProcess());
+        CHECK(previewRegistry.RemoveComponent<PostProcessComponent>(mainCam));
+        globalProfile.enabled = false;
+        CHECK(preview.BuildPrimaryCamera(liveCamera, 1280, 720) && !liveCamera.GetPostProcess());
+        globalProfile.enabled = true;
+        mainLens.postFx = false;
+        CHECK(preview.BuildPrimaryCamera(liveCamera, 1280, 720) && !liveCamera.GetPostProcess());
+
         Renderer renderer; // No device needed for this asset-free test.
         ResourceManager resources(renderer);
         CrashOut::Scene edit("Test");
@@ -54,12 +116,20 @@ int main()
         material.color.w=0.4f;
         material.roughness=0.2f;
         material.customParameters={1,2,3,4};
+        material.emission={1,.5f,.2f}; material.emissionIntensity=8;
         material.Save(materialPath);
         auto savedMaterial=MaterialAsset::Load(materialPath);
         CHECK(savedMaterial.albedo==material.albedo && savedMaterial.normal==material.normal);
         CHECK(savedMaterial.pixelShader==material.pixelShader && savedMaterial.transparent);
         CHECK(savedMaterial.color.w==material.color.w && savedMaterial.roughness==material.roughness);
         CHECK(savedMaterial.customParameters.w==4);
+        CHECK(savedMaterial.emissionIntensity==8 && savedMaterial.emission.y==.5f);
+        // Legacy version-1 materials retain their original emissive appearance.
+        nlohmann::json oldMaterial;
+        { std::ifstream in(materialPath); in >> oldMaterial; }
+        oldMaterial.erase("emission_intensity");
+        { std::ofstream out(materialPath); out << oldMaterial; }
+        CHECK(MaterialAsset::Load(materialPath).emissionIntensity==1);
         savedMaterial.normal="Assets/../Invalid.png";
         bool invalidMaterial=false;
         try { savedMaterial.Validate(); } catch (const std::exception&) { invalidMaterial=true; }
@@ -82,6 +152,19 @@ int main()
         CHECK(cameraComponent.backgroundMode == CameraBackground::Color);
         cameraComponent.backgroundMode = CameraBackground::Skybox;
         cameraComponent.backgroundColor = {0.25f, 0.5f, 0.75f};
+        CHECK(!cameraComponent.postFx);
+        cameraComponent.postFx = true;
+        edit.SetPrimaryCamera(cameraId);
+        Camera defaultProfileCamera;
+        CHECK(edit.BuildPrimaryCamera(defaultProfileCamera, 1280, 720));
+        CHECK(defaultProfileCamera.GetPostProcess() && defaultProfileCamera.GetPostProcess()->fxaa);
+        auto& fx = registry.AddComponent<PostProcessComponent>(cameraId);
+        fx.autoExposure = true; fx.bloom = .45f; fx.ambientOcclusion = .5f;
+        fx.volumetricLight = .25f; fx.focusDistance = 25; fx.motionBlur = .3f;
+        fx.vignette = .2f; fx.sharpening = .1f;
+        fx.ambientOcclusionEnabled = true; fx.motionBlurEnabled = true;
+        fx.volumetricLightEnabled = false; // Preserve a nonzero strength while bypassed.
+        fx.vignetteEnabled = true; fx.sharpeningEnabled = true;
         edit.SetPrimaryCamera(cameraId);
         auto childId = edit.CreateEntity("Child collider");
         auto& childCollider = registry.AddComponent<StandaloneBoxColliderComponent>(childId);
@@ -106,6 +189,14 @@ int main()
         CHECK(edit.BuildPrimaryCamera(camera, 1280, 720));
         CHECK(camera.GetBackgroundMode() == CameraBackground::Skybox);
         CHECK(camera.GetBackgroundColor().y == 0.5f);
+        CHECK(camera.GetPostProcess() && camera.GetPostProcess()->autoExposure);
+        CHECK(camera.GetPostProcess()->bloom == .45f);
+        fx.enabled = false;
+        CHECK(edit.BuildPrimaryCamera(camera, 1280, 720) && !camera.GetPostProcess());
+        fx.enabled = true;
+        cameraComponent.postFx = false;
+        CHECK(edit.BuildPrimaryCamera(camera, 1280, 720) && !camera.GetPostProcess());
+        cameraComponent.postFx = true;
 
         auto runtime = CrashOut::SceneSerializer::Clone(edit, resources);
         auto& rr = runtime->GetRegistry();
@@ -120,6 +211,11 @@ int main()
         CHECK(clonedTerrain->Get(10,10).height!=terrain.Get(10,10).height);
         CHECK(rr.GetComponent<CameraComponent>(cameraId)->backgroundMode == CameraBackground::Skybox);
         CHECK(rr.GetComponent<CameraComponent>(cameraId)->backgroundColor.z == 0.75f);
+        CHECK(rr.GetComponent<CameraComponent>(cameraId)->postFx);
+        CHECK(rr.GetComponent<PostProcessComponent>(cameraId)->motionBlur == .3f);
+        CHECK(rr.GetComponent<PostProcessComponent>(cameraId)->motionBlurEnabled);
+        CHECK(!rr.GetComponent<PostProcessComponent>(cameraId)->volumetricLightEnabled);
+        CHECK(rr.GetComponent<PostProcessComponent>(cameraId)->Effective().volumetricLight == 0);
         CHECK(!rr.GetComponent<BoxColliderComponent>(id)->isInitialized);
         runtime->GetPhysics().EnsureBodies(rr);
         auto body = rr.GetComponent<BoxColliderComponent>(id)->bodyId;
@@ -156,6 +252,10 @@ int main()
         CHECK(loaded->GetPrimaryCamera() == cameraId);
         CHECK(loaded->GetRegistry().GetComponent<CameraComponent>(cameraId)->backgroundMode == CameraBackground::Skybox);
         CHECK(loaded->GetRegistry().GetComponent<CameraComponent>(cameraId)->backgroundColor.x == 0.25f);
+        CHECK(loaded->GetRegistry().GetComponent<PostProcessComponent>(cameraId)->focusDistance == 25);
+        CHECK(loaded->GetRegistry().GetComponent<PostProcessComponent>(cameraId)->volumetricLight == .25f);
+        CHECK(!loaded->GetRegistry().GetComponent<PostProcessComponent>(cameraId)->volumetricLightEnabled);
+        CHECK(loaded->GetRegistry().GetComponent<PostProcessComponent>(cameraId)->ambientOcclusionEnabled);
         CHECK(loaded->GetParent(childId) == id);
         auto* restored = loaded->GetRegistry().GetComponent<StandaloneBoxColliderComponent>(childId);
         CHECK(restored && restored->isSensor);
@@ -194,6 +294,9 @@ int main()
             CrashOut::SceneSerializer::CopySubtree(edit, cameraId), resources);
         CHECK(!lr.GetComponent<CameraComponent>(newCamera)->primary);
         CHECK(lr.GetComponent<CameraComponent>(newCamera)->backgroundMode == CameraBackground::Skybox);
+        CHECK(lr.GetComponent<CameraComponent>(newCamera)->postFx);
+        CHECK(lr.GetComponent<PostProcessComponent>(newCamera)->volumetricLight == .25f);
+        CHECK(!lr.GetComponent<PostProcessComponent>(newCamera)->volumetricLightEnabled);
         CHECK(loaded->GetPrimaryCamera() == cameraId);
 
         // Fly look rotates at the eye; local forward movement is along the view direction.
@@ -211,6 +314,26 @@ int main()
         // Old scene files omit the new background keys and must still load.
         nlohmann::json legacy;
         { std::ifstream input(path); input >> legacy; }
+        auto oldFxSceneJson = legacy;
+        for (auto& entity : oldFxSceneJson.at("entities"))
+        {
+            auto& components = entity.at("components");
+            if (!components.contains("PostProcess")) continue;
+            auto& profile = components["PostProcess"];
+            for (const char* key : {"color_grading_enabled", "bloom_enabled",
+                    "ambient_occlusion_enabled", "volumetric_light_enabled", "depth_of_field_enabled",
+                    "motion_blur_enabled", "vignette_enabled", "sharpening_enabled"})
+                profile.erase(key);
+            profile["depth_of_field"] = 0.0f;
+        }
+        const auto oldFxPath = std::filesystem::current_path() / "CrashOutLegacyPostFxTest.json";
+        { std::ofstream output(oldFxPath); output << oldFxSceneJson; }
+        auto oldFxScene = CrashOut::SceneSerializer::Load(oldFxPath, resources);
+        auto* oldFx = oldFxScene->GetRegistry().GetComponent<PostProcessComponent>(cameraId);
+        CHECK(oldFx && oldFx->volumetricLightEnabled && oldFx->bloomEnabled);
+        CHECK(!oldFx->depthOfFieldEnabled && oldFx->Effective().volumetricLight == .25f);
+        std::filesystem::remove(oldFxPath);
+
         for (auto& entity : legacy.at("entities"))
         {
             auto& components = entity.at("components");
@@ -218,12 +341,16 @@ int main()
             {
                 components["Camera"].erase("background_mode");
                 components["Camera"].erase("background_color");
+                components["Camera"].erase("post_fx");
+                components.erase("PostProcess");
             }
         }
         const auto legacyPath = std::filesystem::current_path() / "CrashOutLegacyCameraTest.json";
         { std::ofstream output(legacyPath); output << legacy; }
         auto legacyScene = CrashOut::SceneSerializer::Load(legacyPath, resources);
         CHECK(legacyScene->GetRegistry().GetComponent<CameraComponent>(cameraId)->backgroundMode == CameraBackground::Color);
+        CHECK(!legacyScene->GetRegistry().GetComponent<CameraComponent>(cameraId)->postFx);
+        CHECK(!legacyScene->GetRegistry().HasComponent<PostProcessComponent>(cameraId));
         std::filesystem::remove(legacyPath);
 
         // Settings persist independently of scenes, and absent settings use defaults.

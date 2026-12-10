@@ -139,11 +139,13 @@ namespace CrashOut
             );
         }
 
+        myPostProcess.ResetHistory();
         myEditScene = std::move(scene);
     }
 
     void Application::StartPlay()
     {
+        myPostProcess.ResetHistory();
         myRuntime.Start(
             *myEditScene,
             myResourceManager,
@@ -154,6 +156,7 @@ namespace CrashOut
 
     void Application::StopPlay()
     {
+        myPostProcess.ResetHistory();
         myRuntime.Stop();
     }
 
@@ -171,10 +174,16 @@ namespace CrashOut
             }
             catch (const std::exception& e) { mySkybox.Clear(); std::cerr << "[Skybox] " << e.what() << '\n'; }
         }
+        const bool postFx = myPostProcess.Begin(myRenderer, camera, GetWindowWidth(), GetWindowHeight(), &scene);
         mySkybox.Draw(myRenderer, camera);
         myLightingSystem.SetAmbient(scene.ambientColor, scene.ambientIntensity);
         myRenderSystem.Render(scene.GetRegistry(), camera, GetShader(),
             defaultMaterial, myLightingSystem, myShadowSystem, &myResourceManager);
+        if (postFx)
+        {
+            myPostProcess.End(myRenderer, camera, myRenderer.GetRenderTargetView());
+            GetShader().Use();
+        }
     }
 
     void Application::ApplyProjectSettings(const ProjectSettings& settings)

@@ -162,8 +162,21 @@ namespace CrashOut
         return 0;
     }
 
+    Entity Scene::GetPostProcessSource(Entity cameraEntity) const
+    {
+        if (!myRegistry.HasComponent<CameraComponent>(cameraEntity)) return 0;
+        if (myRegistry.HasComponent<PostProcessComponent>(cameraEntity)) return cameraEntity;
+        Entity source = 0;
+        if (const auto* pool = myRegistry.GetPool<PostProcessComponent>())
+            for (const auto& [id, profile] : pool->data)
+                if (!myRegistry.HasComponent<CameraComponent>(id) && (!source || id < source))
+                    source = id;
+        return source;
+    }
+
     bool Scene::BuildPrimaryCamera(Camera& camera, int width, int height) const
     {
+        camera.SetPostProcess(nullptr);
         Entity entity = GetPrimaryCamera();
         auto* lens = myRegistry.GetComponent<CameraComponent>(entity);
         auto* transform = myRegistry.GetComponent<TransformComponent>(entity);
@@ -178,6 +191,11 @@ namespace CrashOut
             width,
             height);
         camera.SetBackground(lens->backgroundMode, lens->backgroundColor);
+        // Camera toggle is the master switch; a missing profile uses sensible defaults.
+        const PostProcessSettings defaults;
+        const Entity source = GetPostProcessSource(entity);
+        const auto* profile = myRegistry.GetComponent<PostProcessComponent>(source);
+        if (lens->postFx) camera.SetPostProcess(profile ? profile : &defaults, entity, source);
 
         return true;
     }

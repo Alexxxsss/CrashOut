@@ -14,6 +14,7 @@ struct MaterialAsset
     float normalStrength = 1, roughness = 0.65f, metallic = 0;
     bool transparent = false;
     bool unlit = false;
+    float emissionIntensity = 1.0f;
 
     void Validate() const;
     static MaterialAsset Load(const std::filesystem::path& path);

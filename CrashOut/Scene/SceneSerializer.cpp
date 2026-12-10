@@ -142,6 +142,97 @@ namespace CrashOut
                 "Invalid camera background color");
         }
 
+        void ValidatePostProcess(const PostProcessSettings& p)
+        {
+            auto range = [](float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; };
+            Require(range(p.exposure, -8.0f, 8.0f), "Invalid post process exposure");
+            Require(range(p.contrast, 0.0f, 2.0f), "Invalid post process contrast");
+            Require(range(p.saturation, 0.0f, 2.0f), "Invalid post process saturation");
+            Require(range(p.temperature, -1.0f, 1.0f), "Invalid post process temperature");
+            Require(range(p.bloom, 0.0f, 3.0f), "Invalid post process bloom");
+            Require(range(p.bloomThreshold, 0.0f, 10.0f), "Invalid post process bloom_threshold");
+            Require(range(p.ambientOcclusion, 0.0f, 2.0f), "Invalid post process ambient_occlusion");
+            Require(range(p.aoRadius, 0.05f, 5.0f), "Invalid post process ao_radius");
+            Require(range(p.volumetricLight, 0.0f, 2.0f), "Invalid post process volumetric_light");
+            Require(range(p.volumetricDistance, 1.0f, 500.0f), "Invalid post process volumetric_distance");
+            Require(range(p.depthOfField, 0.0f, 1.0f), "Invalid post process depth_of_field");
+            Require(range(p.focusDistance, 0.05f, 500.0f), "Invalid post process focus_distance");
+            Require(range(p.focusRange, 0.05f, 500.0f), "Invalid post process focus_range");
+            Require(range(p.motionBlur, 0.0f, 1.0f), "Invalid post process motion_blur");
+            Require(range(p.vignette, 0.0f, 1.0f), "Invalid post process vignette");
+            Require(range(p.sharpening, 0.0f, 1.0f), "Invalid post process sharpening");
+        }
+
+        Json EncodePostProcess(const PostProcessSettings& p)
+        {
+            ValidatePostProcess(p);
+            return {{"enabled", p.enabled},
+                {"fxaa", p.fxaa},
+                {"auto_exposure", p.autoExposure},
+                {"color_grading_enabled", p.colorGradingEnabled},
+                {"bloom_enabled", p.bloomEnabled},
+                {"ambient_occlusion_enabled", p.ambientOcclusionEnabled},
+                {"volumetric_light_enabled", p.volumetricLightEnabled},
+                {"depth_of_field_enabled", p.depthOfFieldEnabled},
+                {"motion_blur_enabled", p.motionBlurEnabled},
+                {"vignette_enabled", p.vignetteEnabled},
+                {"sharpening_enabled", p.sharpeningEnabled},
+                {"exposure", p.exposure},
+                {"contrast", p.contrast},
+                {"saturation", p.saturation},
+                {"temperature", p.temperature},
+                {"bloom", p.bloom},
+                {"bloom_threshold", p.bloomThreshold},
+                {"ambient_occlusion", p.ambientOcclusion},
+                {"ao_radius", p.aoRadius},
+                {"volumetric_light", p.volumetricLight},
+                {"volumetric_distance", p.volumetricDistance},
+                {"depth_of_field", p.depthOfField},
+                {"focus_distance", p.focusDistance},
+                {"focus_range", p.focusRange},
+                {"motion_blur", p.motionBlur},
+                {"vignette", p.vignette},
+                {"sharpening", p.sharpening}};
+        }
+
+        PostProcessComponent DecodePostProcess(const Json& j)
+        {
+            Require(j.is_object(), "Invalid post process component");
+            PostProcessComponent p;
+            p.enabled = j.value("enabled", p.enabled);
+            p.fxaa = j.value("fxaa", p.fxaa);
+            p.autoExposure = j.value("auto_exposure", p.autoExposure);
+            if (j.contains("exposure")) p.exposure = Number(j.at("exposure"));
+            if (j.contains("contrast")) p.contrast = Number(j.at("contrast"));
+            if (j.contains("saturation")) p.saturation = Number(j.at("saturation"));
+            if (j.contains("temperature")) p.temperature = Number(j.at("temperature"));
+            if (j.contains("bloom")) p.bloom = Number(j.at("bloom"));
+            if (j.contains("bloom_threshold")) p.bloomThreshold = Number(j.at("bloom_threshold"));
+            if (j.contains("ambient_occlusion")) p.ambientOcclusion = Number(j.at("ambient_occlusion"));
+            if (j.contains("ao_radius")) p.aoRadius = Number(j.at("ao_radius"));
+            if (j.contains("volumetric_light")) p.volumetricLight = Number(j.at("volumetric_light"));
+            if (j.contains("volumetric_distance")) p.volumetricDistance = Number(j.at("volumetric_distance"));
+            if (j.contains("depth_of_field")) p.depthOfField = Number(j.at("depth_of_field"));
+            if (j.contains("focus_distance")) p.focusDistance = Number(j.at("focus_distance"));
+            if (j.contains("focus_range")) p.focusRange = Number(j.at("focus_range"));
+            if (j.contains("motion_blur")) p.motionBlur = Number(j.at("motion_blur"));
+            if (j.contains("vignette")) p.vignette = Number(j.at("vignette"));
+            if (j.contains("sharpening")) p.sharpening = Number(j.at("sharpening"));
+            // Older profiles had no effect flags: a positive stored strength
+            // meant enabled, so preserve their appearance on load. New profiles
+            // keep their own independently saved enable state.
+            p.colorGradingEnabled = j.value("color_grading_enabled", p.colorGradingEnabled);
+            p.bloomEnabled = j.value("bloom_enabled", j.contains("bloom") ? p.bloom > 0.0f : p.bloomEnabled);
+            p.ambientOcclusionEnabled = j.value("ambient_occlusion_enabled", j.contains("ambient_occlusion") ? p.ambientOcclusion > 0.0f : p.ambientOcclusionEnabled);
+            p.volumetricLightEnabled = j.value("volumetric_light_enabled", j.contains("volumetric_light") ? p.volumetricLight > 0.0f : p.volumetricLightEnabled);
+            p.depthOfFieldEnabled = j.value("depth_of_field_enabled", j.contains("depth_of_field") ? p.depthOfField > 0.0f : p.depthOfFieldEnabled);
+            p.motionBlurEnabled = j.value("motion_blur_enabled", j.contains("motion_blur") ? p.motionBlur > 0.0f : p.motionBlurEnabled);
+            p.vignetteEnabled = j.value("vignette_enabled", j.contains("vignette") ? p.vignette > 0.0f : p.vignetteEnabled);
+            p.sharpeningEnabled = j.value("sharpening_enabled", j.contains("sharpening") ? p.sharpening > 0.0f : p.sharpeningEnabled);
+            ValidatePostProcess(p);
+            return p;
+        }
+
         void ValidateCollider(const BoxColliderComponent& c, const TransformComponent& t)
         {
             auto positive = [](float v) { return std::isfinite(v) && v > 0; };
@@ -202,10 +293,12 @@ namespace CrashOut
                     ValidateCamera(*a);
                     primaryCount += a->primary ? 1 : 0;
                     c["Camera"] = {{"fov", a->fov}, {"near_plane", a->nearPlane},
-                        {"far_plane", a->farPlane}, {"is_primary", a->primary},
+                        {"far_plane", a->farPlane}, {"is_primary", a->primary}, {"post_fx", a->postFx},
                         {"background_mode", a->backgroundMode == CameraBackground::Skybox ? "skybox" : "color"},
                         {"background_color", Write3(a->backgroundColor)}};
                 }
+                if (auto* p = registry.GetComponent<PostProcessComponent>(id))
+                    c["PostProcess"] = EncodePostProcess(*p);
                 if (auto* b = registry.GetComponent<BoxColliderComponent>(id))
                 {
                     Require(
@@ -362,6 +455,7 @@ namespace CrashOut
                     else if (key == "Camera")
                     {
                         auto& a = registry.AddComponent<CameraComponent>(id);
+                        a.postFx = d.value("post_fx", false);
                         a.fov = Number(d.at("fov"));
                         a.nearPlane = Number(d.at("near_plane"));
                         a.farPlane = Number(d.at("far_plane"));
@@ -376,6 +470,8 @@ namespace CrashOut
                             primary = id;
                         }
                     }
+                    else if (key == "PostProcess")
+                        registry.AddComponent<PostProcessComponent>(id, DecodePostProcess(d));
                     else if (key == "BoxCollider")
                     {
                         auto& b = registry.AddComponent<BoxColliderComponent>(id);
@@ -659,6 +755,7 @@ namespace CrashOut
                 copy.operator() < AnimatorComponent > ();
                 copy.operator() < MaterialComponent > ();
                 copy.operator() < CameraComponent > ();
+                copy.operator() < PostProcessComponent > ();
                 copy.operator() < DirectionalLightComponent > ();
                 copy.operator() < PointLightComponent > ();
                 copy.operator() < SpotLightComponent > ();

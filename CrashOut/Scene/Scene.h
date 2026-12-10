@@ -41,6 +41,9 @@ namespace CrashOut
         void SetPrimaryCamera(Entity entity); // 0 clears primary camera
         Entity GetPrimaryCamera() const;
         bool BuildPrimaryCamera(Camera& camera, int width, int height) const;
+        // A camera's local profile wins. Otherwise the lowest-ID profile entity
+        // without a Camera is the scene-wide fallback. Zero means defaults.
+        Entity GetPostProcessSource(Entity cameraEntity) const;
 
 
         Entity GetParent(Entity entity) const;

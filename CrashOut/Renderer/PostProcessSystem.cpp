@@ -1,0 +1,226 @@
+#include "PostProcessSystem.h"
+#include "Camera.h"
+#include "Core/AssetPath.h"
+#include "Core/Profiler.h"
+#include <algorithm>
+#include <cmath>
+
+using namespace DirectX;
+namespace
+{
+    // Match PostProcess.hlsl; matrices are explicitly row-major.
+    struct Constants
+    {
+        XMFLOAT4X4 inverseVP, previousVP, view;
+        XMFLOAT4 eye, size, grade, bloomAO, volumeLens, lensFinish, temporal, direction;
+    };
+    static_assert(sizeof(Constants) == 320);
+
+    ComPtr<ID3DBlob> Compile(const char* entry, const char* target)
+    {
+        auto path = CrashOut::AssetPath(L"Shaders/PostProcess.hlsl");
+        ComPtr<ID3DBlob> code, errors;
+        HRESULT hr = D3DCompileFromFile(path.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+            entry, target, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0, code.GetAddressOf(), errors.GetAddressOf());
+        if (FAILED(hr) && errors)
+            throw std::runtime_error(std::string("Post FX: ") + static_cast<const char*>(errors->GetBufferPointer()));
+        DX::Check(hr, "Cannot compile post FX");
+        return code;
+    }
+}
+
+void PostProcessSystem::Surface::Resize(ID3D11Device* device, UINT w, UINT h, DXGI_FORMAT format)
+{
+    if (rtv && w == width && h == height) return;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = w; desc.Height = h; desc.MipLevels = 1; desc.ArraySize = 1;
+    desc.Format = format; desc.SampleDesc.Count = 1; desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11RenderTargetView> newRTV;
+    ComPtr<ID3D11ShaderResourceView> newSRV;
+    DX::Check(device->CreateTexture2D(&desc, nullptr, texture.GetAddressOf()));
+    DX::Check(device->CreateRenderTargetView(texture.Get(), nullptr, newRTV.GetAddressOf()));
+    DX::Check(device->CreateShaderResourceView(texture.Get(), nullptr, newSRV.GetAddressOf()));
+    rtv = newRTV; srv = newSRV; width = w; height = h;
+}
+
+void PostProcessSystem::Init(ID3D11Device* device)
+{
+    if (myConstants) return;
+    auto vs = Compile("FullscreenVS", "vs_5_0");
+    DX::Check(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, myVS.GetAddressOf()));
+    auto pixel = [&](const char* entry, ComPtr<ID3D11PixelShader>& shader) {
+        auto code = Compile(entry, "ps_5_0");
+        DX::Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.GetAddressOf()));
+    };
+    pixel("ExtractBloom", myExtract); pixel("BlurBloom", myBlur);
+    pixel("LogLuminance", myLumaPS); pixel("AdaptExposure", myAdapt);
+    pixel("Volumetric", myVolumePS); pixel("Composite", myComposite); pixel("Finish", myFinish);
+    D3D11_RASTERIZER_DESC raster{};
+    raster.FillMode = D3D11_FILL_SOLID; raster.CullMode = D3D11_CULL_NONE; raster.DepthClipEnable = TRUE;
+    DX::Check(device->CreateRasterizerState(&raster, myRaster.GetAddressOf()));
+    D3D11_DEPTH_STENCIL_DESC depth{};
+    depth.DepthEnable = FALSE; depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO; depth.DepthFunc = D3D11_COMPARISON_ALWAYS;
+    DX::Check(device->CreateDepthStencilState(&depth, myDepth.GetAddressOf()));
+    D3D11_SAMPLER_DESC sampler{};
+    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampler.ComparisonFunc = D3D11_COMPARISON_NEVER; sampler.MaxAnisotropy = 1; sampler.MaxLOD = D3D11_FLOAT32_MAX;
+    sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    DX::Check(device->CreateSamplerState(&sampler, myLinear.GetAddressOf()));
+    sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    DX::Check(device->CreateSamplerState(&sampler, myPoint.GetAddressOf()));
+    D3D11_BUFFER_DESC buffer{};
+    buffer.ByteWidth = sizeof(Constants); buffer.Usage = D3D11_USAGE_DEFAULT; buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    DX::Check(device->CreateBuffer(&buffer, nullptr, myConstants.GetAddressOf()));
+}
+
+bool PostProcessSystem::Begin(Renderer& renderer, const Camera& camera, UINT w, UINT h, const void* scene)
+{
+    auto* p = camera.GetPostProcess();
+    if (!p || !w || !h || myFailed) { ResetHistory(); return false; }
+    if (!p->HasActiveEffects()) { ResetHistory(); return false; }
+    const auto effective = p->Effective();
+    p = &effective;
+    auto now = std::chrono::steady_clock::now();
+    myDelta = std::chrono::duration<float>(now - myLastFrame).count();
+    myLastFrame = now;
+    if (myWidth != w || myHeight != h || scene != mySceneKey ||
+        camera.GetPostProcessEntity() != myCamera || camera.GetPostProcessSource() != myProfileSource || myDelta > .25f) ResetHistory();
+    myWidth = w; myHeight = h; mySceneKey = scene; myCamera = camera.GetPostProcessEntity();
+    myProfileSource = camera.GetPostProcessSource();
+    try
+    {
+        auto* device = renderer.GetDevice();
+        Init(device);
+        // FXAA/sharpening alone use exactly the original LDR scene format.
+        // No composite or HDR tone mapping is necessary for these filters.
+        const bool composite = p->NeedsComposite();
+        myScene.Resize(renderer, w, h, composite);
+        const UINT qw = (std::max)(1u, (w+3)/4), qh = (std::max)(1u, (h+3)/4);
+        if (p->bloom > 0) for (auto& surface : myBloom) surface.Resize(device, qw, qh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        if (p->volumetricLight > 0) myVolume.Resize(device, qw, qh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        if (p->autoExposure)
+        {
+            myLuma.Resize(device, 16, 16, DXGI_FORMAT_R16_FLOAT);
+            for (auto& surface : myExposure) surface.Resize(device, 1, 1, DXGI_FORMAT_R16_FLOAT);
+        }
+        else myExposureValid = false;
+        if (composite && p->NeedsFinalFilter()) myLdr.Resize(device, w, h, DXGI_FORMAT_R8G8B8A8_UNORM);
+        myScene.Bind(renderer);
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        myError = e.what();
+        std::cerr << "[Post FX] Disabled after initialization failure: " << myError << '\n';
+        myFailed = true;
+        ResetHistory();
+        return false;
+    }
+}
+
+void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11RenderTargetView* output)
+{
+    CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::PostProcess);
+    auto* ctx = renderer.GetContext();
+    const auto p = camera.GetPostProcess()->Effective();
+    auto vp = camera.GetView() * camera.GetProjection();
+    Constants c{};
+    XMStoreFloat4x4(&c.inverseVP, XMMatrixInverse(nullptr, vp));
+    XMStoreFloat4x4(&c.previousVP, vp);
+    if (myHistory) c.previousVP = myPreviousVP;
+    XMStoreFloat4x4(&c.view, camera.GetView());
+    XMFLOAT3 eye;
+    XMStoreFloat3(&eye, XMMatrixInverse(nullptr, camera.GetView()).r[3]);
+    c.eye = { eye.x, eye.y, eye.z, XMVectorGetY(camera.GetProjection().r[1]) };
+    c.size = { 1.f/myWidth, 1.f/myHeight, static_cast<float>(myWidth), static_cast<float>(myHeight) };
+    c.grade = { std::exp2(p.exposure), p.contrast, p.saturation, p.temperature };
+    c.bloomAO = { p.bloom, p.bloomThreshold, p.ambientOcclusion, p.aoRadius };
+    c.volumeLens = { p.volumetricLight, p.volumetricDistance, p.depthOfField, p.focusDistance };
+    c.lensFinish = { p.focusRange, myHistory ? p.motionBlur * std::clamp(1.f / (60.f * (std::max)(myDelta,.0001f)),.25f,2.f) : 0.f, p.vignette, p.sharpening };
+    c.temporal = { p.autoExposure ? 1.f : 0.f, myExposureValid ? 1.f : 0.f,
+        1.f - std::exp(-2.f * (std::min)(myDelta, .25f)), p.fxaa ? 1.f : 0.f };
+    // direction.xy = bloom blur offset; direction.z = explicit grading flag.
+    c.direction.z = p.colorGradingEnabled ? 1.f : 0.f;
+    // Only the post slots are touched; lighting/shadow constants and map remain bound.
+    ComPtr<ID3D11RasterizerState> oldRaster;
+    ComPtr<ID3D11DepthStencilState> oldDepth;
+    ComPtr<ID3D11BlendState> oldBlend;
+    UINT stencil=0, mask=0; FLOAT factors[4]{};
+    ctx->RSGetState(oldRaster.GetAddressOf());
+    ctx->OMGetDepthStencilState(oldDepth.GetAddressOf(), &stencil);
+    ctx->OMGetBlendState(oldBlend.GetAddressOf(), factors, &mask);
+    ComPtr<ID3D11Buffer> oldConstants;
+    ctx->PSGetConstantBuffers(4, 1, oldConstants.GetAddressOf());
+    ComPtr<ID3D11SamplerState> oldLinear, oldPoint;
+    ctx->PSGetSamplers(2, 1, oldLinear.GetAddressOf());
+    ctx->PSGetSamplers(3, 1, oldPoint.GetAddressOf());
+    ctx->RSSetState(myRaster.Get());
+    ctx->OMSetDepthStencilState(myDepth.Get(), 0);
+    ctx->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    ctx->IASetInputLayout(nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(myVS.Get(), nullptr, 0);
+    ctx->PSSetConstantBuffers(4, 1, myConstants.GetAddressOf());
+    ID3D11SamplerState* samplers[] = {myLinear.Get(), myPoint.Get()};
+    ctx->PSSetSamplers(2, 2, samplers);
+    auto draw = [&](ID3D11RenderTargetView* target, UINT w, UINT h, ID3D11PixelShader* ps,
+        ID3D11ShaderResourceView* input, ID3D11ShaderResourceView* depth = nullptr,
+        ID3D11ShaderResourceView* bloom = nullptr, ID3D11ShaderResourceView* exposure = nullptr,
+        ID3D11ShaderResourceView* volume = nullptr)
+    {
+        ID3D11ShaderResourceView* views[] = {input, depth, bloom, exposure, volume};
+        ctx->OMSetRenderTargets(1, &target, nullptr); // Unbind scene DSV before reading it.
+        D3D11_VIEWPORT viewport{0,0,static_cast<float>(w),static_cast<float>(h),0,1};
+        ctx->RSSetViewports(1, &viewport);
+        ctx->PSSetShaderResources(8, 5, views);
+        ctx->UpdateSubresource(myConstants.Get(), 0, nullptr, &c, 0, 0);
+        ctx->PSSetShader(ps, nullptr, 0);
+        ctx->Draw(3, 0);
+        ID3D11ShaderResourceView* empty[5]{};
+        ctx->PSSetShaderResources(8, 5, empty);
+    };
+    if (p.autoExposure)
+    {
+        draw(myLuma.rtv.Get(),16,16,myLumaPS.Get(),myScene.GetSRV());
+        const UINT next = 1-myExposureIndex;
+        draw(myExposure[next].rtv.Get(),1,1,myAdapt.Get(),myLuma.srv.Get(),nullptr,nullptr,
+            myExposureValid ? myExposure[myExposureIndex].srv.Get() : nullptr);
+        myExposureIndex = next; myExposureValid = true;
+    }
+    auto* exposure = p.autoExposure ? myExposure[myExposureIndex].srv.Get() : nullptr;
+    if (p.bloom > 0)
+    {
+        auto& a = myBloom[0]; auto& b = myBloom[1];
+        draw(a.rtv.Get(),a.width,a.height,myExtract.Get(),myScene.GetSRV(),nullptr,nullptr,exposure);
+        c.direction.x = 1.f/a.width; c.direction.y = 0;
+        draw(b.rtv.Get(),b.width,b.height,myBlur.Get(),a.srv.Get());
+        c.direction.x = 0; c.direction.y = 1.f/a.height;
+        draw(a.rtv.Get(),a.width,a.height,myBlur.Get(),b.srv.Get());
+    }
+    if (p.volumetricLight > 0)
+        draw(myVolume.rtv.Get(),myVolume.width,myVolume.height,myVolumePS.Get(),myScene.GetSRV(),myScene.GetDepthSRV());
+    const bool finish = p.NeedsFinalFilter();
+    if (p.NeedsComposite())
+    {
+        draw(finish ? myLdr.rtv.Get() : output,myWidth,myHeight,myComposite.Get(),myScene.GetSRV(),myScene.GetDepthSRV(),
+            p.bloom > 0 ? myBloom[0].srv.Get() : nullptr, exposure, p.volumetricLight > 0 ? myVolume.srv.Get() : nullptr);
+        if (finish) draw(output,myWidth,myHeight,myFinish.Get(),myLdr.srv.Get());
+    }
+    else if (finish)
+    {
+        // Read the original LDR scene directly: no grading/composite pass.
+        draw(output,myWidth,myHeight,myFinish.Get(),myScene.GetSRV());
+    }
+    ctx->PSSetConstantBuffers(4, 1, oldConstants.GetAddressOf());
+    ID3D11SamplerState* restoreSamplers[] = {oldLinear.Get(), oldPoint.Get()};
+    ctx->PSSetSamplers(2, 2, restoreSamplers);
+    ctx->OMSetRenderTargets(1, &output, myScene.GetDSV());
+    ctx->RSSetState(oldRaster.Get());
+    ctx->OMSetDepthStencilState(oldDepth.Get(), stencil);
+    ctx->OMSetBlendState(oldBlend.Get(), factors, mask);
+    XMStoreFloat4x4(&myPreviousVP, vp);
+    myHistory = true;
+}

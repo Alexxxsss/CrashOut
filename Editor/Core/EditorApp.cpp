@@ -446,6 +446,43 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
     ImGui::SameLine();
     if (ImGui::Button("Stat")) profilerPanel.Toggle();
 
+    // Make it easy to select the exact profile the preview camera is reading.
+    if (useGameCamera && !runtime.IsPlaying())
+    {
+        const Entity camera = scene->GetPrimaryCamera();
+        auto* lens = scene->GetRegistry().GetComponent<CameraComponent>(camera);
+        if (!lens)
+            ImGui::TextDisabled("Game Camera: no primary Camera selected.");
+        else
+        {
+            Entity source = scene->GetPostProcessSource(camera);
+            if (!lens->postFx) ImGui::TextDisabled("Game Camera Post FX: off");
+            else if (!source) ImGui::TextDisabled("Game Camera Post FX: using defaults");
+            else
+            {
+                const auto* name = scene->GetRegistry().GetComponent<NameComponent>(source);
+                ImGui::TextDisabled("Game Camera Post FX: %s (#%u)",
+                    name ? name->name.c_str() : "Entity", static_cast<unsigned>(source));
+            }
+            ImGui::BeginDisabled(!CanEditAssets());
+            if (ImGui::Button("Edit Active Post FX"))
+            {
+                if (lens->postFx && !source)
+                {
+                    scene->GetRegistry().AddComponent<PostProcessComponent>(camera);
+                    source = camera;
+                    document.Save(*scene);
+                }
+                selectedEntity = lens->postFx && source ? source : camera;
+                assetBrowser.ClearSelection();
+            }
+            ImGui::EndDisabled();
+        }
+    }
+    if ((useGameCamera || runtime.IsPlaying()) && !postProcess.GetError().empty())
+        ImGui::TextWrapped("Post FX renderer error (restart editor after fixing): %s",
+            postProcess.GetError().c_str());
+
     // Transform modes live in the main Toolbar, not inside the Scene viewport.
     ImGui::BeginDisabled(!CanEditAssets() || useGameCamera);
     sceneView.DrawToolbar();
@@ -554,8 +591,42 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 		ImGui::End();
 
 		ImGui::Begin("Inspector");
-		ImGui::TextUnformatted("Stop Play to edit components.");
-        // Inspect live playback without editing the runtime scene.
+        ImGui::TextUnformatted("Stop Play to edit saved components.");
+        // Post FX is deliberately editable in the runtime clone, without
+        // persisting any of these changes into the editor scene.
+        const Entity runtimeCamera = activeScene.GetPrimaryCamera();
+        if (auto* lens = activeScene.GetRegistry().GetComponent<CameraComponent>(runtimeCamera))
+        {
+            ImGui::SeparatorText("Game Camera Post FX (Live)");
+            ImGui::TextWrapped("Temporary preview changes; discarded when you stop Play.");
+            ImGui::PushID("RuntimePostFx");
+            ImGui::PushID(static_cast<int>(runtimeCamera));
+            ImGui::Checkbox("Post FX", &lens->postFx);
+            Entity source = activeScene.GetPostProcessSource(runtimeCamera);
+            if (lens->postFx && !source)
+            {
+                ImGui::TextDisabled("Using default settings.");
+                if (ImGui::Button("Create temporary Post Processing profile"))
+                {
+                    activeScene.GetRegistry().AddComponent<PostProcessComponent>(runtimeCamera);
+                    source = runtimeCamera;
+                }
+            }
+            if (auto* profile = activeScene.GetRegistry().GetComponent<PostProcessComponent>(source))
+            {
+                const auto* name = activeScene.GetRegistry().GetComponent<NameComponent>(source);
+                ImGui::Text("Profile: %s (#%u)", name ? name->name.c_str() : "Entity",
+                    static_cast<unsigned>(source));
+                ImGui::PushID(static_cast<int>(source));
+                ImGui::BeginDisabled(!lens->postFx);
+                DrawPostProcessSettings(*profile);
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+            ImGui::PopID();
+        }
+        // Inspect live animation playback without editing its runtime state.
         if (const auto* animator = activeScene.GetRegistry().GetComponent<AnimatorComponent>(selectedEntity))
         {
             ImGui::SeparatorText("Animator (Runtime)");
@@ -596,7 +667,6 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 		UINT height = static_cast<UINT>(size.y);
 
 		sceneTarget.Resize(renderer, width, height);
-		sceneTarget.Bind(renderer);
 
 		resterState.Use();
 
@@ -608,6 +678,9 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 		{
 			activeCamera = &gameCamera;
 		}
+
+        const bool postFx = postProcess.Begin(renderer, *activeCamera, width, height, &activeScene);
+        if (!postFx) sceneTarget.Bind(renderer);
 
 		lightingSystem.SetAmbient(
 			activeScene.ambientColor,
@@ -662,6 +735,8 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
                 lightingSystem,
                 shadowSystem, &resources
             );
+            if (postFx)
+                postProcess.End(renderer, *activeCamera, sceneTarget.GetRTV());
         }
 		if (useGizmos && !useGameCamera && !runtime.IsPlaying())
 		{
@@ -677,7 +752,10 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 
 	}
     else
+    {
+        postProcess.ResetHistory();
         sceneView.Finish(*scene, document);
+    }
     sceneView.DrawObjectMenus(*scene, document, selectedEntity, sceneEditable && sceneVisible);
 
 	ImGui::End();

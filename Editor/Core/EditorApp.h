@@ -5,6 +5,7 @@
 #include "EditorWindow.h"
 #include <Resources/ResourceManager.h>
 #include <Renderer/SceneRenderTarget.h>
+#include <Renderer/PostProcessSystem.h>
 #include "InspectorPanel/Inspector.h"
 #include "HierarchyPanel/Hierarchy.h"
 #include "Scene/SceneRuntime.h"
@@ -55,6 +56,7 @@ private:
 	LightingSystem lightingSystem;
 	ShadowSystem shadowSystem;
 	SceneRenderTarget sceneTarget;
+    PostProcessSystem postProcess;
 	RasterState resterState;
 	std::shared_ptr<Texture> defaultTexture;
 	std::shared_ptr<Material> defaultMaterial;

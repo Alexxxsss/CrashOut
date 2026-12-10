@@ -8,6 +8,9 @@
 #include <typeindex>
 
 class Inspector;
+
+// Returns true when an edit has completed. Caller controls saving.
+bool DrawPostProcessSettings(PostProcessSettings& settings);
 class Component
 {
 public:

@@ -5,6 +5,7 @@
 #include "Window.h"
 #include "ProjectSettings.h"
 #include "Renderer/SkyboxRenderer.h"
+#include "Renderer/PostProcessSystem.h"
 #include "../Renderer/Renderer.h"
 #include "../Renderer/RasterState.h"
 #include "../Renderer/Camera.h"
@@ -92,6 +93,7 @@ namespace CrashOut
         LightingSystem myLightingSystem;
         ShadowSystem myShadowSystem;
         SkyboxRenderer mySkybox;
+        PostProcessSystem myPostProcess;
         std::string myLoadedSkybox;
 
     private:

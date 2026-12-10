@@ -56,7 +56,7 @@ void Material::Use(const DirectX::XMFLOAT3& cameraPosition)
         DirectX::XMFLOAT4 color, emission, factors, camera, custom;
         UINT flags, transparent, unlit, pad;
     };
-    const Data data{settings.color, {settings.emission.x,settings.emission.y,settings.emission.z,0},
+    const Data data{settings.color, {settings.emission.x*settings.emissionIntensity,settings.emission.y*settings.emissionIntensity,settings.emission.z*settings.emissionIntensity,0},
         {settings.normalStrength,settings.roughness,settings.metallic,0},
         {cameraPosition.x,cameraPosition.y,cameraPosition.z,0}, settings.customParameters,
         flags, settings.transparent ? 1u : 0u, settings.unlit ? 1u : 0u, 0};

@@ -191,7 +191,7 @@ namespace PropertyDrawer
                 if constexpr (
                     std::is_same_v<T, CameraComponent>)
                 {
-                    if (name == "backgroundMode" || name == "backgroundColor") return;
+                    if (name == "backgroundMode" || name == "backgroundColor" || name == "postFx") return;
                     if (name == "fov")
                     {
                         min = 1.0f;

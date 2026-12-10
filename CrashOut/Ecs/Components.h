@@ -7,6 +7,7 @@
 #include <cmath>
 #include "Registry.h"
 #include "Renderer/CameraBackground.h"
+#include "Renderer/PostProcessSettings.h"
 #include "Animation/Animation.h"
 #include "Terrain/TerrainComponent.h"
 
@@ -28,7 +29,11 @@ struct CameraComponent
     bool primary = false;
     CameraBackground backgroundMode = CameraBackground::Color;
     DirectX::XMFLOAT3 backgroundColor = { 0.1f, 0.2f, 0.4f };
+    bool postFx = false;
 };
+
+// Attach to the same entity as a CameraComponent.
+using PostProcessComponent = PostProcessSettings;
 
 struct TransformComponent
 {
