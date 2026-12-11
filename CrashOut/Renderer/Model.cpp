@@ -1,8 +1,10 @@
 #include "Core/Profiler.h"
 
 #include "Model.h"
+#include "GpuSkinning.h"
 #include "Renderer.h"
 #include "Animation/FbxImport.h"
+#include "Core/AssetPath.h"
 #include <cctype>
 #include <limits>
 
@@ -19,6 +21,7 @@
 #define TINYOBJLOADER_IMPLEMENTATION
 #include "../External/tiny_obj_loader.h"
 
+Model::Model() = default;
 Model::~Model() = default;
 
 void Model::Init(Renderer* renderer)
@@ -32,12 +35,12 @@ void Model::CreateProcedural(const std::vector<Vertex>& vertices,const std::vect
         throw std::invalid_argument("Invalid procedural mesh");
     for(auto i:indices) if(i>=vertices.size()) throw std::invalid_argument("Invalid procedural index");
     mySkeleton={}; myAnimations.clear(); myBindings.clear(); myInfluences.clear();
-    mySourceVertices.clear(); myBindVertices.clear(); myDeformedVertices.clear();
+    mySourceVertices.clear(); myBindVertices.clear(); ResetSkinning();
     myPickPositions.clear();
     for(const auto& v:vertices) myPickPositions.emplace_back(v.position.x,v.position.y,v.position.z);
     myPickIndices=indices;
     DirectX::BoundingBox::CreateFromPoints(myBounds,myPickPositions.size(),myPickPositions.data(),sizeof(DirectX::XMFLOAT3));
-    CreateVertexBuffer(vertices); CreateIndexBuffer(indices);
+    myVertexBuffer = CreateVertexBuffer(vertices); CreateIndexBuffer(indices);
 }
 
 void Model::Create(const std::string& path)
@@ -54,7 +57,7 @@ void Model::Create(const std::string& path)
     if(extension==".fbx") { CreateFbx(path); return; }
     if(extension!=".obj") throw std::runtime_error("Unsupported model type: "+path);
     mySkeleton={}; myAnimations.clear(); myBindings.clear(); myInfluences.clear();
-    mySourceVertices.clear(); myBindVertices.clear(); myDeformedVertices.clear();
+    mySourceVertices.clear(); myBindVertices.clear(); ResetSkinning();
 
     tinyobj::attrib_t attrib;
     std::vector<tinyobj::shape_t> shapes;
@@ -232,7 +235,7 @@ void Model::Create(const std::string& path)
         }
     }
 
-    CreateVertexBuffer(vertices);
+    myVertexBuffer = CreateVertexBuffer(vertices);
     CreateIndexBuffer(indices);
 
     myPickPositions.clear();
@@ -253,34 +256,58 @@ void Model::Create(const std::string& path)
 void Model::CreateFbx(const std::string& path)
 {
     auto data=CrashOut::ImportFbxModel(std::filesystem::u8path(path));
+    ResetSkinning();
     mySkeleton=std::move(data.skeleton);
     myAnimations=std::move(data.clips);
     myBindings=std::move(data.bindings);
     myInfluences=std::move(data.influences);
     mySourceVertices=std::move(data.vertices);
     SkinVertices(mySkeleton.RestPose(),myBindVertices);
-    CreateVertexBuffer(myBindVertices);
+    myVertexBuffer = CreateVertexBuffer(myBindVertices);
     CreateIndexBuffer(data.indices);
     myPickPositions.clear();
     for(const auto& v:myBindVertices) myPickPositions.emplace_back(v.position.x,v.position.y,v.position.z);
     myPickIndices=std::move(data.indices);
     DirectX::BoundingBox::CreateFromPoints(myBounds,myPickPositions.size(),myPickPositions.data(),sizeof(DirectX::XMFLOAT3));
+
+    // Keep bind vertices in their own buffer. A non-animated entity sharing
+    // this model must never overwrite another entity's animated output.
+    try
+    {
+        auto gpu = std::make_unique<CrashOut::GpuSkinning>();
+        gpu->Initialize(myRenderer->GetDevice(), CrashOut::AssetPath(L"Shaders/Skinning.hlsl"),
+            mySourceVertices, myInfluences, myBindings.size());
+        myGpuSkinning = std::move(gpu);
+    }
+    catch (const std::exception& e)
+    {
+        // Preserve existing animation behavior if the GPU path is unavailable.
+        std::cerr << "[Skinning] Using cached CPU fallback: " << e.what() << '\n';
+    }
+}
+
+std::vector<CrashOut::SkinMatrix> Model::BuildSkinPalette(const CrashOut::Pose& pose) const
+{
+    using namespace DirectX;
+    const auto globals = mySkeleton.GlobalMatrices(pose);
+    std::vector<CrashOut::SkinMatrix> palette(myBindings.size());
+    for (size_t i = 0; i < myBindings.size(); ++i)
+    {
+        const auto& b = myBindings[i];
+        const auto m = XMLoadFloat4x4(&b.inverseBind) * XMLoadFloat4x4(&globals[b.node]);
+        XMStoreFloat4x4(&palette[i].position, m);
+        const auto determinant = XMMatrixDeterminant(m);
+        const auto normal = std::abs(XMVectorGetX(determinant)) > 1e-12f
+            ? XMMatrixTranspose(XMMatrixInverse(nullptr, m)) : m;
+        XMStoreFloat4x4(&palette[i].normal, normal);
+    }
+    return palette;
 }
 
 void Model::SkinVertices(const CrashOut::Pose& pose,std::vector<Vertex>& output) const
 {
     using namespace DirectX;
-    const auto globals=mySkeleton.GlobalMatrices(pose);
-    std::vector<XMFLOAT4X4> matrices(myBindings.size()), normals(myBindings.size());
-    for(size_t i=0;i<myBindings.size();++i)
-    {
-        const auto& b=myBindings[i];
-        const auto m=XMLoadFloat4x4(&b.inverseBind)*XMLoadFloat4x4(&globals[b.node]);
-        XMStoreFloat4x4(&matrices[i],m);
-        auto determinant=XMMatrixDeterminant(m);
-        auto normal=std::abs(XMVectorGetX(determinant))>1e-12f ? XMMatrixTranspose(XMMatrixInverse(nullptr,m)) : m;
-        XMStoreFloat4x4(&normals[i],normal);
-    }
+    const auto palette = BuildSkinPalette(pose);
     output=mySourceVertices;
     for(size_t i=0;i<output.size();++i)
     {
@@ -290,8 +317,8 @@ void Model::SkinVertices(const CrashOut::Pose& pose,std::vector<Vertex>& output)
         auto xp=XMVectorZero(), xn=XMVectorZero();
         for(const auto& w:myInfluences[i])
         {
-            xp=XMVectorAdd(xp,XMVectorScale(XMVector3TransformCoord(p,XMLoadFloat4x4(&matrices[w.binding])),w.weight));
-            xn=XMVectorAdd(xn,XMVectorScale(XMVector3TransformNormal(n,XMLoadFloat4x4(&normals[w.binding])),w.weight));
+            xp=XMVectorAdd(xp,XMVectorScale(XMVector3TransformCoord(p,XMLoadFloat4x4(&palette[w.binding].position)),w.weight));
+            xn=XMVectorAdd(xn,XMVectorScale(XMVector3TransformNormal(n,XMLoadFloat4x4(&palette[w.binding].normal)),w.weight));
         }
         if(XMVectorGetX(XMVector3LengthSq(xn))>1e-12f) xn=XMVector3Normalize(xn); else xn=n;
         output[i].position=VertexPosition(XMVectorGetX(xp),XMVectorGetY(xp),XMVectorGetZ(xp));
@@ -299,7 +326,7 @@ void Model::SkinVertices(const CrashOut::Pose& pose,std::vector<Vertex>& output)
     }
 }
 
-void Model::CreateVertexBuffer(
+Microsoft::WRL::ComPtr<ID3D11Buffer> Model::CreateVertexBuffer(
     const std::vector<Vertex>& vertices)
 {
     ID3D11Device* device = myRenderer->GetDevice();
@@ -318,11 +345,9 @@ void Model::CreateVertexBuffer(
     D3D11_SUBRESOURCE_DATA data = {};
     data.pSysMem = vertices.data();
 
-    DX::Check(device->CreateBuffer(
-        &desc,
-        &data,
-        myVertexBuffer.ReleaseAndGetAddressOf()
-    ));
+    Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
+    DX::Check(device->CreateBuffer(&desc, &data, buffer.GetAddressOf()));
+    return buffer;
 }
 
 void Model::CreateIndexBuffer(
@@ -351,6 +376,59 @@ void Model::CreateIndexBuffer(
     ));
 }
 
+void Model::ResetSkinning()
+{
+    myGpuSkinning.reset();
+    myCpuSkinnedBuffer.Reset();
+    myCachedPose.clear();
+    myDeformedVertices.clear();
+}
+
+namespace
+{
+    // Compare values rather than pose addresses: each AnimationPlayer can
+    // update its existing vector in place, and multiple entities share Models.
+    bool SamePose(const CrashOut::Pose& a, const CrashOut::Pose& b)
+    {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
+            [](const CrashOut::BoneTransform& x, const CrashOut::BoneTransform& y) {
+                return x.translation.x == y.translation.x && x.translation.y == y.translation.y &&
+                    x.translation.z == y.translation.z && x.rotation.x == y.rotation.x &&
+                    x.rotation.y == y.rotation.y && x.rotation.z == y.rotation.z &&
+                    x.rotation.w == y.rotation.w && x.scale.x == y.scale.x &&
+                    x.scale.y == y.scale.y && x.scale.z == y.scale.z;
+            });
+    }
+}
+
+ID3D11Buffer* Model::GetDrawVertexBuffer(const CrashOut::Pose* pose)
+{
+    if (mySourceVertices.empty() || !pose || pose->empty() ||
+        pose->size() != mySkeleton.nodes.size())
+        return myVertexBuffer.Get();
+
+    // Reuse the last deformation when the same pose is drawn in another pass.
+    // Distinct poses are recomputed, in draw order, even for shared models.
+    if (!SamePose(myCachedPose, *pose))
+    {
+        auto* context = myRenderer->GetContext();
+        if (myGpuSkinning)
+            myGpuSkinning->Deform(context, BuildSkinPalette(*pose));
+        else
+        {
+            SkinVertices(*pose, myDeformedVertices);
+            if (!myCpuSkinnedBuffer)
+                myCpuSkinnedBuffer = CreateVertexBuffer(myDeformedVertices);
+            else
+                context->UpdateSubresource(myCpuSkinnedBuffer.Get(), 0, nullptr,
+                    myDeformedVertices.data(), 0, 0);
+        }
+        myCachedPose = *pose;
+    }
+
+    return myGpuSkinning ? myGpuSkinning->GetVertexBuffer() : myCpuSkinnedBuffer.Get();
+}
+
 void Model::Render(const CrashOut::Pose* pose)
 {
     if (!myVertexBuffer || !myIndexBuffer)
@@ -358,25 +436,11 @@ void Model::Render(const CrashOut::Pose* pose)
 
     ID3D11DeviceContext* context = myRenderer->GetContext();
 
-    // The resource cache shares models. Upload this entity's vertices immediately before
-    // each draw (including shadows), and restore bind vertices for entities without a pose.
-    if (!mySourceVertices.empty())
-    {
-        const auto* vertices=&myBindVertices;
-        if(pose && pose->size()==mySkeleton.nodes.size())
-        {
-            SkinVertices(*pose,myDeformedVertices);
-            vertices=&myDeformedVertices;
-        }
-        context->UpdateSubresource(myVertexBuffer.Get(),0,nullptr,vertices->data(),0,0);
-    }
+    ID3D11Buffer* vertices = GetDrawVertexBuffer(pose);
     UINT stride = sizeof(Vertex);
     UINT offset = 0;
 
-    context->IASetVertexBuffers(
-        0, 1, myVertexBuffer.GetAddressOf(),
-        &stride, &offset
-    );
+    context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
 
     context->IASetIndexBuffer(
         myIndexBuffer.Get(),

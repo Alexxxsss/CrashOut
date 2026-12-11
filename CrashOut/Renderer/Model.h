@@ -5,7 +5,9 @@
 #include <wrl/client.h>
 #include <string>
 #include <vector>
+#include <memory>
 #include "Animation/Animation.h"
+namespace CrashOut { class GpuSkinning; struct SkinMatrix; }
 class Renderer;
 struct ID3D11Buffer;
 struct ID3D11ShaderResourceView;
@@ -57,7 +59,7 @@ struct Vertex
 class Model
 {
 public:
-	Model() = default;
+	Model();
 	virtual ~Model();
 
 	void Init(Renderer* renderer);
@@ -78,12 +80,18 @@ public:
 private:
     void CreateFbx(const std::string& path);
     void SkinVertices(const CrashOut::Pose& pose, std::vector<Vertex>& output) const;
+    std::vector<CrashOut::SkinMatrix> BuildSkinPalette(const CrashOut::Pose& pose) const;
+    void ResetSkinning();
+    ID3D11Buffer* GetDrawVertexBuffer(const CrashOut::Pose* pose);
     CrashOut::Skeleton mySkeleton;
     std::vector<CrashOut::AnimationClip> myAnimations;
     std::vector<CrashOut::SkinBinding> myBindings;
     std::vector<std::vector<CrashOut::SkinInfluence>> myInfluences;
     std::vector<Vertex> mySourceVertices, myBindVertices, myDeformedVertices;
-	void CreateVertexBuffer(const std::vector<Vertex>& vertices);
+    std::unique_ptr<CrashOut::GpuSkinning> myGpuSkinning;
+    CrashOut::Pose myCachedPose;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> myCpuSkinnedBuffer;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> CreateVertexBuffer(const std::vector<Vertex>& vertices);
 	void CreateIndexBuffer(const std::vector<uint32_t>& indices);
 
 	Microsoft::WRL::ComPtr<ID3D11Buffer> myIndexBuffer;

@@ -534,7 +534,7 @@
     {
       "components": {
         "Animator": {
-          "enabled": true,
+          "enabled": false,
           "graph_path": "Assets/Animations/New Animation Graph.animgraph",
           "speed": 1.0
         },

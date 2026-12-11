@@ -65,3 +65,13 @@ target_compile_definitions(CrashOutPostProcessShaderTests PRIVATE CRASHOUT_SOURC
 target_link_libraries(CrashOutPostProcessShaderTests PRIVATE d3dcompiler dxguid)
 add_test(NAME Renderer.PostProcessShaders COMMAND CrashOutPostProcessShaderTests)
 set_tests_properties(Renderer.PostProcessShaders PROPERTIES TIMEOUT 60)
+
+# Execute production compute skinning against the CPU math on D3D11 WARP.
+add_executable(CrashOutGpuSkinningTests
+    GpuSkinningTests.cpp
+    "${PROJECT_SOURCE_DIR}/CrashOut/Renderer/GpuSkinning.cpp")
+target_include_directories(CrashOutGpuSkinningTests PRIVATE "${PROJECT_SOURCE_DIR}/CrashOut")
+target_compile_definitions(CrashOutGpuSkinningTests PRIVATE CRASHOUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(CrashOutGpuSkinningTests PRIVATE d3d11 d3dcompiler)
+add_test(NAME Renderer.GpuSkinning COMMAND CrashOutGpuSkinningTests)
+set_tests_properties(Renderer.GpuSkinning PROPERTIES TIMEOUT 60)
