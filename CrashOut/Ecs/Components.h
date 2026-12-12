@@ -5,6 +5,8 @@
 #include <memory>
 #include <string>
 #include <cmath>
+#include <map>
+#include <cstddef>
 #include "Registry.h"
 #include "Renderer/CameraBackground.h"
 #include "Renderer/PostProcessSettings.h"
@@ -148,11 +150,18 @@ struct AnimatorComponent
     const std::string& CurrentState() const { return player.CurrentState(); }
 };
 
+struct PartMaterial
+{
+    std::string assetPath;
+    std::shared_ptr<Material> material;
+};
+
 struct MaterialComponent
 {
     std::shared_ptr<Material> material = nullptr;
     std::string texturePath; // Legacy texture-only scenes.
-    std::string assetPath; // Shared .material asset.
+    std::string assetPath; // Whole-model fallback, including legacy scenes.
+    std::map<size_t,PartMaterial> parts; // Independent overrides by model part index.
 };
 
 struct DirectionalLightComponent
@@ -207,6 +216,42 @@ struct StandaloneBoxColliderComponent
     DirectX::XMFLOAT3 localOffset = { 0.0f, 0.0f, 0.0f };
     bool isSensor = false;
 };
+
+// Sphere is a primary rigid body (static or dynamic), like BoxCollider.
+// Mesh and terrain colliders are static, because Box3D concave geometry
+// only supports static contacts. The physics system owns all runtime handles.
+struct SphereColliderComponent
+{
+    float radius = 0.5f;
+    DirectX::XMFLOAT3 localOffset{0,0,0};
+    bool isStatic = false;
+    float friction = 0.3f;
+    float restitution = 0.2f;
+    float density = 1.0f;
+    bool isSensor = false;
+};
+
+enum class MeshColliderDetail { Low, Medium, High };
+struct MeshColliderComponent
+{
+    MeshColliderDetail detail = MeshColliderDetail::Low;
+    float friction = 0.3f;
+    float restitution = 0.0f;
+};
+
+struct TerrainColliderComponent
+{
+    float friction = 0.6f;
+    float restitution = 0.0f;
+};
+
+inline int PrimaryColliderCount(const Registry& registry, Entity id)
+{
+    return int(registry.HasComponent<BoxColliderComponent>(id)) +
+        int(registry.HasComponent<SphereColliderComponent>(id)) +
+        int(registry.HasComponent<MeshColliderComponent>(id)) +
+        int(registry.HasComponent<TerrainColliderComponent>(id));
+}
 
 struct RelationshipComponent
 {

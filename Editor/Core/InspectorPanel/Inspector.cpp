@@ -1,6 +1,7 @@
 #include "Scripting/ScriptSource.h"
 #include "AssetDragDrop.h"
 #include "Renderer/Material.h"
+#include "Animation/FbxMaterials.h"
 #include <fstream>
 #include <iterator>
 #include <algorithm>
@@ -254,7 +255,7 @@ void Inspector::DrawAddComponent(
             if (allowed)
                 changed |= DrawAddComponentItem<T>(name, registry, entity);
             else
-                ImGui::MenuItem("Box Collider (Physics) - root only", nullptr, false, false);
+                ImGui::MenuItem((std::string(name)+" - root entity, no other primary collider").c_str(),nullptr,false,false);
         };
 
         ImGui::SeparatorText("Built-in Components");
@@ -265,8 +266,12 @@ void Inspector::DrawAddComponent(
         add.operator()<AudioSourceComponent>("Audio Source");
         add.operator()<CameraComponent>("Camera");
         add.operator()<PostProcessComponent>("Post Processing");
-        add.operator()<BoxColliderComponent>("Box Collider (Physics)", scene.GetParent(entity) == 0);
+        const bool canAddPrimary=scene.GetParent(entity)==0 && PrimaryColliderCount(registry,entity)==0;
+        add.operator()<BoxColliderComponent>("Box Collider (Physics)",canAddPrimary);
         add.operator()<StandaloneBoxColliderComponent>("Box Collider (No Physics)");
+        add.operator()<SphereColliderComponent>("Sphere Collider",canAddPrimary);
+        add.operator()<MeshColliderComponent>("Mesh Collider",canAddPrimary);
+        add.operator()<TerrainColliderComponent>("Terrain Collider",canAddPrimary);
         add.operator()<PointLightComponent>("Point Light");
         add.operator()<DirectionalLightComponent>("Directional Light");
         add.operator()<SpotLightComponent>("Spot Light");
@@ -755,6 +760,22 @@ void Inspector::DrawAsset(const std::filesystem::path& path,bool disabled)
                 }
                 catch(const std::exception& e) { myAssetStatus=e.what(); }
             }
+        }
+        else if (myAssetLoaded && ext==L".fbx" && fs::is_regular_file(path))
+        {
+            ImGui::SeparatorText("FBX Assets");
+            ImGui::TextWrapped("Extract textures and material assets into a folder next to this FBX. Existing extracted files will not be overwritten. Extract Materials also copies the textures needed by its materials.");
+            if(ImGui::Button("Extract Materials",ImVec2(-1,0)))
+            {
+                try { myAssetStatus=CrashOut::ExtractFbxAssets(path,EditorProjectRoot(),true); }
+                catch(const std::exception& e) { myAssetStatus=e.what(); }
+            }
+            if(ImGui::Button("Extract Textures",ImVec2(-1,0)))
+            {
+                try { myAssetStatus=CrashOut::ExtractFbxAssets(path,EditorProjectRoot(),false); }
+                catch(const std::exception& e) { myAssetStatus=e.what(); }
+            }
+            ImGui::TextWrapped("Drag extracted .material assets directly onto model parts in the Scene view, or assign them in the Material component.");
         }
         else if (myAssetLoaded && ext==L".animgraph")
         {

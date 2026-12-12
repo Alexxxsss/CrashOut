@@ -820,15 +820,26 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
         // An interactive item captures clicks rather than moving the dock window.
         ImGui::InvisibleButton("##SceneViewport", size, ImGuiButtonFlags_MouseButtonLeft |
             ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        const ImVec2 imageMin = ImGui::GetItemRectMin();
+        const ImVec2 imageMax = ImGui::GetItemRectMax();
         if (sceneEditable)
         {
-            if (auto path=AcceptAsset({L".prefab",L".obj",L".fbx"}))
+            if (auto path=AcceptAsset({L".prefab",L".obj",L".fbx",L".material"}))
             {
                 try
                 {
                     auto full=EditorProjectRoot()/std::filesystem::u8path(*path);
                     Entity parent=document.IsPrefab()?document.prefabRoot:0;
-                    if (full.extension()==L".prefab")
+                    auto ext=full.extension().wstring();
+                    std::transform(ext.begin(),ext.end(),ext.begin(),[](wchar_t c){return std::towlower(c);});
+                    if(ext==L".material")
+                    {
+                        auto target=sceneView.PickMaterialTarget(*scene,editorCamera,imageMin,imageMax,ImGui::GetMousePos());
+                        if(!target) throw std::runtime_error("Drop the material directly onto a model mesh.");
+                        scene->SetPartMaterialAsset(target->first,resources,target->second,*path);
+                        selectedEntity=target->first;
+                    }
+                    else if (ext==L".prefab")
                         selectedEntity=CrashOut::SceneSerializer::InstantiatePrefab(*scene,full,resources,parent);
                     else
                     {
@@ -843,8 +854,6 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
                 catch(const std::exception& e) { document.status=e.what(); }
             }
         }
-        const ImVec2 imageMin = ImGui::GetItemRectMin();
-        const ImVec2 imageMax = ImGui::GetItemRectMax();
         ImGui::GetWindowDrawList()->AddImage((ImTextureID)(intptr_t)sceneTarget.GetSRV(), imageMin, imageMax);
         if (sceneEditable)
             sceneView.Update(*scene, editorCamera, document, selectedEntity,

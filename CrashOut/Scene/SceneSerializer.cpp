@@ -1,11 +1,13 @@
 #include "SceneSerializer.h"
 #include "Resources/ResourceManager.h"
+#include "Renderer/Model.h"
 #include "Core/ProjectSettings.h"
 #include <External/nlohmann/json.hpp>
 #include <windows.h>
 #include <fstream>
 #include <stdexcept>
 #include <cmath>
+#include <algorithm>
 #include <limits>
 #include <system_error>
 #include "Scripting/ScriptComponent.h"
@@ -254,6 +256,46 @@ namespace CrashOut
                 positive(c.halfExtents.z), "Invalid standalone collider size");
         }
 
+        void ValidateColliderSurface(float friction,float restitution)
+        {
+            Require(std::isfinite(friction) && friction>=0 &&
+                std::isfinite(restitution) && restitution>=0 && restitution<=1,
+                "Invalid collider friction or restitution");
+        }
+        void ValidatePrimaryScale(const TransformComponent& t,bool positiveOnly=false)
+        {
+            for(float v:{t.scale.x,t.scale.y,t.scale.z})
+                Require(std::isfinite(v) && (positiveOnly?v>0:v!=0),"Invalid collider transform scale");
+        }
+        void ValidateSphere(const SphereColliderComponent& c,const TransformComponent& t)
+        {
+            ValidateColliderSurface(c.friction,c.restitution);
+            ValidatePrimaryScale(t);
+            Require(std::isfinite(c.radius) && c.radius>0 &&
+                std::isfinite(c.radius*(std::max)({std::abs(t.scale.x),std::abs(t.scale.y),std::abs(t.scale.z)})),
+                "Invalid sphere radius");
+            Require(std::isfinite(c.density) && c.density>=0 && (c.isStatic || c.density>0),"Invalid sphere density");
+            Require(std::isfinite(c.localOffset.x*t.scale.x) && std::isfinite(c.localOffset.y*t.scale.y) &&
+                std::isfinite(c.localOffset.z*t.scale.z),"Invalid sphere offset");
+        }
+        const char* MeshDetailName(MeshColliderDetail detail)
+        {
+            switch(detail)
+            {
+            case MeshColliderDetail::Low:return "low";
+            case MeshColliderDetail::Medium:return "medium";
+            case MeshColliderDetail::High:return "high";
+            }
+            throw std::runtime_error("Invalid mesh collider detail");
+        }
+        MeshColliderDetail ReadMeshDetail(const std::string& value)
+        {
+            if(value=="low") return MeshColliderDetail::Low;
+            if(value=="medium") return MeshColliderDetail::Medium;
+            if(value=="high") return MeshColliderDetail::High;
+            throw std::runtime_error("Invalid mesh collider detail");
+        }
+
         Json Encode(const Scene& scene, const std::vector<Entity>* selection = nullptr)
         {
             const auto& registry = scene.GetRegistry();
@@ -287,6 +329,18 @@ namespace CrashOut
                 {
                     Require(bool(m->material) == (!m->assetPath.empty() || !m->texturePath.empty()), "Material/path mismatch");
                     c["Material"] = m->assetPath.empty() ? Json{{"texture_path", m->texturePath}} : Json{{"asset_path",m->assetPath}};
+                    if(!m->parts.empty())
+                    {
+                        auto* mesh=registry.GetComponent<MeshComponent>(id);
+                        Require(mesh && mesh->model,"Part materials require a model");
+                        auto parts=Json::array();
+                        for(const auto& [index,slot]:m->parts)
+                        {
+                            Require(index<mesh->model->GetParts().size() && slot.material && !slot.assetPath.empty(),"Invalid part material");
+                            parts.push_back({{"part",index},{"asset_path",slot.assetPath}});
+                        }
+                        c["Material"]["parts"]=std::move(parts);
+                    }
                 }
                 if (auto* a = registry.GetComponent<CameraComponent>(id))
                 {
@@ -299,6 +353,28 @@ namespace CrashOut
                 }
                 if (auto* p = registry.GetComponent<PostProcessComponent>(id))
                     c["PostProcess"] = EncodePostProcess(*p);
+                const int primaryColliders=PrimaryColliderCount(registry,id);
+                Require(primaryColliders<=1,"Only one primary collider per entity");
+                Require(primaryColliders==0 || scene.GetParent(id)==0,"Parented primary colliders are not supported");
+                if (auto* b = registry.GetComponent<SphereColliderComponent>(id))
+                {
+                    ValidateSphere(*b,*t);
+                    c["SphereCollider"]={{"radius",b->radius},{"local_offset",Write3(b->localOffset)},
+                        {"is_static",b->isStatic},{"friction",b->friction},{"restitution",b->restitution},
+                        {"density",b->density},{"is_sensor",b->isSensor}};
+                }
+                if (auto* b = registry.GetComponent<MeshColliderComponent>(id))
+                {
+                    ValidatePrimaryScale(*t);
+                    ValidateColliderSurface(b->friction,b->restitution);
+                    c["MeshCollider"]={{"detail",MeshDetailName(b->detail)},{"friction",b->friction},{"restitution",b->restitution}};
+                }
+                if (auto* b = registry.GetComponent<TerrainColliderComponent>(id))
+                {
+                    ValidatePrimaryScale(*t,true);
+                    ValidateColliderSurface(b->friction,b->restitution);
+                    c["TerrainCollider"]={{"friction",b->friction},{"restitution",b->restitution}};
+                }
                 if (auto* b = registry.GetComponent<BoxColliderComponent>(id))
                 {
                     Require(
@@ -451,6 +527,21 @@ namespace CrashOut
                             if (path.empty()) registry.AddComponent<MaterialComponent>(id);
                             else scene->SetMaterial(id, resources, path);
                         }
+                        if(d.contains("parts"))
+                        {
+                            auto& entries=d.at("parts");
+                            Require(entries.is_array(),"Invalid part material array");
+                            auto* component=registry.GetComponent<MaterialComponent>(id);
+                            for(const auto& entry:entries)
+                            {
+                                const auto& key=entry.at("part");
+                                Require(key.is_number_unsigned() || (key.is_number_integer() && key.get<int64_t>()>=0),"Invalid part index");
+                                auto index=key.get<size_t>();
+                                auto path=entry.at("asset_path").get<std::string>();
+                                Require(!component->parts.contains(index),"Duplicate part material");
+                                component->parts.emplace(index,PartMaterial{path,resources.LoadMaterial(path)});
+                            }
+                        }
                     }
                     else if (key == "Camera")
                     {
@@ -472,6 +563,35 @@ namespace CrashOut
                     }
                     else if (key == "PostProcess")
                         registry.AddComponent<PostProcessComponent>(id, DecodePostProcess(d));
+                    else if (key == "SphereCollider")
+                    {
+                        auto& b=registry.AddComponent<SphereColliderComponent>(id);
+                        b.radius=Number(d.at("radius"));
+                        b.localOffset=Read3(d.at("local_offset"));
+                        b.isStatic=d.at("is_static").get<bool>();
+                        b.friction=Number(d.at("friction"));
+                        b.restitution=Number(d.at("restitution"));
+                        b.density=Number(d.at("density"));
+                        b.isSensor=d.at("is_sensor").get<bool>();
+                        ValidateSphere(b,t);
+                    }
+                    else if (key == "MeshCollider")
+                    {
+                        auto& b=registry.AddComponent<MeshColliderComponent>(id);
+                        b.detail=ReadMeshDetail(d.at("detail").get<std::string>());
+                        b.friction=Number(d.at("friction"));
+                        b.restitution=Number(d.at("restitution"));
+                        ValidatePrimaryScale(t);
+                        ValidateColliderSurface(b.friction,b.restitution);
+                    }
+                    else if (key == "TerrainCollider")
+                    {
+                        auto& b=registry.AddComponent<TerrainColliderComponent>(id);
+                        b.friction=Number(d.at("friction"));
+                        b.restitution=Number(d.at("restitution"));
+                        ValidatePrimaryScale(t,true);
+                        ValidateColliderSurface(b.friction,b.restitution);
+                    }
                     else if (key == "BoxCollider")
                     {
                         auto& b = registry.AddComponent<BoxColliderComponent>(id);
@@ -565,6 +685,14 @@ namespace CrashOut
                         }
                     }
                     else throw std::runtime_error("Unsupported scene component: " + key);
+                }
+                Require(PrimaryColliderCount(registry,id)<=1,"Only one primary collider per entity");
+                if(const auto* material=registry.GetComponent<MaterialComponent>(id); material && !material->parts.empty())
+                {
+                    const auto* mesh=registry.GetComponent<MeshComponent>(id);
+                    Require(mesh && mesh->model,"Part materials require a model");
+                    for(const auto& [index,slot]:material->parts)
+                        Require(index<mesh->model->GetParts().size(),"Part material index is out of range");
                 }
             }
 
@@ -761,6 +889,9 @@ namespace CrashOut
                 copy.operator() < SpotLightComponent > ();
                 copy.operator() < BoxColliderComponent > ();
                 copy.operator() < StandaloneBoxColliderComponent > ();
+                copy.operator() < SphereColliderComponent > ();
+                copy.operator() < MeshColliderComponent > ();
+                copy.operator() < TerrainColliderComponent > ();
                 copy.operator() < AudioSourceComponent > ();
                 copy.operator() < ScriptComponent > ();
 

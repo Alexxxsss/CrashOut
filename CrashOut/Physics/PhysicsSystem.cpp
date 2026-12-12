@@ -183,6 +183,7 @@ void PhysicsSystem::EnsureBodies(Registry& registry)
         }
     }
 
+    EnsureAdditionalColliders(registry);
     EnsureStandaloneBoxes(registry);
 }
 
@@ -312,11 +313,11 @@ void PhysicsSystem::EnsureStandaloneBoxes(Registry& registry)
                 hierarchyValid = false;
                 break;
             }
-            const auto* body = registry.GetComponent<BoxColliderComponent>(current);
-            if (body && b3Body_IsValid(body->bodyId))
+            const auto body = GetColliderBody(registry,current);
+            if (b3Body_IsValid(body))
             {
                 owner = current;
-                ownerBody = body->bodyId;
+                ownerBody = body;
                 relative = relative * XMMatrixScaling(t->scale.x, t->scale.y, t->scale.z);
                 break;
             }
@@ -476,10 +477,7 @@ void PhysicsSystem::SyncPhysicsToECS(Registry& registry)
 {
     auto* pool = registry.GetPool<BoxColliderComponent>();
 
-    if (!pool)
-        return;
-
-    for (auto& [entity, collider] : pool->data)
+    if (pool) for (auto& [entity, collider] : pool->data)
     {
         if (!b3Body_IsValid(collider.bodyId))
             continue;
@@ -511,6 +509,17 @@ void PhysicsSystem::SyncPhysicsToECS(Registry& registry)
             rotation.v.z,
             rotation.s
         };
+    }
+    for(const auto& [entity,state]:m_AdditionalColliders)
+    {
+        if(state.kind!=ColliderKind::Sphere || !b3Body_IsValid(state.bodyId) ||
+            b3Body_GetType(state.bodyId)!=b3_dynamicBody) continue;
+        auto* transform=registry.GetComponent<TransformComponent>(entity);
+        if(!transform) continue;
+        const auto position=b3Body_GetPosition(state.bodyId);
+        const auto rotation=b3Body_GetRotation(state.bodyId);
+        transform->position={static_cast<float>(position.x),static_cast<float>(position.y),static_cast<float>(position.z)};
+        transform->rotation={rotation.v.x,rotation.v.y,rotation.v.z,rotation.s};
     }
 }
 
@@ -680,41 +689,36 @@ bool PhysicsSystem::SetHorizontalVelocity(
     float x,
     float z)
 {
-    auto* collider =
-        registry.GetComponent<BoxColliderComponent>(entity);
-
-    if (!collider ||
-        !b3Body_IsValid(collider->bodyId))
+    const auto body=GetColliderBody(registry,entity);
+    if (!b3Body_IsValid(body))
     {
         return false;
     }
 
-    if (b3Body_GetType(collider->bodyId) != b3_dynamicBody)
+    if (b3Body_GetType(body) != b3_dynamicBody)
         return false;
 
     b3Vec3 velocity =
-        b3Body_GetLinearVelocity(collider->bodyId);
+        b3Body_GetLinearVelocity(body);
 
     velocity.x = x;
     velocity.z = z;
 
     // Preserve Y velocity so gravity continues working.
-    b3Body_SetAwake(collider->bodyId, true);
-    b3Body_SetLinearVelocity(collider->bodyId, velocity);
+    b3Body_SetAwake(body, true);
+    b3Body_SetLinearVelocity(body, velocity);
 
     return true;
 }
 
 bool PhysicsSystem::SetUprightYaw(Registry& registry, Entity entity, float yawRadians)
 {
-    auto* collider = registry.GetComponent<BoxColliderComponent>(entity);
+    const auto body=GetColliderBody(registry,entity);
+    const auto shape=GetColliderShape(registry,entity);
     auto* transform = registry.GetComponent<TransformComponent>(entity);
-    if (!collider || !transform || collider->isSensor || !std::isfinite(yawRadians) ||
-        !b3Body_IsValid(collider->bodyId) ||
-        b3Body_GetType(collider->bodyId) != b3_dynamicBody)
+    if (!transform || !std::isfinite(yawRadians) || !b3Shape_IsValid(shape) || b3Shape_IsSensor(shape) ||
+        !b3Body_IsValid(body) || b3Body_GetType(body) != b3_dynamicBody)
         return false;
-
-    const auto body = collider->bodyId;
     // Keep gravity and translation active, but prevent impacts from tipping
     // or spinning the player. Yaw is explicitly controlled by mouse input.
     auto locks = b3Body_GetMotionLocks(body);
@@ -745,13 +749,12 @@ bool PhysicsSystem::SetUprightYaw(Registry& registry, Entity entity, float yawRa
 
 bool PhysicsSystem::TryJump(Registry& registry, Entity entity, float upwardSpeed)
 {
-    auto* collider = registry.GetComponent<BoxColliderComponent>(entity);
-    if (!collider || collider->isSensor || !(upwardSpeed > 0.f) ||
-        !std::isfinite(upwardSpeed) || !b3Body_IsValid(collider->bodyId) ||
-        b3Body_GetType(collider->bodyId) != b3_dynamicBody)
+    const auto body=GetColliderBody(registry,entity);
+    const auto shape=GetColliderShape(registry,entity);
+    if (!b3Shape_IsValid(shape) || b3Shape_IsSensor(shape) || !(upwardSpeed > 0.f) ||
+        !std::isfinite(upwardSpeed) || !b3Body_IsValid(body) ||
+        b3Body_GetType(body) != b3_dynamicBody)
         return false;
-
-    const auto body = collider->bodyId;
     auto velocity = b3Body_GetLinearVelocity(body);
     // No repeated jumps while the original contact is still being cleared.
     if (velocity.y > .1f) return false;
@@ -793,20 +796,17 @@ bool PhysicsSystem::SetAngularVelocity(
     Entity entity,
     b3Vec3 velocity)
 {
-    auto* collider =
-        registry.GetComponent<BoxColliderComponent>(entity);
-
-    if (!collider ||
-        !b3Body_IsValid(collider->bodyId))
+    const auto body=GetColliderBody(registry,entity);
+    if (!b3Body_IsValid(body))
     {
         return false;
     }
 
-    if (b3Body_GetType(collider->bodyId) != b3_dynamicBody)
+    if (b3Body_GetType(body) != b3_dynamicBody)
         return false;
 
-    b3Body_SetAwake(collider->bodyId, true);
-    b3Body_SetAngularVelocity(collider->bodyId, velocity);
+    b3Body_SetAwake(body, true);
+    b3Body_SetAngularVelocity(body, velocity);
 
     return true;
 }

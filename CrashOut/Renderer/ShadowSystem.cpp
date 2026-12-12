@@ -265,7 +265,7 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
             if (!mesh.model || !mesh.castShadows)
                 continue;
             const auto* material=registry.GetComponent<MaterialComponent>(entity);
-            if (material && material->material && material->material->IsTransparent()) continue;
+
             const auto* transform = registry.GetComponent<TransformComponent>(entity);
             if (!transform)
                 continue;
@@ -276,7 +276,12 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
 
             context->UpdateSubresource(
                 myDepthObjectBuffer.Get(), 0, nullptr, &object, 0, 0);
-            mesh.model->Render(CrashOut::GetAnimationPose(registry,entity,mesh));
+            const auto* pose=CrashOut::GetAnimationPose(registry,entity,mesh);
+            for(size_t part=0;part<mesh.model->GetParts().size();++part)
+            {
+                const auto* resolved=mesh.model->ResolveMaterial(part,material);
+                if(!resolved || !resolved->IsTransparent()) mesh.model->RenderPart(part,pose);
+            }
         }
 
         for(const auto& item:terrain)

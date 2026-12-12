@@ -3,6 +3,8 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <string>
+#include <vector>
+#include <cstdint>
 
 class Renderer;
 
@@ -19,6 +21,8 @@ public:
         Renderer& aRenderer,
         const std::wstring& aPath, bool linear = false
     );
+
+    void LoadMemory(Renderer& renderer, const std::vector<uint8_t>& bytes, bool linear = false);
 
     void Bind(
         Renderer& aRenderer,

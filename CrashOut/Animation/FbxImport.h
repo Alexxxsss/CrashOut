@@ -1,5 +1,6 @@
 #pragma once
 #include "Renderer/Model.h"
+#include "FbxMaterials.h"
 
 namespace CrashOut
 {
@@ -9,6 +10,8 @@ namespace CrashOut
         std::vector<AnimationClip> clips;
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
+        std::vector<ModelPart> parts;
+        FbxMaterials materials;
         std::vector<SkinBinding> bindings;
         std::vector<std::vector<SkinInfluence>> influences;
     };

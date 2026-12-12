@@ -112,6 +112,7 @@ namespace CrashOut
                 if(data.vertices.size()+mesh.mNumVertices> (std::numeric_limits<uint32_t>::max)())
                     throw std::runtime_error("FBX has too many vertices");
                 const auto base=static_cast<uint32_t>(data.vertices.size());
+                const auto first=data.indices.size();
                 for(unsigned i=0;i<mesh.mNumVertices;++i)
                 {
                     const auto& p=mesh.mVertices[i];
@@ -151,8 +152,17 @@ namespace CrashOut
                     for(unsigned j=0;j<3;++j)
                     {
                         if(face.mIndices[j]>=mesh.mNumVertices) throw std::runtime_error("Invalid FBX index");
+                        if(data.indices.size()==(std::numeric_limits<uint32_t>::max)())
+                            throw std::runtime_error("FBX has too many indices");
                         data.indices.push_back(base+face.mIndices[j]);
                     }
+                }
+                if(data.indices.size()!=first)
+                {
+                    std::string name=nodes[attachment]->mName.C_Str();
+                    if(mesh.mName.length && name!=mesh.mName.C_Str()) name+=" / "+std::string(mesh.mName.C_Str());
+                    data.parts.push_back({name,static_cast<uint32_t>(first),
+                        static_cast<uint32_t>(data.indices.size()-first),mesh.mMaterialIndex});
                 }
             }
             FbxModelData Build()
@@ -172,7 +182,9 @@ namespace CrashOut
     {
         Assimp::Importer importer;
         const auto& scene=Read(importer,file,true);
-        return Builder{scene}.Build();
+        auto data=Builder{scene}.Build();
+        data.materials=ReadFbxMaterials(scene,file);
+        return data;
     }
     std::vector<AnimationClip> LoadFbxAnimations(const std::filesystem::path& file)
     {

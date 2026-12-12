@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <DirectXCollision.h>
 #include <wrl/client.h>
 #include <string>
@@ -9,6 +10,15 @@
 #include "Animation/Animation.h"
 namespace CrashOut { class GpuSkinning; struct SkinMatrix; }
 class Renderer;
+class Material;
+struct MaterialComponent;
+
+struct ModelPart
+{
+    std::string name;
+    uint32_t firstIndex=0, indexCount=0, materialIndex=0;
+    DirectX::XMFLOAT3 center{0,0,0};
+};
 struct ID3D11Buffer;
 struct ID3D11ShaderResourceView;
 struct ID3D11SamplerState;
@@ -67,12 +77,19 @@ public:
 	void Create(const std::string& path);
     void CreateProcedural(const std::vector<Vertex>& vertices,const std::vector<uint32_t>& indices);
 	void Render(const CrashOut::Pose* pose = nullptr);
+    void RenderPart(size_t part, const CrashOut::Pose* pose = nullptr);
+    const std::vector<ModelPart>& GetParts() const { return myParts; }
+    Material* ResolveMaterial(size_t part, const MaterialComponent* component) const;
+    const std::string& GetMaterialName(size_t part) const;
     const CrashOut::Skeleton& GetSkeleton() const { return mySkeleton; }
     const std::vector<CrashOut::AnimationClip>& GetAnimations() const { return myAnimations; }
     bool HasSkeleton() const { return !mySkeleton.nodes.empty(); }
     // Local-space ray; direction must be normalized. Returns nearest triangle hit.
-    bool Raycast(DirectX::FXMVECTOR origin, DirectX::FXMVECTOR direction, float& distance) const;
+    bool Raycast(DirectX::FXMVECTOR origin, DirectX::FXMVECTOR direction, float& distance, size_t* part = nullptr, const CrashOut::Pose* pose = nullptr) const;
     DirectX::BoundingBox GetBounds() const { return myBounds; }
+    // CPU bind-pose geometry shared by picking and static mesh colliders.
+    const std::vector<DirectX::XMFLOAT3>& GetCollisionVertices() const { return myPickPositions; }
+    const std::vector<uint32_t>& GetCollisionIndices() const { return myPickIndices; }
 
 	Model(const Model&) = delete;
 	Model& operator=(const Model&) = delete;
@@ -82,6 +99,10 @@ private:
     void SkinVertices(const CrashOut::Pose& pose, std::vector<Vertex>& output) const;
     std::vector<CrashOut::SkinMatrix> BuildSkinPalette(const CrashOut::Pose& pose) const;
     void ResetSkinning();
+    void RenderRange(uint32_t first, uint32_t count, const CrashOut::Pose* pose);
+    std::vector<ModelPart> myParts;
+    std::vector<std::shared_ptr<Material>> myImportedMaterials;
+    std::vector<std::string> myMaterialNames;
     ID3D11Buffer* GetDrawVertexBuffer(const CrashOut::Pose* pose);
     CrashOut::Skeleton mySkeleton;
     std::vector<CrashOut::AnimationClip> myAnimations;

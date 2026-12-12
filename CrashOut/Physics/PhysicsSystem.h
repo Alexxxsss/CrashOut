@@ -5,10 +5,13 @@
 #include <unordered_map>
 #include <cstdint>
 #include <array>
+#include <memory>
+#include <map>
 
 class Registry;
 struct TransformComponent;
 struct BoxColliderComponent;
+class Model;
 
 enum class CollisionEventType
 {
@@ -47,6 +50,9 @@ public:
     b3Counters GetCounters() const;
     void EnsureBodies(Registry& registry);
     void DestroyStandaloneBoxCollider(Entity entity);
+    void DestroyAdditionalCollider(Entity entity);
+    b3BodyId GetColliderBody(const Registry& registry, Entity entity) const;
+    b3ShapeId GetColliderShape(const Registry& registry, Entity entity) const;
 
     bool SetHorizontalVelocity(
         Registry& registry,
@@ -67,6 +73,25 @@ public:
     );
 
 private:
+    enum class ColliderKind { Sphere, Mesh, Terrain };
+    struct AdditionalColliderState
+    {
+        ColliderKind kind = ColliderKind::Sphere;
+        b3BodyId bodyId = b3_nullBodyId;
+        b3ShapeId shapeId = b3_nullShapeId;
+        std::array<float, 12> key{};
+        std::shared_ptr<Model> model;
+        bool geometryFailed = false; // Cache failed mesh bakes until input changes.
+        uint64_t terrainRevision = 0;
+        std::map<int,uint64_t> terrainVersions;
+        // Box3D borrows these blobs. Destroy the shape/body BEFORE their data.
+        std::unique_ptr<b3MeshData, decltype(&b3DestroyMesh)> mesh{nullptr,b3DestroyMesh};
+        std::unique_ptr<b3HeightFieldData, decltype(&b3DestroyHeightField)> height{nullptr,b3DestroyHeightField};
+    };
+    std::unordered_map<Entity,AdditionalColliderState> m_AdditionalColliders;
+    void EnsureAdditionalColliders(Registry& registry);
+    void EnsureAdditionalCollider(Registry& registry, Entity entity, ColliderKind kind);
+
     struct StandaloneBoxState
     {
         b3BodyId bodyId = b3_nullBodyId;

@@ -37,6 +37,7 @@ namespace CrashOut
             const std::string& texturePath);
 
         void SetMaterialAsset(Entity entity, ResourceManager& resources, const std::string& path);
+        void SetPartMaterialAsset(Entity entity, ResourceManager& resources, size_t part, const std::string& path);
 
         void SetPrimaryCamera(Entity entity); // 0 clears primary camera
         Entity GetPrimaryCamera() const;

@@ -4,6 +4,7 @@
 #include "imgui.h"
 #include "Terrain/TerrainData.h"
 #include <optional>
+#include <utility>
 
 class Camera;
 class EditorDocument;
@@ -14,6 +15,8 @@ class SceneViewControls
 {
 public:
     void DrawToolbar();
+    std::optional<std::pair<Entity,size_t>> PickMaterialTarget(CrashOut::Scene& scene, Camera& camera,
+        ImVec2 min, ImVec2 max, ImVec2 mouse) const;
     void Update(CrashOut::Scene& scene, Camera& camera, EditorDocument& document,
         Entity& selection, ImVec2 min, ImVec2 max, bool hovered);
     void DrawObjectMenus(CrashOut::Scene& scene, EditorDocument& document,

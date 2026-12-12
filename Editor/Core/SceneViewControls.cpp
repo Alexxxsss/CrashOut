@@ -5,6 +5,7 @@
 #include <Scene/Scene.h>
 #include <Renderer/Camera.h>
 #include <Renderer/Model.h>
+#include "Animation/AnimationSystem.h"
 #include <Ecs/TransformSystem.h>
 #include <algorithm>
 #include <cmath>
@@ -73,11 +74,12 @@ namespace
         const float t=std::clamp(((p.x-a.x)*x+(p.y-a.y)*y)/length, 0.f, 1.f);
         return Distance(p, {a.x+x*t,a.y+y*t});
     }
-    Entity Pick(CrashOut::Scene& scene, const Viewport& vp, ImVec2 mouse)
+    Entity Pick(CrashOut::Scene& scene, const Viewport& vp, ImVec2 mouse, size_t* materialPart=nullptr)
     {
         const auto ray = vp.MouseRay(mouse);
         auto& registry = scene.GetRegistry();
         Entity best = 0, marker = 0;
+        if(materialPart) *materialPart=(std::numeric_limits<size_t>::max)();
         float markerDepth = (std::numeric_limits<float>::max)();
         float nearest = (std::numeric_limits<float>::max)();
         for (Entity id : scene.GetEntities())
@@ -94,7 +96,7 @@ namespace
                     auto d=XMVector3TransformNormal(ray.direction,inverse);
                     float l=XMVectorGetX(XMVector3Length(d)),hit=0;
                     if(l>1e-8f && CrashOut::TerrainSystem::Raycast(*terrain,o,XMVectorScale(d,1/l),hit) && hit/l<nearest)
-                    {ImVec2 screen; if(vp.Project(XMVectorMultiplyAdd(ray.direction,XMVectorReplicate(hit/l),ray.origin),screen)){nearest=hit/l;best=id;}}
+                    {ImVec2 screen; if(vp.Project(XMVectorMultiplyAdd(ray.direction,XMVectorReplicate(hit/l),ray.origin),screen)){nearest=hit/l;best=id;if(materialPart) *materialPart=(std::numeric_limits<size_t>::max)();}}
                 }
             }
             auto* mesh = registry.GetComponent<MeshComponent>(id);
@@ -107,7 +109,9 @@ namespace
                 const float length = XMVectorGetX(XMVector3Length(localDirection));
                 if (!(length > 1e-8f) || !std::isfinite(length)) continue;
                 float hit = 0;
-                if (mesh->model->Raycast(localOrigin, XMVectorScale(localDirection,1.f/length),hit))
+                size_t part=0;
+                const auto* pose=materialPart ? CrashOut::GetAnimationPose(registry,id,*mesh) : nullptr;
+                if (mesh->model->Raycast(localOrigin, XMVectorScale(localDirection,1.f/length),hit,&part,pose))
                 {
                     const float distance = hit/length;
                     ImVec2 screen;
@@ -115,10 +119,11 @@ namespace
                         XMVectorReplicate(distance),ray.origin),screen))
                     {
                         nearest=distance; best=id;
+                        if(materialPart) *materialPart=part;
                     }
                 }
             }
-            else if (!terrain) // Non-mesh entities have selectable viewport markers at their pivots.
+            else if (!terrain && !materialPart) // Non-mesh entities have selectable viewport markers at their pivots.
             {
                 ImVec2 screen;
                 if (vp.Project(world.r[3],screen) && Distance(screen,mouse) <= 8.f)
@@ -260,6 +265,18 @@ namespace
         return scene.GetRegistry().HasEntity(entity) &&
             (!document.IsPrefab() || entity!=document.prefabRoot);
     }
+}
+
+std::optional<std::pair<Entity,size_t>> SceneViewControls::PickMaterialTarget(CrashOut::Scene& scene,
+    Camera& camera,ImVec2 min,ImVec2 max,ImVec2 mouse) const
+{
+    if(max.x<=min.x || max.y<=min.y || mouse.x<min.x || mouse.x>=max.x || mouse.y<min.y || mouse.y>=max.y)
+        return std::nullopt;
+    Viewport vp{min,max,camera.GetView(),camera.GetProjection()};
+    size_t part=0;
+    Entity entity=Pick(scene,vp,mouse,&part);
+    if(!entity || part==(std::numeric_limits<size_t>::max)()) return std::nullopt;
+    return std::pair{entity,part};
 }
 
 void SceneViewControls::DrawToolbar()

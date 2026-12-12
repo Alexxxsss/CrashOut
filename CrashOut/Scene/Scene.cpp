@@ -1,6 +1,7 @@
 #include "Scene.h"
 #include "Resources/ResourceManager.h"
 #include "Renderer/Camera.h"
+#include "Renderer/Model.h"
 #include <filesystem>
 #include <stdexcept>
 #include <utility>
@@ -36,11 +37,31 @@ namespace CrashOut
             {
                 myPhysics.DestroyStandaloneBoxCollider(entity);
             });
+        myRegistry.SetOnRemove<SphereColliderComponent>(
+            [this](Entity entity,SphereColliderComponent&) { myPhysics.DestroyAdditionalCollider(entity); });
+        myRegistry.SetOnRemove<MeshColliderComponent>(
+            [this](Entity entity,MeshColliderComponent&) { myPhysics.DestroyAdditionalCollider(entity); });
+        myRegistry.SetOnRemove<TerrainColliderComponent>(
+            [this](Entity entity,TerrainColliderComponent&) { myPhysics.DestroyAdditionalCollider(entity); });
+        myRegistry.SetOnRemove<TerrainComponent>(
+            [this](Entity entity,TerrainComponent&)
+            {
+                if(myRegistry.HasComponent<TerrainColliderComponent>(entity)) myPhysics.DestroyAdditionalCollider(entity);
+            });
+        myRegistry.SetOnRemove<MeshComponent>(
+            [this](Entity entity, MeshComponent&)
+            {
+                if(auto* material=myRegistry.GetComponent<MaterialComponent>(entity)) material->parts.clear();
+                if(myRegistry.HasComponent<MeshColliderComponent>(entity)) myPhysics.DestroyAdditionalCollider(entity);
+            });
         myRegistry.SetOnRemove<TransformComponent>(
             [this](Entity entity, TransformComponent&)
             {
                 myRegistry.RemoveComponent<BoxColliderComponent>(entity);
                 myRegistry.RemoveComponent<StandaloneBoxColliderComponent>(entity);
+                myRegistry.RemoveComponent<SphereColliderComponent>(entity);
+                myRegistry.RemoveComponent<MeshColliderComponent>(entity);
+                myRegistry.RemoveComponent<TerrainColliderComponent>(entity);
             });
     }
 
@@ -112,7 +133,11 @@ namespace CrashOut
         mesh.castShadows = castShadows;
         mesh.model = resources.LoadModel(resources.ResolveAssetPath(std::filesystem::u8path(relative)).string());
         if (auto* old = myRegistry.GetComponent<MeshComponent>(entity))
+        {
+            if(old->assetPath!=relative)
+                if(auto* material=myRegistry.GetComponent<MaterialComponent>(entity)) material->parts.clear();
             *old = std::move(mesh);
+        }
         else myRegistry.AddComponent<MeshComponent>(entity, std::move(mesh));
     }
 
@@ -139,8 +164,29 @@ namespace CrashOut
             material.assetPath=NormalizeAssetPath(path);
             material.material=resources.LoadMaterial(material.assetPath);
         }
-        if (auto* old=myRegistry.GetComponent<MaterialComponent>(entity)) *old=std::move(material);
+        if (auto* old=myRegistry.GetComponent<MaterialComponent>(entity))
+        {
+            material.parts=std::move(old->parts);
+            *old=std::move(material);
+        }
         else myRegistry.AddComponent<MaterialComponent>(entity,std::move(material));
+    }
+
+    void Scene::SetPartMaterialAsset(Entity entity,ResourceManager& resources,size_t part,const std::string& path)
+    {
+        const auto* mesh=myRegistry.GetComponent<MeshComponent>(entity);
+        if(!mesh || !mesh->model || part>=mesh->model->GetParts().size())
+            throw std::runtime_error("Invalid model part");
+        auto* component=myRegistry.GetComponent<MaterialComponent>(entity);
+        if(path.empty())
+        {
+            if(component) component->parts.erase(part);
+            return;
+        }
+        auto relative=NormalizeAssetPath(path);
+        auto material=resources.LoadMaterial(relative); // Validate before modifying the entity.
+        if(!component) component=&myRegistry.AddComponent<MaterialComponent>(entity);
+        component->parts[part]={std::move(relative),std::move(material)};
     }
 
     void Scene::SetPrimaryCamera(Entity entity)
@@ -271,8 +317,7 @@ namespace CrashOut
         if (relationship->parent == parent)
             return true;
 
-        if (parent != 0 &&
-            myRegistry.HasComponent<BoxColliderComponent>(child))
+        if (parent != 0 && PrimaryColliderCount(myRegistry,child)>0)
             return false;
 
         std::unordered_set<Entity> visited;

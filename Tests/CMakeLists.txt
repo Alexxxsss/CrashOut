@@ -88,3 +88,21 @@ target_compile_definitions(CrashOutAssetBrowserTests PRIVATE CRASHOUT_SOURCE_DIR
 target_link_libraries(CrashOutAssetBrowserTests PRIVATE CrashOut ImGui shell32 ole32 windowscodecs uuid)
 add_test(NAME Editor.AssetBrowser COMMAND CrashOutAssetBrowserTests)
 set_tests_properties(Editor.AssetBrowser PROPERTIES TIMEOUT 30)
+
+# CPU FBX import, material sections and embedded texture extraction.
+add_executable(CrashOutFbxMaterialTests FbxMaterialTests.cpp)
+target_compile_definitions(CrashOutFbxMaterialTests PRIVATE CRASHOUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(CrashOutFbxMaterialTests PRIVATE CrashOut)
+add_test(NAME FBX.MaterialsAndExtraction COMMAND CrashOutFbxMaterialTests)
+set_tests_properties(FBX.MaterialsAndExtraction PROPERTIES TIMEOUT 90)
+
+# Native shape geometry tests do not require a Direct3D device.
+add_executable(CrashOutColliderGeometryTests ColliderGeometryTests.cpp)
+target_link_libraries(CrashOutColliderGeometryTests PRIVATE CrashOut)
+add_test(NAME Physics.ColliderGeometry COMMAND CrashOutColliderGeometryTests)
+set_tests_properties(Physics.ColliderGeometry PROPERTIES TIMEOUT 30)
+
+add_executable(CrashOutColliderTests ColliderTests.cpp)
+target_link_libraries(CrashOutColliderTests PRIVATE CrashOut)
+add_test(NAME Physics.AdditionalColliders COMMAND CrashOutColliderTests)
+set_tests_properties(Physics.AdditionalColliders PROPERTIES TIMEOUT 30)

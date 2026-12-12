@@ -3,6 +3,9 @@
 #include "Model.h"
 #include "GpuSkinning.h"
 #include "Renderer.h"
+#include "Material.h"
+#include "Texture.h"
+#include "Ecs/Components.h"
 #include "Animation/FbxImport.h"
 #include "Core/AssetPath.h"
 #include <cctype>
@@ -41,6 +44,8 @@ void Model::CreateProcedural(const std::vector<Vertex>& vertices,const std::vect
     myPickIndices=indices;
     DirectX::BoundingBox::CreateFromPoints(myBounds,myPickPositions.size(),myPickPositions.data(),sizeof(DirectX::XMFLOAT3));
     myVertexBuffer = CreateVertexBuffer(vertices); CreateIndexBuffer(indices);
+    myParts={{"Mesh",0,myIndexCount,0}};
+    myImportedMaterials.clear(); myMaterialNames.clear();
 }
 
 void Model::Create(const std::string& path)
@@ -237,6 +242,8 @@ void Model::Create(const std::string& path)
 
     myVertexBuffer = CreateVertexBuffer(vertices);
     CreateIndexBuffer(indices);
+    myParts={{"Mesh",0,myIndexCount,0}};
+    myImportedMaterials.clear(); myMaterialNames.clear();
 
     myPickPositions.clear();
     myPickPositions.reserve(vertices.size());
@@ -265,10 +272,57 @@ void Model::CreateFbx(const std::string& path)
     SkinVertices(mySkeleton.RestPose(),myBindVertices);
     myVertexBuffer = CreateVertexBuffer(myBindVertices);
     CreateIndexBuffer(data.indices);
+    myParts=std::move(data.parts);
+    myImportedMaterials.clear(); myMaterialNames.clear();
+    // Cache color and linear variants separately within this FBX.
+    std::map<std::pair<int,bool>,std::shared_ptr<Texture>> textures;
+    for(const auto& source:data.materials.materials)
+    {
+        auto material=std::make_shared<Material>();
+        material->Init(myRenderer);
+        material->settings=source.settings;
+        for(size_t i=0;i<source.textures.size();++i)
+        {
+            const int index=source.textures[i];
+            if(index<0) continue;
+            const bool linear=i>=1 && i<=4;
+            auto [it,inserted]=textures.try_emplace({index,linear});
+            if(inserted)
+            {
+                const auto& t=data.materials.textures.at(index);
+                try
+                {
+                    auto texture=std::make_shared<Texture>();
+                    if(!t.bytes.empty()) texture->LoadMemory(*myRenderer,t.bytes,linear);
+                    else if(!t.source.empty()) texture->Load(*myRenderer,t.source.wstring(),linear);
+                    else throw std::runtime_error("Missing referenced texture");
+                    it->second=std::move(texture);
+                }
+                catch(const std::exception& e)
+                {
+                    std::cerr << "[FBX] " << t.name << ": " << e.what() << '\n';
+                }
+            }
+            material->textures[i]=it->second;
+        }
+        myImportedMaterials.push_back(std::move(material));
+        myMaterialNames.push_back(source.name);
+    }
     myPickPositions.clear();
     for(const auto& v:myBindVertices) myPickPositions.emplace_back(v.position.x,v.position.y,v.position.z);
     myPickIndices=std::move(data.indices);
     DirectX::BoundingBox::CreateFromPoints(myBounds,myPickPositions.size(),myPickPositions.data(),sizeof(DirectX::XMFLOAT3));
+    for(auto& part:myParts)
+    {
+        auto low=DirectX::XMLoadFloat3(&myPickPositions[myPickIndices[part.firstIndex]]);
+        auto high=low;
+        for(size_t i=part.firstIndex;i<size_t(part.firstIndex)+part.indexCount;++i)
+        {
+            auto point=DirectX::XMLoadFloat3(&myPickPositions[myPickIndices[i]]);
+            low=DirectX::XMVectorMin(low,point); high=DirectX::XMVectorMax(high,point);
+        }
+        DirectX::XMStoreFloat3(&part.center,DirectX::XMVectorScale(DirectX::XMVectorAdd(low,high),0.5f));
+    }
 
     // Keep bind vertices in their own buffer. A non-animated entity sharing
     // this model must never overwrite another entity's animated output.
@@ -429,9 +483,39 @@ ID3D11Buffer* Model::GetDrawVertexBuffer(const CrashOut::Pose* pose)
     return myGpuSkinning ? myGpuSkinning->GetVertexBuffer() : myCpuSkinnedBuffer.Get();
 }
 
+Material* Model::ResolveMaterial(size_t part,const MaterialComponent* component) const
+{
+    if(component)
+    {
+        auto it=component->parts.find(part);
+        if(it!=component->parts.end() && it->second.material) return it->second.material.get();
+        if(component->material) return component->material.get();
+    }
+    const auto index=myParts.at(part).materialIndex;
+    return index<myImportedMaterials.size()?myImportedMaterials[index].get():nullptr;
+}
+
+const std::string& Model::GetMaterialName(size_t part) const
+{
+    static const std::string fallback="Default";
+    const auto index=myParts.at(part).materialIndex;
+    return index<myMaterialNames.size()?myMaterialNames[index]:fallback;
+}
+
 void Model::Render(const CrashOut::Pose* pose)
 {
-    if (!myVertexBuffer || !myIndexBuffer)
+    RenderRange(0,myIndexCount,pose);
+}
+
+void Model::RenderPart(size_t part,const CrashOut::Pose* pose)
+{
+    const auto& section=myParts.at(part);
+    RenderRange(section.firstIndex,section.indexCount,pose);
+}
+
+void Model::RenderRange(uint32_t first,uint32_t count,const CrashOut::Pose* pose)
+{
+    if (!count || !myVertexBuffer || !myIndexBuffer)
         return;
 
     ID3D11DeviceContext* context = myRenderer->GetContext();
@@ -452,31 +536,43 @@ void Model::Render(const CrashOut::Pose* pose)
         D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST
     );
 
-    context->DrawIndexed(myIndexCount, 0, 0);
+    context->DrawIndexed(count, first, 0);
     if (auto* sample = CrashOut::Profiler::GetFrame())
     {
         ++sample->modelDraws;
         sample->modelVertices += myVertexCount;
-        sample->modelTriangles += myIndexCount / 3;
+        sample->modelTriangles += count / 3;
     }
 }
 
 
-bool Model::Raycast(DirectX::FXMVECTOR origin, DirectX::FXMVECTOR direction, float& distance) const
+bool Model::Raycast(DirectX::FXMVECTOR origin, DirectX::FXMVECTOR direction, float& distance,size_t* part,const CrashOut::Pose* pose) const
 {
     using namespace DirectX;
     float hit = 0.0f;
-    if (myPickIndices.empty() || !myBounds.Intersects(origin, direction, hit)) return false;
+    if(myPickIndices.empty()) return false;
+    const bool animated=pose && !mySourceVertices.empty() && pose->size()==mySkeleton.nodes.size();
+    std::vector<Vertex> deformed;
+    if(animated) SkinVertices(*pose,deformed);
+    else if(!myBounds.Intersects(origin,direction,hit)) return false;
+    auto position=[&](uint32_t index) {
+        if(!animated) return XMLoadFloat3(&myPickPositions[index]);
+        const auto& p=deformed[index].position;
+        return XMVectorSet(p.x,p.y,p.z,1);
+    };
     bool found = false;
+    size_t section=0;
     for (size_t i = 0; i + 2 < myPickIndices.size(); i += 3)
     {
+        while(section+1<myParts.size() && i>=myParts[section+1].firstIndex) ++section;
         if (TriangleTests::Intersects(origin, direction,
-            XMLoadFloat3(&myPickPositions[myPickIndices[i]]),
-            XMLoadFloat3(&myPickPositions[myPickIndices[i + 1]]),
-            XMLoadFloat3(&myPickPositions[myPickIndices[i + 2]]), hit) &&
+            position(myPickIndices[i]),
+            position(myPickIndices[i+1]),
+            position(myPickIndices[i+2]), hit) &&
             (!found || hit < distance))
         {
             distance = hit;
+            if(part) *part=section;
             found = true;
         }
     }

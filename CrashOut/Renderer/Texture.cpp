@@ -45,6 +45,26 @@ void Texture::Load(
         throw std::runtime_error("Material textures must be 2D: "+path.string());
 }
 
+void Texture::LoadMemory(Renderer& renderer,const std::vector<uint8_t>& bytes,bool linear)
+{
+    if(bytes.empty()) throw std::runtime_error("Empty embedded texture");
+    const bool dds=bytes.size()>=4 && bytes[0]=='D' && bytes[1]=='D' && bytes[2]=='S' && bytes[3]==' ';
+    HRESULT hr=dds ? DirectX::CreateDDSTextureFromMemoryEx(
+        renderer.GetDevice(),renderer.GetContext(),bytes.data(),bytes.size(),0,
+        D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE,0,0,
+        linear?DirectX::DDS_LOADER_IGNORE_SRGB:DirectX::DDS_LOADER_DEFAULT,
+        nullptr,myTextureView.ReleaseAndGetAddressOf()) : DirectX::CreateWICTextureFromMemoryEx(
+        renderer.GetDevice(),renderer.GetContext(),bytes.data(),bytes.size(),0,
+        D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE,0,0,
+        linear?DirectX::WIC_LOADER_IGNORE_SRGB:DirectX::WIC_LOADER_DEFAULT,
+        nullptr,myTextureView.ReleaseAndGetAddressOf());
+    DX::Check(hr,"Failed to load embedded FBX texture");
+    D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+    myTextureView->GetDesc(&desc);
+    if(desc.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D)
+        throw std::runtime_error("Embedded FBX material textures must be 2D");
+}
+
 void Texture::Bind(Renderer& aRenderer, UINT aSlot) const
 {
     aRenderer.GetContext()->PSSetShaderResources(

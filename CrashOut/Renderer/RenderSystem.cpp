@@ -50,7 +50,7 @@ void RenderSystem::Render(
     aShadowSystem.BindForLighting();          // PS b2/t1/s1: sun shadows.
 
     auto* context = aDefaultMaterial.GetContext();
-    struct DrawItem { Entity entity; MeshComponent* mesh; Material* material; XMFLOAT4X4 world; float z; };
+    struct DrawItem { Entity entity; MeshComponent* mesh; Material* material; size_t part; XMFLOAT4X4 world; float z; };
     std::vector<DrawItem> opaque, transparent;
     BoundingFrustum frustum;
     BoundingFrustum::CreateFromMatrix(frustum, projection);
@@ -63,20 +63,28 @@ void RenderSystem::Render(
             continue;
         }
         auto* component = aRegistry.GetComponent<MaterialComponent>(entity);
-        Material* material = component && component->material ? component->material.get() : &aDefaultMaterial;
+        bool custom=false;
+        for(size_t part=0;part<mesh.model->GetParts().size();++part)
+            if(auto* material=mesh.model->ResolveMaterial(part,component); material && material->customShader) custom=true;
         XMMATRIX world = CrashOut::TransformSystem::GetWorldMatrix(aRegistry, entity);
         // Bind-pose bounds cannot safely reject animated vertices or a custom
         // vertex shader that displaces them. Keep those meshes on the old path.
         // This is the camera pass only: off-screen shadow casters still render.
-        if (!mesh.model->HasSkeleton() && !material->customShader &&
+        if (!mesh.model->HasSkeleton() && !custom &&
             !CrashOut::IsStaticMeshVisible(frustum, mesh.model->GetBounds(), world * view))
         {
             ++culled;
             continue;
         }
-        DrawItem item{entity, &mesh, material, {}, XMVectorGetZ(XMVector3TransformCoord(world.r[3],view))};
-        XMStoreFloat4x4(&item.world,world);
-        (material->IsTransparent() ? transparent : opaque).push_back(item);
+        for(size_t part=0;part<mesh.model->GetParts().size();++part)
+        {
+            auto* material=mesh.model->ResolveMaterial(part,component);
+            if(!material) material=&aDefaultMaterial;
+            const auto center=XMLoadFloat3(&mesh.model->GetParts()[part].center);
+            DrawItem item{entity,&mesh,material,part,{},XMVectorGetZ(XMVector3TransformCoord(center,world*view))};
+            XMStoreFloat4x4(&item.world,world);
+            (material->IsTransparent() ? transparent : opaque).push_back(item);
+        }
     }
     if (auto* sample = CrashOut::Profiler::GetFrame())
     {
@@ -103,7 +111,7 @@ void RenderSystem::Render(
             item.material->Use(eye);
             boundMaterial = item.material;
         }
-        item.mesh->model->Render(CrashOut::GetAnimationPose(aRegistry,item.entity,*item.mesh));
+        item.mesh->model->RenderPart(item.part,CrashOut::GetAnimationPose(aRegistry,item.entity,*item.mesh));
     };
     // Save incoming state. Opaque geometry uses the ordinary depth-write state.
     Microsoft::WRL::ComPtr<ID3D11BlendState> oldBlend;

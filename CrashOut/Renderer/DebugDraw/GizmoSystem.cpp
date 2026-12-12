@@ -4,6 +4,9 @@
 #include <cmath>
 #include "../Renderer.h"
 #include "../Camera.h"
+#include "../Model.h"
+#include "Physics/ColliderGeometry.h"
+#include <algorithm>
 
 #include "../../Ecs/Registry.h"
 #include "../../Ecs/Components.h"
@@ -56,7 +59,10 @@ void GizmoSystem::RenderColliders(
     auto* pool = registry.GetPool<BoxColliderComponent>();
 
     auto* standalone = registry.GetPool<StandaloneBoxColliderComponent>();
-    if (!pool && !standalone)
+    auto* spheres=registry.GetPool<SphereColliderComponent>();
+    auto* meshes=registry.GetPool<MeshColliderComponent>();
+    auto* terrains=registry.GetPool<TerrainColliderComponent>();
+    if (!pool && !standalone && !spheres && !meshes && !terrains)
         return;
 
     auto* context = myRenderer->GetContext();
@@ -155,6 +161,57 @@ void GizmoSystem::RenderColliders(
         for (int i = 0; i < 8; ++i)
             for (int bit = 1; bit <= 4; bit <<= 1)
                 if (!(i & bit)) myBatch->DrawLine(vertices[i], vertices[i | bit]);
+    }
+
+    if(spheres) for(const auto& [entity,c]:spheres->data)
+    {
+        const auto* t=registry.GetComponent<TransformComponent>(entity);
+        if(!t) continue;
+        BoundingSphere sphere;
+        sphere.Radius=CrashOut::ColliderGeometry::SphereRadius(c.radius,t->scale);
+        if(!std::isfinite(sphere.Radius) || sphere.Radius<=0) continue;
+        XMStoreFloat3(&sphere.Center,XMVector3TransformCoord(XMLoadFloat3(&c.localOffset),t->GetLocalMatrix()));
+        Draw(myBatch.get(),sphere,c.isSensor?Colors::Yellow:(c.isStatic?Colors::Cyan:Colors::Lime));
+    }
+    if(meshes) for(const auto& [entity,c]:meshes->data)
+    {
+        const auto* t=registry.GetComponent<TransformComponent>(entity);
+        const auto* mesh=registry.GetComponent<MeshComponent>(entity);
+        if(!t || !mesh || !mesh->model) continue;
+        const auto bounds=mesh->model->GetBounds();
+        BoundingOrientedBox box;
+        XMStoreFloat3(&box.Center,XMVector3TransformCoord(XMLoadFloat3(&bounds.Center),t->GetLocalMatrix()));
+        box.Extents={(std::max)(.01f,std::abs(bounds.Extents.x*t->scale.x)),
+            (std::max)(.01f,std::abs(bounds.Extents.y*t->scale.y)),
+            (std::max)(.01f,std::abs(bounds.Extents.z*t->scale.z))};
+        const auto q=XMLoadFloat4(&t->rotation);
+        if(XMVectorGetX(XMVector4LengthSq(q))<1e-8f) continue;
+        XMStoreFloat4(&box.Orientation,XMQuaternionNormalize(q));
+        // Low is this exact box, higher details show a cheap bounds preview.
+        Draw(myBatch.get(),box,Colors::Cyan);
+    }
+    if(terrains) for(const auto& [entity,c]:terrains->data)
+    {
+        const auto* t=registry.GetComponent<TransformComponent>(entity);
+        const auto* terrain=registry.GetComponent<TerrainComponent>(entity);
+        if(!t || !terrain || t->scale.x<=0 || t->scale.y<=0 || t->scale.z<=0) continue;
+        const auto world=t->GetLocalMatrix();
+        auto vertex=[&](int x,int z) {
+            VertexPositionColor result;
+            XMStoreFloat3(&result.position,XMVector3TransformCoord(
+                XMVectorSet(x*terrain->cellSize,terrain->Get(x,z).height+.015f,z*terrain->cellSize,1),world));
+            XMStoreFloat4(&result.color,Colors::Cyan);
+            return result;
+        };
+        // Bounded-cost visual preview: draw every eighth heightfield grid line.
+        constexpr int step=8;
+        for(int z=0;z<=terrain->Depth();z+=step)
+            for(int x=0;x<=terrain->Width();x+=step)
+            {
+                auto p=vertex(x,z);
+                if(x<terrain->Width()) myBatch->DrawLine(p,vertex((std::min)(x+step,terrain->Width()),z));
+                if(z<terrain->Depth()) myBatch->DrawLine(p,vertex(x,(std::min)(z+step,terrain->Depth())));
+            }
     }
 
     myBatch->End();

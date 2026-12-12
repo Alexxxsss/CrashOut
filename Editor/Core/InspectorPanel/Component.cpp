@@ -110,7 +110,8 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
 		wasPrimary = component->primary;
 	}
 
-	auto result = PropertyDrawer::Draw(*component);
+    PropertyDrawer::DrawResult result;
+    if constexpr (!std::is_same_v<T,MaterialComponent>) result=PropertyDrawer::Draw(*component);
 	try
 	{
         if constexpr (std::is_same_v<T, MeshComponent>)
@@ -136,12 +137,14 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
             }
             if (component->model && ImGui::SmallButton("Clear Model"))
             {
-                component->assetPath.clear(); component->model.reset(); result.changed=result.finished=true;
+                component->assetPath.clear(); component->model.reset();
+                if(auto* material=scene.GetRegistry().GetComponent<MaterialComponent>(entity)) material->parts.clear();
+                result.changed=result.finished=true;
             }
         }
         if constexpr (std::is_same_v<T, MaterialComponent>)
         {
-            ImGui::TextUnformatted("Material Asset");
+            ImGui::TextUnformatted("Whole-model Material (fallback)");
             auto label=component->assetPath.empty() ?
                 (component->texturePath.empty() ? std::string("Select / drop material...") : "Legacy: "+component->texturePath) : component->assetPath;
             std::optional<std::string> path;
@@ -153,6 +156,33 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
             {
                 scene.SetMaterialAsset(entity,inspector.GetResources(),*path);
                 result.changed=result.finished=true;
+            }
+            const auto* mesh=scene.GetRegistry().GetComponent<MeshComponent>(entity);
+            if(mesh && mesh->model)
+            {
+                const auto& parts=mesh->model->GetParts();
+                ImGui::SeparatorText("Mesh Part Materials");
+                ImGui::TextWrapped("Each part uses its FBX material unless overridden here or by the whole-model material. Drop a material onto a part in the Scene view to override it.");
+                for(size_t i=0;i<parts.size();++i)
+                {
+                    auto found=component->parts.find(i);
+                    const std::string current=found==component->parts.end()?"":found->second.assetPath;
+                    const std::string title=std::to_string(i+1)+": "+parts[i].name;
+                    const auto label=current.empty() ? (component->material ? "Use whole-model material" : "Imported: "+mesh->model->GetMaterialName(i)) : current;
+                    std::optional<std::string> partPath;
+                    ImGui::PushID(static_cast<int>(i));
+                    ImGui::TextWrapped("%s",title.c_str());
+                    const bool browse=ImGui::Button((label+"###PartMaterial").c_str(),ImVec2(-1,0));
+                    if(auto dropped=AcceptAsset({L".material"})) partPath=dropped;
+                    if(!current.empty() && ImGui::SmallButton("Reset part")) partPath=std::string{};
+                    ImGui::PopID();
+                    if(browse) partPath=OpenFileDialog(AssetKind::Material,current);
+                    if(partPath)
+                    {
+                        scene.SetPartMaterialAsset(entity,inspector.GetResources(),i,*partPath);
+                        result.changed=result.finished=true;
+                    }
+                }
             }
             ImGui::TextDisabled("Select the material in Assets to edit shared parameters.");
         }
@@ -459,6 +489,68 @@ static void DrawPostProcess(Entity entity, CrashOut::Scene& scene, Inspector& in
     if (DrawPostProcessSettings(*p)) inspector.SaveInspector(scene);
 }
 
+template<typename T>
+static void DrawNewCollider(Entity entity,CrashOut::Scene& scene,Inspector& inspector)
+{
+    auto& registry=scene.GetRegistry();
+    auto* c=registry.GetComponent<T>(entity);
+    if(!c) return;
+    bool changed=false;
+    auto field=[&](const char* label,auto& value,float low=0.f,float high=0.f)
+    {
+        const auto result=PropertyDrawer::DrawField(label,value,low,high);
+        changed |= result.finished;
+    };
+    if constexpr(std::is_same_v<T,SphereColliderComponent>)
+    {
+        field("Radius",c->radius,.001f,10000.f);
+        field("Local Offset",c->localOffset);
+        field("Static",c->isStatic);
+        if(!c->isStatic) field("Density",c->density,.001f,10000.f);
+        field("Trigger / Sensor",c->isSensor);
+        ImGui::TextWrapped("A native sphere uses the largest absolute scale axis for its radius. Dynamic spheres roll and fall under gravity.");
+    }
+    else if constexpr(std::is_same_v<T,MeshColliderComponent>)
+    {
+        int detail=static_cast<int>(c->detail);
+        if(ImGui::Combo("Detail Level",&detail,"Low (Bounding Box)\0Medium (Convex Hull)\0High (Triangle Mesh)\0"))
+        {
+            c->detail=static_cast<MeshColliderDetail>(detail);
+            changed=true;
+        }
+        const auto* mesh=registry.GetComponent<MeshComponent>(entity);
+        if(!mesh || !mesh->model)
+            ImGui::TextDisabled("Assign a model in the Mesh component to enable collision.");
+        else
+        {
+            ImGui::Text("Source triangles: %zu",mesh->model->GetCollisionIndices().size()/3);
+            switch(c->detail)
+            {
+            case MeshColliderDetail::Low:
+                ImGui::TextWrapped("Fastest: one simple box around the entire model, regardless of polygon count.");
+                break;
+            case MeshColliderDetail::Medium:
+                ImGui::TextWrapped("One simplified convex hull with at most 26 support points. Concavities are filled; flat models use a thin box.");
+                break;
+            case MeshColliderDetail::High:
+                ImGui::TextWrapped("Native triangle mesh with spatial acceleration. Best for detailed static level geometry.");
+                break;
+            }
+        }
+        ImGui::TextWrapped("Static collision uses the model's bind pose; animated deformation is not simulated. Scene gizmo shows the bounding box preview.");
+    }
+    else
+    {
+        const auto* terrain=registry.GetComponent<TerrainComponent>(entity);
+        if(!terrain) ImGui::TextDisabled("Add a Terrain component to enable collision.");
+        else ImGui::Text("Heightfield: %d x %d samples",terrain->Width()+1,terrain->Depth()+1);
+        ImGui::TextWrapped("Static native heightfield follows terrain edits. Collision covers the whole terrain independently of visual LOD and streaming. Scale must be positive.");
+    }
+    field("Friction",c->friction,0.f,10.f);
+    field("Restitution",c->restitution,0.f,1.f);
+    if(changed) inspector.SaveInspector(scene);
+}
+
 static const std::unordered_map<std::type_index, DrawFunction> componentDrawers =
 {
 	{ typeid(NameComponent), DrawAutoComponent<NameComponent> },
@@ -479,6 +571,9 @@ static const std::unordered_map<std::type_index, DrawFunction> componentDrawers 
 	{ typeid(BoxColliderComponent), DrawAutoComponent<BoxColliderComponent> },
 
 	{ typeid(StandaloneBoxColliderComponent), DrawAutoComponent<StandaloneBoxColliderComponent> },
+    { typeid(SphereColliderComponent), DrawNewCollider<SphereColliderComponent> },
+    { typeid(MeshColliderComponent), DrawNewCollider<MeshColliderComponent> },
+    { typeid(TerrainColliderComponent), DrawNewCollider<TerrainColliderComponent> },
 
 	{ typeid(PointLightComponent), DrawAutoComponent<PointLightComponent> },
 
@@ -503,6 +598,9 @@ Component::Component(std::type_index type) : myComponentType(type), myComponentN
     else if (type == typeid(PostProcessComponent)) myComponentName = "Post Processing";
     else if (type == typeid(BoxColliderComponent)) myComponentName = "Box Collider (Physics)";
     else if (type == typeid(StandaloneBoxColliderComponent)) myComponentName = "Box Collider (No Physics)";
+    else if (type == typeid(SphereColliderComponent)) myComponentName = "Sphere Collider";
+    else if (type == typeid(MeshColliderComponent)) myComponentName = "Mesh Collider";
+    else if (type == typeid(TerrainColliderComponent)) myComponentName = "Terrain Collider";
     else if (type == typeid(PointLightComponent)) myComponentName = "Point Light";
     else if (type == typeid(DirectionalLightComponent)) myComponentName = "Directional Light";
     else if (type == typeid(SpotLightComponent)) myComponentName = "Spot Light";
