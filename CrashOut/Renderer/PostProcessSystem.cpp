@@ -11,10 +11,10 @@ namespace
     // Match PostProcess.hlsl; matrices are explicitly row-major.
     struct Constants
     {
-        XMFLOAT4X4 inverseVP, previousVP, view;
-        XMFLOAT4 eye, size, grade, bloomAO, volumeLens, lensFinish, temporal, direction;
+        XMFLOAT4X4 inverseView, previousVP;
+        XMFLOAT4 eye, size, grade, bloomAO, volumeLens, lensFinish, temporal, direction, projection;
     };
-    static_assert(sizeof(Constants) == 320);
+    static_assert(sizeof(Constants) == 272);
 
     ComPtr<ID3DBlob> Compile(const char* entry, const char* target)
     {
@@ -24,7 +24,7 @@ namespace
             entry, target, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
             0, code.GetAddressOf(), errors.GetAddressOf());
         if (FAILED(hr) && errors)
-            throw std::runtime_error(std::string("Post FX: ") + static_cast<const char*>(errors->GetBufferPointer()));
+            throw std::runtime_error(std::string("Post FX: ") + std::string(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize()));
         DX::Check(hr, "Cannot compile post FX");
         return code;
     }
@@ -126,15 +126,39 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
     CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::PostProcess);
     auto* ctx = renderer.GetContext();
     const auto p = camera.GetPostProcess()->Effective();
-    auto vp = camera.GetView() * camera.GetProjection();
+    const auto projection = camera.GetProjection();
+    const auto vp = camera.GetView() * projection;
+    const auto cameraWorld = XMMatrixInverse(nullptr, camera.GetView());
+    XMFLOAT3 eye, forward, up;
+    XMStoreFloat3(&eye, cameraWorld.r[3]);
+    XMStoreFloat3(&forward, cameraWorld.r[2]);
+    XMStoreFloat3(&up, cameraWorld.r[1]);
+    // Do not smear teleports, large rotations or projection changes across
+    // the screen. Keep exposure adaptation independent of motion history.
+    XMFLOAT4X4 projectionMatrix;
+    XMStoreFloat4x4(&projectionMatrix, projection);
+    const XMFLOAT4 projectionParams{projectionMatrix._11, projectionMatrix._22,
+        projectionMatrix._33, projectionMatrix._43};
+    if (myHistory)
+    {
+        const auto displacement = XMVectorSubtract(XMLoadFloat3(&eye), XMLoadFloat3(&myPreviousEye));
+        const float distanceSquared = XMVectorGetX(XMVector3LengthSq(displacement));
+        const float alignment = (std::min)(
+            XMVectorGetX(XMVector3Dot(XMLoadFloat3(&forward), XMLoadFloat3(&myPreviousForward))),
+            XMVectorGetX(XMVector3Dot(XMLoadFloat3(&up), XMLoadFloat3(&myPreviousUp))));
+        if (distanceSquared > 100.f || alignment < .7071068f ||
+            std::abs(projectionParams.x - myPreviousProjection.x) > .0001f ||
+            std::abs(projectionParams.y - myPreviousProjection.y) > .0001f ||
+            std::abs(projectionParams.z - myPreviousProjection.z) > .000001f ||
+            std::abs(projectionParams.w - myPreviousProjection.w) > .000001f)
+            myHistory = false;
+    }
     Constants c{};
-    XMStoreFloat4x4(&c.inverseVP, XMMatrixInverse(nullptr, vp));
+    XMStoreFloat4x4(&c.inverseView, cameraWorld);
     XMStoreFloat4x4(&c.previousVP, vp);
     if (myHistory) c.previousVP = myPreviousVP;
-    XMStoreFloat4x4(&c.view, camera.GetView());
-    XMFLOAT3 eye;
-    XMStoreFloat3(&eye, XMMatrixInverse(nullptr, camera.GetView()).r[3]);
-    c.eye = { eye.x, eye.y, eye.z, XMVectorGetY(camera.GetProjection().r[1]) };
+    c.eye = { eye.x, eye.y, eye.z, 0 };
+    c.projection = projectionParams;
     c.size = { 1.f/myWidth, 1.f/myHeight, static_cast<float>(myWidth), static_cast<float>(myHeight) };
     c.grade = { std::exp2(p.exposure), p.contrast, p.saturation, p.temperature };
     c.bloomAO = { p.bloom, p.bloomThreshold, p.ambientOcclusion, p.aoRadius };
@@ -145,6 +169,14 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
     // direction.xy = bloom blur offset; direction.z = explicit grading flag.
     c.direction.z = p.colorGradingEnabled ? 1.f : 0.f;
     // Only the post slots are touched; lighting/shadow constants and map remain bound.
+    ComPtr<ID3D11VertexShader> oldVS;
+    ComPtr<ID3D11PixelShader> oldPS;
+    ComPtr<ID3D11InputLayout> oldLayout;
+    D3D11_PRIMITIVE_TOPOLOGY oldTopology{};
+    ctx->VSGetShader(oldVS.GetAddressOf(), nullptr, nullptr);
+    ctx->PSGetShader(oldPS.GetAddressOf(), nullptr, nullptr);
+    ctx->IAGetInputLayout(oldLayout.GetAddressOf());
+    ctx->IAGetPrimitiveTopology(&oldTopology);
     ComPtr<ID3D11RasterizerState> oldRaster;
     ComPtr<ID3D11DepthStencilState> oldDepth;
     ComPtr<ID3D11BlendState> oldBlend;
@@ -166,6 +198,7 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
     ctx->PSSetConstantBuffers(4, 1, myConstants.GetAddressOf());
     ID3D11SamplerState* samplers[] = {myLinear.Get(), myPoint.Get()};
     ctx->PSSetSamplers(2, 2, samplers);
+    ctx->UpdateSubresource(myConstants.Get(), 0, nullptr, &c, 0, 0);
     auto draw = [&](ID3D11RenderTargetView* target, UINT w, UINT h, ID3D11PixelShader* ps,
         ID3D11ShaderResourceView* input, ID3D11ShaderResourceView* depth = nullptr,
         ID3D11ShaderResourceView* bloom = nullptr, ID3D11ShaderResourceView* exposure = nullptr,
@@ -176,7 +209,6 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
         D3D11_VIEWPORT viewport{0,0,static_cast<float>(w),static_cast<float>(h),0,1};
         ctx->RSSetViewports(1, &viewport);
         ctx->PSSetShaderResources(8, 5, views);
-        ctx->UpdateSubresource(myConstants.Get(), 0, nullptr, &c, 0, 0);
         ctx->PSSetShader(ps, nullptr, 0);
         ctx->Draw(3, 0);
         ID3D11ShaderResourceView* empty[5]{};
@@ -196,12 +228,14 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
         auto& a = myBloom[0]; auto& b = myBloom[1];
         draw(a.rtv.Get(),a.width,a.height,myExtract.Get(),myScene.GetSRV(),nullptr,nullptr,exposure);
         c.direction.x = 1.f/a.width; c.direction.y = 0;
+        ctx->UpdateSubresource(myConstants.Get(), 0, nullptr, &c, 0, 0);
         draw(b.rtv.Get(),b.width,b.height,myBlur.Get(),a.srv.Get());
         c.direction.x = 0; c.direction.y = 1.f/a.height;
+        ctx->UpdateSubresource(myConstants.Get(), 0, nullptr, &c, 0, 0);
         draw(a.rtv.Get(),a.width,a.height,myBlur.Get(),b.srv.Get());
     }
     if (p.volumetricLight > 0)
-        draw(myVolume.rtv.Get(),myVolume.width,myVolume.height,myVolumePS.Get(),myScene.GetSRV(),myScene.GetDepthSRV());
+        draw(myVolume.rtv.Get(),myVolume.width,myVolume.height,myVolumePS.Get(),nullptr,myScene.GetDepthSRV());
     const bool finish = p.NeedsFinalFilter();
     if (p.NeedsComposite())
     {
@@ -218,9 +252,17 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
     ID3D11SamplerState* restoreSamplers[] = {oldLinear.Get(), oldPoint.Get()};
     ctx->PSSetSamplers(2, 2, restoreSamplers);
     ctx->OMSetRenderTargets(1, &output, myScene.GetDSV());
+    ctx->IASetInputLayout(oldLayout.Get());
+    ctx->IASetPrimitiveTopology(oldTopology);
+    ctx->VSSetShader(oldVS.Get(), nullptr, 0);
+    ctx->PSSetShader(oldPS.Get(), nullptr, 0);
     ctx->RSSetState(oldRaster.Get());
     ctx->OMSetDepthStencilState(oldDepth.Get(), stencil);
     ctx->OMSetBlendState(oldBlend.Get(), factors, mask);
     XMStoreFloat4x4(&myPreviousVP, vp);
+    myPreviousEye = eye;
+    myPreviousForward = forward;
+    myPreviousUp = up;
+    myPreviousProjection = projectionParams;
     myHistory = true;
 }

@@ -22,14 +22,22 @@ int main()
                 code.GetAddressOf(), errors.GetAddressOf());
             if (errors) std::cerr << static_cast<const char*>(errors->GetBufferPointer()) << '\n';
             CHECK(SUCCEEDED(hr));
-            if (std::string(entry) == "BlurBloom")
+            if (std::string(entry) == "Composite")
             {
                 ComPtr<ID3D11ShaderReflection> reflection;
                 CHECK(SUCCEEDED(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(),
                     IID_ID3D11ShaderReflection, reinterpret_cast<void**>(reflection.GetAddressOf()))));
                 D3D11_SHADER_BUFFER_DESC desc{};
                 CHECK(SUCCEEDED(reflection->GetConstantBufferByName("PostBuffer")->GetDesc(&desc)));
-                CHECK(desc.Size == 320);
+                CHECK(desc.Size == 272);
+                auto* buffer = reflection->GetConstantBufferByName("PostBuffer");
+                D3D11_SHADER_VARIABLE_DESC variable{};
+                CHECK(SUCCEEDED(buffer->GetVariableByName("inverseView")->GetDesc(&variable)));
+                CHECK(variable.StartOffset == 0 && variable.Size == 64);
+                CHECK(SUCCEEDED(buffer->GetVariableByName("previousVP")->GetDesc(&variable)));
+                CHECK(variable.StartOffset == 64 && variable.Size == 64);
+                CHECK(SUCCEEDED(buffer->GetVariableByName("projection")->GetDesc(&variable)));
+                CHECK(variable.StartOffset == 256 && variable.Size == 16);
             }
         }
         return 0;

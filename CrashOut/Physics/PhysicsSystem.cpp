@@ -705,6 +705,89 @@ bool PhysicsSystem::SetHorizontalVelocity(
     return true;
 }
 
+bool PhysicsSystem::SetUprightYaw(Registry& registry, Entity entity, float yawRadians)
+{
+    auto* collider = registry.GetComponent<BoxColliderComponent>(entity);
+    auto* transform = registry.GetComponent<TransformComponent>(entity);
+    if (!collider || !transform || collider->isSensor || !std::isfinite(yawRadians) ||
+        !b3Body_IsValid(collider->bodyId) ||
+        b3Body_GetType(collider->bodyId) != b3_dynamicBody)
+        return false;
+
+    const auto body = collider->bodyId;
+    // Keep gravity and translation active, but prevent impacts from tipping
+    // or spinning the player. Yaw is explicitly controlled by mouse input.
+    auto locks = b3Body_GetMotionLocks(body);
+    if (!locks.angularX || !locks.angularY || !locks.angularZ)
+    {
+        locks.angularX = locks.angularY = locks.angularZ = true;
+        b3Body_SetMotionLocks(body, locks);
+    }
+
+    const float halfYaw = yawRadians * .5f;
+    const b3Quat rotation{{0.f, std::sin(halfYaw), 0.f}, std::cos(halfYaw)};
+    const auto current = b3Body_GetRotation(body);
+    constexpr float epsilon = .000001f;
+    if (std::abs(current.v.x - rotation.v.x) > epsilon ||
+        std::abs(current.v.y - rotation.v.y) > epsilon ||
+        std::abs(current.v.z - rotation.v.z) > epsilon ||
+        std::abs(current.s - rotation.s) > epsilon)
+    {
+        // Preserve the physics body's position and velocity. Update its
+        // actual rotation, not just the ECS copy that physics overwrites.
+        b3Body_SetAwake(body, true);
+        b3Body_SetTransform(body, b3Body_GetPosition(body), rotation);
+    }
+    const auto actual = b3Body_GetRotation(body);
+    transform->rotation = {actual.v.x, actual.v.y, actual.v.z, actual.s};
+    return true;
+}
+
+bool PhysicsSystem::TryJump(Registry& registry, Entity entity, float upwardSpeed)
+{
+    auto* collider = registry.GetComponent<BoxColliderComponent>(entity);
+    if (!collider || collider->isSensor || !(upwardSpeed > 0.f) ||
+        !std::isfinite(upwardSpeed) || !b3Body_IsValid(collider->bodyId) ||
+        b3Body_GetType(collider->bodyId) != b3_dynamicBody)
+        return false;
+
+    const auto body = collider->bodyId;
+    auto velocity = b3Body_GetLinearVelocity(body);
+    // No repeated jumps while the original contact is still being cleared.
+    if (velocity.y > .1f) return false;
+
+    const int capacity = b3Body_GetContactCapacity(body);
+    if (capacity <= 0) return false;
+    std::vector<b3ContactData> contacts(capacity);
+    const int count = b3Body_GetContactData(body, contacts.data(), capacity);
+    for (int i = 0; i < count; ++i)
+    {
+        const auto& contact = contacts[i];
+        if (!b3Shape_IsValid(contact.shapeIdA) || !b3Shape_IsValid(contact.shapeIdB) ||
+            b3Shape_IsSensor(contact.shapeIdA) || b3Shape_IsSensor(contact.shapeIdB))
+            continue;
+
+        // Box3D's manifold normal points from shape A toward shape B.
+        // A ground contact must point upward toward the player, not toward a wall.
+        const bool playerIsA = B3_ID_EQUALS(b3Shape_GetBody(contact.shapeIdA), body);
+        for (int m = 0; m < contact.manifoldCount; ++m)
+        {
+            const auto& manifold = contact.manifolds[m];
+            const float supportY = playerIsA ? -manifold.normal.y : manifold.normal.y;
+            if (supportY < .65f) continue;
+            for (int j = 0; j < manifold.pointCount; ++j)
+            {
+                if (manifold.points[j].separation > .03f) continue;
+                velocity.y = upwardSpeed; // keep horizontal momentum
+                b3Body_SetAwake(body, true);
+                b3Body_SetLinearVelocity(body, velocity);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool PhysicsSystem::SetAngularVelocity(
     Registry& registry,
     Entity entity,

@@ -1,0 +1,12 @@
+{
+  "colors": {
+    "assets:Animations": 5,
+    "assets:Materials": 4,
+    "assets:Models": 9,
+    "assets:Skyboxes": 6,
+    "assets:Terrain": 8,
+    "assets:Textures": 3,
+    "scripts:.": 7
+  },
+  "version": 1
+}

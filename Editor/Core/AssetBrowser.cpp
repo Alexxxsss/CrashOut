@@ -5,6 +5,9 @@
 #include "Renderer/MaterialAsset.h"
 #include "Scripting/ScriptSource.h"
 #include <fstream>
+#include <External/nlohmann/json.hpp>
+#include <array>
+#include <system_error>
 #include <stdexcept>
 #include <algorithm>
 #include <vector>
@@ -19,6 +22,20 @@
 namespace fs = std::filesystem;
 namespace
 {
+    struct FolderColorChoice { const char* name; ImU32 color; };
+    constexpr std::array<FolderColorChoice,10> FolderPalette{{
+        {"Gold (Default)", IM_COL32(245,179,90,255)},
+        {"Orange", IM_COL32(244,129,69,255)},
+        {"Red", IM_COL32(225,91,97,255)},
+        {"Pink", IM_COL32(231,127,178,255)},
+        {"Purple", IM_COL32(177,133,236,255)},
+        {"Blue", IM_COL32(96,156,244,255)},
+        {"Cyan", IM_COL32(73,199,221,255)},
+        {"Green", IM_COL32(88,190,135,255)},
+        {"Lime", IM_COL32(169,207,91,255)},
+        {"Gray", IM_COL32(157,171,184,255)}
+    }};
+
     std::string Utf8(const fs::path& path)
     {
         const auto text = path.generic_u8string();
@@ -102,7 +119,107 @@ namespace
 
 AssetBrowser::AssetBrowser() : AssetBrowser(EditorProjectRoot()) {}
 
-AssetBrowser::AssetBrowser(fs::path root) : projectRoot(std::move(root)) {}
+AssetBrowser::AssetBrowser(fs::path root) : projectRoot(std::move(root))
+{
+    LoadFolderColors();
+}
+
+std::string AssetBrowser::FolderColorKey(const fs::path& path) const
+{
+    // Relative keys survive moving the project and distinguish the virtual
+    // Scripts tree from physical folders inside Assets.
+    const auto scripts=ScriptSource::Directory(projectRoot);
+    if(ContainsPath(scripts,path))
+        return "scripts:"+Utf8(path.lexically_relative(scripts));
+    return "assets:"+Utf8(path.lexically_relative(projectRoot/"Assets"));
+}
+
+void AssetBrowser::LoadFolderColors()
+{
+    try
+    {
+        const auto file=projectRoot/"EditorFolderColors.json";
+        if(!fs::exists(file)) return;
+        std::ifstream input(file);
+        if(!input) throw std::runtime_error("Cannot open folder colors.");
+        const auto data=nlohmann::json::parse(input);
+        if(!data.is_object() || data.value("version",0)!=1 ||
+            !data.contains("colors") || !data["colors"].is_object())
+            throw std::runtime_error("Unsupported folder colors format.");
+        for(const auto& [key,value]:data["colors"].items())
+        {
+            if(!value.is_number_integer()) continue;
+            const auto index=value.get<int>();
+            if(index>0 && index<static_cast<int>(FolderPalette.size()))
+                folderColors[key]=index;
+        }
+    }
+    catch(const std::exception& e)
+    {
+        folderColors.clear();
+        status=std::string("Folder colors: ")+e.what();
+    }
+}
+
+void AssetBrowser::SaveFolderColors() const
+{
+    // Editor metadata stays outside Assets, so it is never exported with a game.
+    const auto path=projectRoot/"EditorFolderColors.json";
+    auto temp=path; temp+=L".tmp";
+    {
+        std::ofstream output(temp,std::ios::trunc);
+        if(!output) throw std::runtime_error("Cannot write folder colors.");
+        output<<nlohmann::json{{"version",1},{"colors",folderColors}}.dump(2)<<'\n';
+        output.close();
+        if(!output) throw std::runtime_error("Cannot write folder colors.");
+    }
+    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+        throw std::system_error(GetLastError(),std::system_category(),"Cannot save folder colors");
+}
+
+int AssetBrowser::FolderColorIndex(const fs::path& path) const
+{
+    const auto it=folderColors.find(FolderColorKey(path));
+    return it==folderColors.end()?0:it->second;
+}
+
+void AssetBrowser::DrawFolderColorMenu(const fs::path& path)
+{
+    if(!ImGui::BeginMenu("Color")) return;
+    const auto current=FolderColorIndex(path);
+    for(int i=0;i<static_cast<int>(FolderPalette.size());++i)
+    {
+        const auto& choice=FolderPalette[i];
+        ImGui::PushID(i);
+        // Keep the entire swatch-and-label row clickable, including keyboard navigation.
+        const float h=ImGui::GetFrameHeight();
+        const bool pressed=ImGui::Selectable("##FolderColor",current==i,
+            ImGuiSelectableFlags_None,ImVec2(ImGui::GetFontSize()*11.f,h));
+        const auto min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
+        const float inset=ImGui::GetStyle().FramePadding.x+2;
+        const float swatch=h*.65f;
+        const ImVec2 a(min.x+inset,(min.y+max.y-swatch)*.5f);
+        auto* draw=ImGui::GetWindowDrawList();
+        draw->AddRectFilled(a,ImVec2(a.x+swatch,a.y+swatch),choice.color,3.f);
+        draw->AddText(ImVec2(a.x+swatch+8,(min.y+max.y-ImGui::GetTextLineHeight())*.5f),
+            ImGui::GetColorU32(ImGuiCol_Text),choice.name);
+        ImGui::LogText("%s\n",choice.name);
+        if(pressed && i!=current)
+        {
+            const auto key=FolderColorKey(path);
+            if(i==0) folderColors.erase(key);
+            else folderColors[key]=i;
+            try { SaveFolderColors(); status.clear(); }
+            catch(const std::exception& e)
+            {
+                // Keep the in-session choice and make failure to persist visible.
+                status=std::string("Folder color not saved: ")+e.what();
+            }
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndMenu();
+}
 
 std::optional<AssetBrowser::Request> AssetBrowser::Draw(
     const fs::path& activePath, bool canEdit, bool inPrefab, const fs::path& returnScenePath)
@@ -119,31 +236,70 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
     std::optional<Request> request;
     const auto assets = projectRoot / "Assets";
     const auto scripts = ScriptSource::Directory(projectRoot);
+    thumbnails.BeginFrame();
     if (assetDirectory.empty()) assetDirectory = assets;
-    ImGui::SetNextWindowSize(ImVec2(340, 280), ImGuiCond_FirstUseEver);
+    // Recover if the current folder was removed outside the editor.
+    std::error_code dirError;
+    if (assetDirectory != assets && assetDirectory != scripts &&
+        !fs::is_directory(assetDirectory,dirError))
+    {
+        assetDirectory=assets;
+        selectedAsset.clear();
+        resetAssetScroll=true;
+    }
+    ImGui::SetNextWindowSize(ImVec2(480, 300), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Assets"))
     {
-        if (ImGui::Button("Root")) { assetDirectory = assets; selectedAsset.clear(); }
-        ImGui::SameLine();
-        ImGui::BeginDisabled(assetDirectory == assets);
-        if (ImGui::Button("Up"))
+        // Keep the virtual source tree under Assets/Scripts in the UI even
+        // though it lives in GameScripts/Scripts on disk.
+        const bool sourceLocation=ContainsPath(scripts,assetDirectory);
+        std::vector<std::pair<fs::path,std::string>> crumbs{{assets,"Assets"}};
+        if(sourceLocation) crumbs.emplace_back(scripts,"Scripts");
+        const auto base=sourceLocation?scripts:assets;
+        auto cumulative=base;
+        for(const auto& part:assetDirectory.lexically_relative(base))
         {
-            assetDirectory = assetDirectory == scripts ? assets : assetDirectory.parent_path();
-            selectedAsset.clear();
+            if(part==L"." || part.empty()) continue;
+            cumulative/=part;
+            crumbs.emplace_back(cumulative,Utf8(part));
         }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button("Scripts")) { assetDirectory = scripts; selectedAsset.clear(); }
-        const bool inScripts = ContainsPath(scripts, assetDirectory);
-        ImGui::TextWrapped("%s", Utf8(assetDirectory.lexically_relative(inScripts ? projectRoot.parent_path() : projectRoot)).c_str());
-        if (inScripts)
-            ImGui::TextDisabled("This is your assets");
-        else
-            ImGui::TextDisabled("This is your assets");
+        ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));
+        for(size_t i=0;i<crumbs.size();++i)
+        {
+            if(i)
+            {
+                const float extent=ImGui::CalcTextSize(crumbs[i].second.c_str()).x+
+                    ImGui::CalcTextSize(">").x+ImGui::GetStyle().FramePadding.x*2+
+                    ImGui::GetStyle().ItemSpacing.x*2;
+                ImGui::SameLine();
+                if(ImGui::GetContentRegionAvail().x<extent) ImGui::NewLine();
+                ImGui::TextDisabled(">");
+                ImGui::SameLine();
+            }
+            ImGui::PushID(static_cast<int>(i));
+            if(i+1==crumbs.size())
+                ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            else ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(.65f,.78f,.90f,1));
+            if(ImGui::SmallButton(crumbs[i].second.c_str()) && assetDirectory!=crumbs[i].first)
+            {
+                assetDirectory=crumbs[i].first;
+                selectedAsset.clear();
+                resetAssetScroll=true;
+            }
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        ImGui::PopStyleColor();
+        const bool inScripts=ContainsPath(scripts,assetDirectory);
         bool openDialog=false;
         if (!status.empty()) ImGui::TextWrapped("%s",status.c_str());
         ImGui::Separator();
 
+        if (resetAssetScroll)
+        {
+            ImGui::SetNextWindowScroll(ImVec2(0,0));
+            resetAssetScroll=false;
+        }
         if (ImGui::BeginChild("AssetFiles"))
         {
             try
@@ -172,18 +328,76 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                     return a.first.filename() < b.first.filename();
                 });
                 if (entries.empty()) ImGui::TextDisabled(inScripts ? "No script source files here." : "No assets in this folder.");
+                // Responsive square thumbnail grid. The invisible/selectable
+                // item covers both the artwork and label, so drag/drop and
+                // context menus work from anywhere within a tile.
+                const float spacing=ImGui::GetStyle().ItemSpacing.x;
+                const float tile=ImGui::GetFontSize()*6.0f;
+                const float height=tile+ImGui::GetTextLineHeight()*2+8;
+                const float available=ImGui::GetContentRegionAvail().x;
+                const int columns=(std::max)(1,static_cast<int>((available+spacing)/(tile+spacing)));
+                const float width=(std::max)(1.f,(std::min)(tile,available));
+                int column=0;
+                fs::path navigate;
                 for (const auto& [path, folder] : entries)
                 {
+                    if(column++%columns!=0) ImGui::SameLine();
                     const auto ext = Extension(path);
                     const bool source = !folder && ScriptSource::IsSourceFile(path);
                     const bool sourceTree = ContainsPath(scripts, path);
-                    const char* type = folder ? "[Folder] " : source ? "[Script] " : ext == L".material" ? "[Material] " : ext == L".hlsl" ? "[Shader] " : (ext == L".obj" || ext == L".fbx") ? "[Model] " : ext == L".animgraph" ? "[Anim Graph] " : ext == L".dds" ? "[DDS] " :
-                        (ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".bmp")
-                            ? "[Texture] " : "[File] ";
-                    auto label = std::string(type) + (path == scripts ? "Scripts (GameScripts)" : Utf8(path.filename()));
+                    auto visual=GetAssetVisual(path,folder);
+                    const auto label=path==scripts?std::string("Scripts"):Utf8(path.filename());
                     ImGui::PushID(Utf8(path).c_str());
-                    if (ImGui::Selectable(label.c_str(), selectedAsset == path,
-                        ImGuiSelectableFlags_AllowDoubleClick))
+                    const bool pressed=ImGui::Selectable("##AssetTile",selectedAsset==path,
+                        ImGuiSelectableFlags_AllowDoubleClick,ImVec2((std::max)(1.f,width),height));
+                    const bool hovered=ImGui::IsItemHovered();
+                    const auto min=ImGui::GetItemRectMin();
+                    const auto max=ImGui::GetItemRectMax();
+                    if(ImGui::IsItemVisible())
+                    {
+                        auto* draw=ImGui::GetWindowDrawList();
+                        const float iconSize=(std::max)(1.f,(std::min)(width-12,tile-12));
+                        const float iconX=(min.x+max.x-iconSize)*.5f;
+                        const ImVec2 iconMin(iconX,min.y+6),iconMax(iconX+iconSize,min.y+6+iconSize);
+                        if(visual!=AssetVisual::Folder)
+                            draw->AddRectFilled(ImVec2(iconMin.x-3,iconMin.y-3),
+                                ImVec2(iconMax.x+3,iconMax.y+3),IM_COL32(29,34,41,180),5);
+                        if(folder)
+                            DrawAssetIcon(draw,iconMin,iconMax,visual,FolderPalette[FolderColorIndex(path)].color);
+                        else if(!thumbnails.Draw(draw,path,projectRoot,visual,iconMin,iconMax))
+                            DrawAssetIcon(draw,iconMin,iconMax,visual);
+                        const float textWidth=(std::max)(1.f,width-6);
+                        const float textX=(min.x+max.x-textWidth)*.5f;
+                        const float textY=min.y+tile+2;
+                        const ImVec4 clip(textX,textY,textX+textWidth,max.y-3);
+                        const char* begin=label.c_str();
+                        const char* end=begin+label.size();
+                        auto* font=ImGui::GetFont();
+                        const float fontSize=ImGui::GetFontSize();
+                        for(int line=0;line<2 && begin<end;++line)
+                        {
+                            const char* remaining=begin;
+                            font->CalcTextSizeA(fontSize,textWidth,0,begin,end,&remaining);
+                            if(remaining==begin) break;
+                            std::string text(begin,remaining);
+                            if(line==1 && remaining<end)
+                            {
+                                const char* shortened=begin;
+                                const float ellipsis=ImGui::CalcTextSize("...").x;
+                                font->CalcTextSizeA(fontSize,(std::max)(1.f,textWidth-ellipsis),0,begin,end,&shortened);
+                                text.assign(begin,shortened);
+                                text+="...";
+                            }
+                            const float tw=ImGui::CalcTextSize(text.c_str()).x;
+                            draw->AddText(font,fontSize,ImVec2(textX+(std::max)(0.f,(textWidth-tw)*.5f),
+                                textY+line*ImGui::GetTextLineHeight()),ImGui::GetColorU32(ImGuiCol_Text),
+                                text.c_str(),nullptr,0,&clip);
+                            begin=remaining;
+                        }
+                        // Custom draw-list text is not logged automatically by ImGui.
+                        ImGui::LogText("[%s] %s\n",AssetVisualName(visual),label.c_str());
+                    }
+                    if (pressed)
                     {
                         selectedAsset = path;
                         request=Request{Action::Inspect,path};
@@ -191,7 +405,7 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                         {
                             if (folder)
                             {
-                                assetDirectory = path;
+                                navigate=path;
                                 selectedAsset.clear();
                             }
                             else if (ext==L".animgraph")
@@ -211,6 +425,7 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                     if (!folder && !sourceTree) DragAsset(path);
                     if (ImGui::BeginPopupContextItem("AssetItem"))
                     {
+                        if(folder) DrawFolderColorMenu(path);
                         if (ext==L".animgraph" && ImGui::MenuItem("Open Animation Graph"))
                             request=Request{Action::OpenAnimationGraph,path};
                         if (source && ImGui::MenuItem("Open Script"))
@@ -228,8 +443,19 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                         }
                         ImGui::EndPopup();
                     }
+                    if(hovered && !ImGui::IsMouseDragging(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen("AssetItem"))
+                    {
+                        ImGui::BeginTooltip();
+                        ImGui::TextUnformatted(label.c_str());
+                        ImGui::TextDisabled("%s",AssetVisualName(visual));
+                        ImGui::EndTooltip();
+                    }
                     ImGui::PopID();
-                    if (folder && assetDirectory == path) break;
+                }
+                if (!navigate.empty())
+                {
+                    assetDirectory=navigate;
+                    resetAssetScroll=true;
                 }
             }
             catch (const fs::filesystem_error& e)

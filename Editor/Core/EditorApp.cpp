@@ -22,6 +22,55 @@
 #include "Scripting/ScriptBuildManager.h"
 #include <string>
 #include <cwctype>
+#include <algorithm>
+
+namespace
+{
+    float ToolbarCheckboxWidth(const char* label)
+    {
+        return ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+
+            ImGui::CalcTextSize(label).x;
+    }
+
+    // Keep controls on the same row when there is room, but let a narrow
+    // docked toolbar wrap instead of clipping the later controls.
+    void ToolbarInline(float nextWidth)
+    {
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x<nextWidth)
+            ImGui::NewLine();
+    }
+
+    void ToolbarStatDivider()
+    {
+        const float gap=ImGui::GetStyle().ItemSpacing.x*2.f;
+        const float statWidth=ImGui::CalcTextSize("Stat").x+
+            ImGui::GetStyle().FramePadding.x*2.f;
+        ImGui::SameLine(0,gap);
+        if (ImGui::GetContentRegionAvail().x<statWidth+gap+1.f)
+        {
+            ImGui::NewLine();
+            return;
+        }
+        ImGui::Dummy(ImVec2(1.f,ImGui::GetFrameHeight()));
+        const auto min=ImGui::GetItemRectMin();
+        const auto max=ImGui::GetItemRectMax();
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(min.x,min.y+2.f),
+            ImVec2(min.x,max.y-2.f),ImGui::GetColorU32(ImGuiCol_Separator));
+        ImGui::SameLine(0,gap);
+    }
+
+    void ToolbarRule()
+    {
+        // Short dividers group the transform, build-status and scene rows.
+        const float width=(std::min)(ImGui::GetContentRegionAvail().x,ImGui::GetFontSize()*28.f);
+        if (width<=0.f) return;
+        const auto start=ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddLine(start,ImVec2(start.x+width,start.y),
+            ImGui::GetColorU32(ImGuiCol_Separator));
+        ImGui::Dummy(ImVec2(width,1.f));
+    }
+}
 
 int EditorApp::Init()
 {
@@ -48,6 +97,7 @@ int EditorApp::Init()
 
 
 	device = renderer.GetDevice();
+    assetBrowser.SetPreviewDevice(device);
 	context = renderer.GetContext();
 	swapChain = renderer.GetSwapChain();
 
@@ -121,15 +171,57 @@ bool EditorApp::CanEditAssets() const
 
 // The existing asynchronous GameScripts target build reloads its DLL only
 // after a successful compilation (see Update). Keep all entry points in sync.
-void EditorApp::BuildAndReloadScripts()
+bool EditorApp::BuildAndReloadScripts()
 {
-    if (!CanEditAssets()) return;
+    if (!CanEditAssets()) return false;
     try
     {
         scriptBuildManager.StartBuild();
         scriptBuildStatus = "Compiling GameScripts...";
+        return scriptBuildManager.IsBuilding();
     }
     catch (const std::exception& e) { scriptBuildStatus = e.what(); }
+    return false;
+}
+
+void EditorApp::StartPlay()
+{
+    // Do not start a runtime clone while any build or prefab editing is active.
+    if (!CanEditAssets() || document.IsPrefab()) return;
+    try
+    {
+        sceneView.Finish(*scene, document);
+        runtime.Start(*scene, resources, scriptModule.GetRegistry(), inputHandler);
+    }
+    catch (const std::exception& e)
+    {
+        scriptBuildStatus = std::string("Play failed: ") + e.what();
+        std::cerr << scriptBuildStatus << '\n';
+    }
+}
+
+void EditorApp::RequestPlay()
+{
+    if (!CanEditAssets() || document.IsPrefab()) return;
+    if (buildAndReloadOnStart)
+    {
+        // Finish pending viewport edits before we lock the edit scene.
+        sceneView.Finish(*scene, document);
+        playAfterScriptBuild=BuildAndReloadScripts();
+        if (playAfterScriptBuild) scriptBuildStatus="Building scripts before Play...";
+    }
+    else StartPlay();
+}
+
+void EditorApp::DrawPlayOptions()
+{
+    ImGui::Checkbox("Build and reload on start", &buildAndReloadOnStart);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Build GameScripts and reload the DLL before entering Play.");
+    ToolbarInline(ToolbarCheckboxWidth("Start in fullscreen"));
+    ImGui::Checkbox("Start in fullscreen", &startInFullscreen);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("Maximize the game preview inside the editor while playing. Uncheck to restore the normal layout.");
 }
 
 void EditorApp::UndoSceneEdit()
@@ -301,32 +393,35 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 
 	gameBuildPanel.Update();
 
-	// Check whether the script build has finished.
-	if (auto result = scriptBuildManager.Update();
-		result.has_value())
-	{
-		if (*result)
-		{
-			try
-			{
-				scriptModule.Reload(CRASHOUT_SCRIPT_DLL);
-
-				scriptBuildStatus =
-					"Scripts compiled and reloaded successfully!";
-			}
-			catch (const std::exception& e)
-			{
-				scriptBuildStatus =
-					std::string("Reload failed: ") + e.what();
-			}
-		}
-		else
-		{
-			scriptBuildStatus =
-				"Compilation failed. Check ScriptBuild.log.";
-		}
-	}
-
+    // A Play request is fulfilled only after both compilation and DLL
+    // reload succeed. Manual builds use the same path but never start Play.
+    if (auto result = scriptBuildManager.Update(); result.has_value())
+    {
+        const bool startAfterReload=playAfterScriptBuild;
+        playAfterScriptBuild=false;
+        if (*result)
+        {
+            bool reloaded=false;
+            try
+            {
+                scriptModule.Reload(CRASHOUT_SCRIPT_DLL);
+                scriptBuildStatus="Scripts compiled and reloaded successfully!";
+                reloaded=true;
+            }
+            catch (const std::exception& e)
+            {
+                scriptBuildStatus=std::string("Reload failed: ")+e.what();
+                if (startAfterReload) scriptBuildStatus+=" (Play cancelled.)";
+            }
+            if (reloaded && startAfterReload) StartPlay();
+        }
+        else
+        {
+            scriptBuildStatus=startAfterReload?
+                "Compilation failed. Play cancelled. Check ScriptBuild.log.":
+                "Compilation failed. Check ScriptBuild.log.";
+        }
+    }
 
     // New scripts and Ctrl+R use the same build-and-reload pipeline.
     if (CanEditAssets() && inspector.ConsumeBuildRequest())
@@ -403,48 +498,74 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 	// Toolbar.
 	ImGui::Begin("Toolbar");
 
-	// Play / Stop.
-	if (!runtime.IsPlaying())
+    // Play / Stop. A checked build option queues Play until reload succeeds.
+    if (playAfterScriptBuild)
+    {
+        if (ImGui::Button("Cancel Play"))
+        {
+            // Let the compiler finish normally; only cancel the queued launch.
+            playAfterScriptBuild=false;
+            scriptBuildStatus="Play cancelled. Finishing script build...";
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("Cancel entering Play; the script build will still finish and reload.");
+    }
+    else if (!runtime.IsPlaying())
+    {
+        ImGui::BeginDisabled(document.IsPrefab() || !CanEditAssets());
+        if (ImGui::Button("Play")) RequestPlay();
+        ImGui::EndDisabled();
+    }
+    else if (ImGui::Button("Stop")) runtime.Stop();
+
+    ToolbarInline(ToolbarCheckboxWidth("Game Camera"));
+    ImGui::Checkbox("Game Camera", &useGameCamera);
+    ToolbarInline(ToolbarCheckboxWidth("Gizmos"));
+    ImGui::Checkbox("Gizmos", &useGizmos);
+    ToolbarInline(ToolbarCheckboxWidth("Build and reload on start"));
+    DrawPlayOptions();
+    ToolbarStatDivider();
+    if (ImGui::Button("Stat")) profilerPanel.Toggle();
+
+    // Transform modes live in the main Toolbar, not inside the Scene viewport.
+    ImGui::BeginDisabled(!CanEditAssets() || useGameCamera);
+    sceneView.DrawToolbar();
+    ImGui::EndDisabled();
+
+    if (gameBuildPanel.IsBuilding())
+        ImGui::TextDisabled("Building game...");
+	ToolbarRule();
+
+	if (scriptBuildManager.IsBuilding())
 	{
-		ImGui::BeginDisabled(
-			document.IsPrefab() || scriptBuildManager.IsBuilding() || gameBuildPanel.IsBuilding()
+		ImGui::TextColored(
+			ImVec4(1.0f, 0.8f, 0.2f, 1.0f),
+			"%s", playAfterScriptBuild ? "Building scripts before Play..." : "Building scripts..."
 		);
-
-		if (ImGui::Button("Play"))
-		{
-			try
-			{
-				sceneView.Finish(*scene, document);
-				runtime.Start(
-					*scene,
-					resources,
-					scriptModule.GetRegistry(),
-					inputHandler
-				);
-			}
-			catch (const std::exception& e)
-			{
-				std::cerr << e.what() << '\n';
-			}
-		}
-
-		ImGui::EndDisabled();
 	}
 	else
 	{
-		if (ImGui::Button("Stop"))
-		{
-			runtime.Stop();
-		}
+		ImGui::TextWrapped(
+			"%s",
+			scriptBuildStatus.c_str()
+		);
 	}
 
-	ImGui::SameLine();
-	ImGui::Checkbox("Game Camera", &useGameCamera);
-	ImGui::SameLine();
-
-    ImGui::Checkbox("Gizmos", &useGizmos);
+    ToolbarRule();
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%s: %s", document.IsPrefab() ? "Prefab Mode" : "Scene",
+        EditorPathText(document.path.filename()).c_str());
     ImGui::SameLine();
-    if (ImGui::Button("Stat")) profilerPanel.Toggle();
+    ImGui::BeginDisabled(!CanEditAssets());
+    if (ImGui::Button("Save")) document.Save(*scene);
+    if (document.IsPrefab())
+    {
+        ImGui::SameLine();
+        if (ImGui::Button("Save & Back to Scene")) ReturnToScene();
+    }
+    ImGui::EndDisabled();
+    if (!document.status.empty())
+        ImGui::TextWrapped("%s", document.status.c_str());
 
     // Make it easy to select the exact profile the preview camera is reading.
     if (useGameCamera && !runtime.IsPlaying())
@@ -483,43 +604,6 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
         ImGui::TextWrapped("Post FX renderer error (restart editor after fixing): %s",
             postProcess.GetError().c_str());
 
-    // Transform modes live in the main Toolbar, not inside the Scene viewport.
-    ImGui::BeginDisabled(!CanEditAssets() || useGameCamera);
-    sceneView.DrawToolbar();
-    ImGui::EndDisabled();
-
-    if (gameBuildPanel.IsBuilding())
-        ImGui::TextDisabled("Building game...");
-	ImGui::Separator();
-
-	if (scriptBuildManager.IsBuilding())
-	{
-		ImGui::TextColored(
-			ImVec4(1.0f, 0.8f, 0.2f, 1.0f),
-			"Building scripts..."
-		);
-	}
-	else
-	{
-		ImGui::TextWrapped(
-			"%s",
-			scriptBuildStatus.c_str()
-		);
-	}
-
-    ImGui::Separator();
-    ImGui::Text("%s: %s", document.IsPrefab() ? "Prefab Mode" : "Scene",
-        EditorPathText(document.path.filename()).c_str());
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!CanEditAssets());
-    if (ImGui::Button("Save")) document.Save(*scene);
-    if (document.IsPrefab())
-    {
-        ImGui::SameLine();
-        if (ImGui::Button("Save & Back to Scene")) ReturnToScene();
-    }
-    ImGui::EndDisabled();
-    ImGui::TextWrapped("%s", document.status.c_str());
 	ImGui::End();
 
     gameBuildPanel.Draw(editorWindow.GetHwnd(), *scene, document.path,
@@ -655,9 +739,53 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 	///
 	projectSettingsPanel.Draw(editorWindow.GetHwnd(), renderer, !CanEditAssets());
     projectSettingsPanel.DrawScene(editorWindow.GetHwnd(), renderer,*scene,document,!CanEditAssets());
-    const bool sceneVisible = ImGui::Begin("Scene", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    const bool sceneEditable = CanEditAssets() && !useGameCamera;
-    const bool sceneFocused = sceneVisible && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    const bool fullscreenGame=runtime.IsPlaying() && startInFullscreen;
+    bool stopFromFullscreen=false;
+    const ImGuiWindowFlags sceneFlags=ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse;
+    bool sceneVisible=false;
+    if (fullscreenGame)
+    {
+        // Still submit the original Scene window so its docking, size and
+        // saved position survive the temporary maximized preview.
+        if (ImGui::Begin("Scene",nullptr,sceneFlags))
+            ImGui::TextDisabled("Game is running in fullscreen.");
+        sceneView.DrawObjectMenus(*scene,document,selectedEntity,false);
+        ImGui::End();
+
+        // One opaque, temporary window covers the editor work area (not the
+        // main menu bar). Its compact toolbar and the game image share the
+        // same window, so the preview can never cover the Stop/options row.
+        const auto* viewport=ImGui::GetMainViewport();
+        ImGui::SetNextWindowViewport(viewport->ID);
+        ImGui::SetNextWindowPos(viewport->WorkPos,ImGuiCond_Always);
+        ImGui::SetNextWindowSize(viewport->WorkSize,ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(1.f);
+        if (!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel))
+            ImGui::SetNextWindowFocus();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,0.f);
+        sceneVisible=ImGui::Begin("Game Fullscreen###CrashOutFullscreenGame",nullptr,
+            sceneFlags|ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoDocking|
+            ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
+        ImGui::PopStyleVar(2);
+        if (sceneVisible)
+        {
+            // Defer Stop until after this frame's runtime reference is no
+            // longer used by the game image/renderer.
+            stopFromFullscreen=ImGui::Button("Stop");
+            ToolbarInline(ToolbarCheckboxWidth("Build and reload on start"));
+            DrawPlayOptions();
+            ToolbarInline(ImGui::CalcTextSize("Play Mode").x);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Play Mode");
+            ImGui::Separator();
+        }
+    }
+    else
+        sceneVisible=ImGui::Begin("Scene",nullptr,sceneFlags);
+
+    const bool sceneEditable=CanEditAssets() && !useGameCamera && !fullscreenGame;
+    const bool sceneFocused=sceneVisible && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
 	ImVec2 size = ImGui::GetContentRegionAvail();
 
@@ -756,9 +884,11 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
         postProcess.ResetHistory();
         sceneView.Finish(*scene, document);
     }
-    sceneView.DrawObjectMenus(*scene, document, selectedEntity, sceneEditable && sceneVisible);
+    if (!fullscreenGame)
+        sceneView.DrawObjectMenus(*scene, document, selectedEntity, sceneEditable && sceneVisible);
 
-	ImGui::End();
+    ImGui::End();
+    if (stopFromFullscreen) runtime.Stop();
 
     // Execute only once, after both the hierarchy and the viewport are finished
     // drawing. Undo can replace the scene, so no activeScene reference is used after this.
@@ -788,6 +918,9 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 
     profilerPanel.CaptureScene(runtime.IsPlaying() ? runtime.GetScene() : *scene, resources, runtime.IsPlaying());
     profilerPanel.Draw();
+    if (fullscreenGame &&
+        !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel))
+        ImGui::SetWindowFocus("Game Fullscreen###CrashOutFullscreenGame");
 
     {
         Scope timing(Stage::ImGuiRender);

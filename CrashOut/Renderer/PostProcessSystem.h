@@ -36,6 +36,8 @@ private:
     ComPtr<ID3D11DepthStencilState> myDepth;
     ComPtr<ID3D11SamplerState> myLinear, myPoint;
     DirectX::XMFLOAT4X4 myPreviousVP{};
+    DirectX::XMFLOAT3 myPreviousEye{}, myPreviousForward{}, myPreviousUp{};
+    DirectX::XMFLOAT4 myPreviousProjection{};
     UINT myWidth = 0, myHeight = 0, myExposureIndex = 0;
     uint32_t myCamera = 0, myProfileSource = 0;
     std::string myError;

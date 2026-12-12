@@ -204,6 +204,55 @@ void TestCompoundChild()
     CHECK(!b3Shape_IsValid(extra));
 }
 
+void TestPlayerController()
+{
+    using namespace DirectX;
+    PhysicsFixture fixture;
+    auto& r = fixture.registry;
+    Entity player = fixture.CreateBox();
+    auto* playerCollider = r.GetComponent<BoxColliderComponent>(player);
+    const auto body = playerCollider->bodyId;
+
+    CHECK(!fixture.physics.TryJump(r, player, 5.f)); // airborne
+    CHECK(fixture.physics.SetUprightYaw(r, player, XM_PIDIV2));
+    const auto locks = b3Body_GetMotionLocks(body);
+    CHECK(locks.angularX && locks.angularY && locks.angularZ);
+    CHECK(!locks.linearX && !locks.linearY && !locks.linearZ);
+    auto* transform = r.GetComponent<TransformComponent>(player);
+    CHECK(std::abs(transform->GetRotationDegrees().y - 90.f) < .01f);
+    CHECK(std::abs(b3Body_GetRotation(body).v.y - .70710678f) < .0001f);
+
+    // Nonzero horizontal velocity preserves vertical velocity and gravity.
+    auto before = b3Body_GetLinearVelocity(body);
+    CHECK(fixture.physics.SetHorizontalVelocity(r, player, 5.f, 0.f));
+    auto after = b3Body_GetLinearVelocity(body);
+    CHECK(after.x == 5.f && after.y == before.y && after.z == 0.f);
+    CHECK(fixture.physics.SetHorizontalVelocity(r, player, 0.f, 0.f));
+
+    Entity floor = r.CreateEntity();
+    r.AddComponent<TransformComponent>(floor).position = {0,-.5f,0};
+    auto& floorCollider = r.AddComponent<BoxColliderComponent>(floor);
+    floorCollider.halfExtents = {10,.5f,10};
+    floorCollider.isStatic = true;
+    floorCollider.restitution = 0.f;
+    fixture.physics.EnsureBodies(r);
+    CHECK(!fixture.physics.SetUprightYaw(r, floor, 0.f));
+    CHECK(!fixture.physics.TryJump(r, floor, 5.f));
+
+    for (int i = 0; i < 240; ++i)
+        fixture.physics.UpdateTransforms(r);
+    const float groundY = r.GetComponent<TransformComponent>(player)->position.y;
+    CHECK(groundY > .4f && groundY < .7f);
+    CHECK(fixture.physics.TryJump(r, player, 5.f));
+    CHECK(std::abs(b3Body_GetLinearVelocity(body).y - 5.f) < .0001f);
+    CHECK(!fixture.physics.TryJump(r, player, 5.f)); // no double jump
+    for (int i = 0; i < 10; ++i)
+        fixture.physics.UpdateTransforms(r);
+    CHECK(r.GetComponent<TransformComponent>(player)->position.y > groundY);
+    CHECK(!fixture.physics.TryJump(r, player, 5.f));
+    CHECK(std::abs(r.GetComponent<TransformComponent>(player)->GetRotationDegrees().y - 90.f) < .01f);
+}
+
 int main(int argc, char** argv)
 {
     try
@@ -215,6 +264,7 @@ int main(int argc, char** argv)
         else if (which == "stress") TestStress();
         else if (which == "standalone-child") TestStandaloneChild();
         else if (which == "compound-child") TestCompoundChild();
+        else if (which == "player-controller") TestPlayerController();
         else throw std::runtime_error("Unknown physics test: " + which);
         std::cout << "PASS: " << which << '\n';
         return 0;

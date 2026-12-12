@@ -75,3 +75,16 @@ target_compile_definitions(CrashOutGpuSkinningTests PRIVATE CRASHOUT_SOURCE_DIR=
 target_link_libraries(CrashOutGpuSkinningTests PRIVATE d3d11 d3dcompiler)
 add_test(NAME Renderer.GpuSkinning COMMAND CrashOutGpuSkinningTests)
 set_tests_properties(Renderer.GpuSkinning PROPERTIES TIMEOUT 60)
+
+# Asset grid and navigation run against a headless ImGui context. Preview
+# generation stays disabled in this test (no D3D device is supplied).
+add_executable(CrashOutAssetBrowserTests
+    AssetBrowserTests.cpp
+    "${PROJECT_SOURCE_DIR}/Editor/Core/AssetBrowser.cpp"
+    "${PROJECT_SOURCE_DIR}/Editor/Core/AssetThumbnails.cpp"
+    "${PROJECT_SOURCE_DIR}/Editor/Core/Scripting/ScriptSource.cpp")
+target_include_directories(CrashOutAssetBrowserTests PRIVATE "${PROJECT_SOURCE_DIR}/Editor/Core")
+target_compile_definitions(CrashOutAssetBrowserTests PRIVATE CRASHOUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(CrashOutAssetBrowserTests PRIVATE CrashOut ImGui shell32 ole32 windowscodecs uuid)
+add_test(NAME Editor.AssetBrowser COMMAND CrashOutAssetBrowserTests)
+set_tests_properties(Editor.AssetBrowser PROPERTIES TIMEOUT 30)

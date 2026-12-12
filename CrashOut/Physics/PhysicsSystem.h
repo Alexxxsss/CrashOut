@@ -55,6 +55,11 @@ public:
         float z
     );
 
+    // FPS controller helpers. Keep Box3D operations in the engine DLL,
+    // where the physics world lives (GameScripts may link Box3D separately).
+    bool SetUprightYaw(Registry& registry, Entity entity, float yawRadians);
+    bool TryJump(Registry& registry, Entity entity, float upwardSpeed);
+
     bool SetAngularVelocity(
         Registry& registry,
         Entity entity,

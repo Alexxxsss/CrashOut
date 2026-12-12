@@ -1,5 +1,6 @@
 #include "Core/Profiler.h"
 #include "RenderSystem.h"
+#include "RenderVisibility.h"
 
 #include "Camera.h"
 #include "Shader.h"
@@ -45,19 +46,34 @@ void RenderSystem::Render(
         aShadowSystem.RenderDepth(aRegistry,terrain); // First pass: write sun depth map.
     }
 
-    aShader.Use(); // Restore normal main-pass VS, PS, and input layout.
     aLightingSystem.UpdateAndBind(aRegistry); // PS b1: colors/intensity.
     aShadowSystem.BindForLighting();          // PS b2/t1/s1: sun shadows.
 
     auto* context = aDefaultMaterial.GetContext();
     struct DrawItem { Entity entity; MeshComponent* mesh; Material* material; XMFLOAT4X4 world; float z; };
     std::vector<DrawItem> opaque, transparent;
+    BoundingFrustum frustum;
+    BoundingFrustum::CreateFromMatrix(frustum, projection);
+    std::size_t culled = 0, skipped = 0;
     if (meshPool) for (auto& [entity, mesh] : meshPool->data)
     {
-        if (!mesh.model || !aRegistry.GetComponent<TransformComponent>(entity)) continue;
+        if (!mesh.model || !aRegistry.GetComponent<TransformComponent>(entity))
+        {
+            ++skipped;
+            continue;
+        }
         auto* component = aRegistry.GetComponent<MaterialComponent>(entity);
         Material* material = component && component->material ? component->material.get() : &aDefaultMaterial;
         XMMATRIX world = CrashOut::TransformSystem::GetWorldMatrix(aRegistry, entity);
+        // Bind-pose bounds cannot safely reject animated vertices or a custom
+        // vertex shader that displaces them. Keep those meshes on the old path.
+        // This is the camera pass only: off-screen shadow casters still render.
+        if (!mesh.model->HasSkeleton() && !material->customShader &&
+            !CrashOut::IsStaticMeshVisible(frustum, mesh.model->GetBounds(), world * view))
+        {
+            ++culled;
+            continue;
+        }
         DrawItem item{entity, &mesh, material, {}, XMVectorGetZ(XMVector3TransformCoord(world.r[3],view))};
         XMStoreFloat4x4(&item.world,world);
         (material->IsTransparent() ? transparent : opaque).push_back(item);
@@ -66,14 +82,27 @@ void RenderSystem::Render(
     {
         sample->opaqueMeshes += opaque.size();
         sample->transparentMeshes += transparent.size();
-        if(meshPool) sample->skippedMeshes += meshPool->data.size() - opaque.size() - transparent.size();
+        sample->skippedMeshes += skipped;
+        sample->culledMeshes += culled;
     }
+    // Consecutive draws can reuse the previous graphics shader and material.
+    // These are local to this pass, so terrain or shadow bindings never leak in.
+    Shader* boundShader = nullptr;
+    Material* boundMaterial = nullptr;
     auto draw = [&](const DrawItem& item) {
         Shader& shader = item.material->customShader ? *item.material->customShader : aShader;
         auto world = XMLoadFloat4x4(&item.world);
-        shader.Use();
+        if (boundShader != &shader)
+        {
+            shader.Use();
+            boundShader = &shader;
+        }
         shader.UpdateObjectBuffer(world,world*viewProjection);
-        item.material->Use(eye);
+        if (boundMaterial != item.material)
+        {
+            item.material->Use(eye);
+            boundMaterial = item.material;
+        }
         item.mesh->model->Render(CrashOut::GetAnimationPose(aRegistry,item.entity,*item.mesh));
     };
     // Save incoming state. Opaque geometry uses the ordinary depth-write state.
@@ -115,5 +144,5 @@ void RenderSystem::Render(
     }
     context->OMSetBlendState(oldBlend.Get(),factors,mask);
     context->OMSetDepthStencilState(oldDepth.Get(),reference);
-    aShader.Use();
+    if (boundShader != &aShader) aShader.Use();
 }

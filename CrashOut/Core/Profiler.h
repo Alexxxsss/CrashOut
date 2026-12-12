@@ -26,7 +26,7 @@ namespace CrashOut::Profiler
         std::array<Timing, static_cast<std::size_t>(Stage::Count)> timings{};
         std::uint64_t modelDraws = 0, modelVertices = 0, modelTriangles = 0;
         std::uint64_t shaderUses = 0, materialUses = 0;
-        std::uint64_t opaqueMeshes = 0, transparentMeshes = 0, skippedMeshes = 0;
+        std::uint64_t opaqueMeshes = 0, transparentMeshes = 0, skippedMeshes = 0, culledMeshes = 0;
         std::uint64_t fixedSteps = 0, collisionEvents = 0;
         std::uint64_t scriptCallbacks = 0;
     };

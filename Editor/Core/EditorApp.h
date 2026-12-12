@@ -67,10 +67,16 @@ private:
     std::optional<EditorDocument> previousDocument;
     Entity previousSelection = 0;
     bool previousGameCamera = false;
+    bool buildAndReloadOnStart = true;
+    bool startInFullscreen = false;
+    bool playAfterScriptBuild = false;
     Camera previousEditorCamera;
 
     bool CanEditAssets() const;
-    void BuildAndReloadScripts();
+    bool BuildAndReloadScripts();
+    void StartPlay();
+    void RequestPlay();
+    void DrawPlayOptions();
     void UndoSceneEdit();
     void PerformSceneClipboard(Hierarchy::ClipboardAction action);
     void HandleAssetRequest(const AssetBrowser::Request& request);

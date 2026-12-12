@@ -38,6 +38,7 @@ namespace CommonUtilities
 		POINT GetMouseDelta() const { return myMouseDelta; }
 		bool DidMouseMove() const { return myMouseDelta.x != 0 || myMouseDelta.y != 0; }
 
+		HWND GetWindowHandle() const { return myHwnd; }
 		POINT GetAbsoluteMousePosition() const;
 		void SetMousePosition(int aX, int aY);
 		void CaptureMouse();

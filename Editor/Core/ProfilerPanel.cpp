@@ -315,8 +315,9 @@ void ProfilerPanel::Draw()
             Count("Opaque mesh items", f.opaqueMeshes);
             Count("Transparent mesh items", f.transparentMeshes);
             Count("Skipped mesh items (missing model/transform)", f.skippedMeshes);
+            Count("Camera-frustum culled mesh items", f.culledMeshes);
             Count("Scene mesh components", s.meshes);
-            ImGui::TextWrapped("Model counters exclude skybox, gizmos and ImGui. Shader/material Use calls count bindings, not unique state switches. Skipped items are not frustum-culled counts.");
+            ImGui::TextWrapped("Model counters exclude skybox, gizmos and ImGui. Shader/material Use calls count bindings, not unique state switches. Culling excludes animated/custom-shader meshes and does not affect shadow submissions.");
             ImGui::Separator();
             ImGui::TextUnformatted("Editor UI");
             Count("Draw commands", s.uiCommands);

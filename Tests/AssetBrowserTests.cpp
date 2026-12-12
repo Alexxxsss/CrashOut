@@ -1,4 +1,5 @@
 #include "AssetBrowser.h"
+#include "AssetThumbnails.h"
 #include "TestSupport.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -15,10 +16,20 @@ int main()
     struct Fixture
     {
         fs::path root = fs::temp_directory_path() / ("CrashOutBrowserTest-" +
-            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        ~Fixture() { std::error_code ec; fs::remove_all(root, ec); }
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())) / "Sandbox";
+        ~Fixture() { std::error_code ec; fs::remove_all(root.parent_path(), ec); }
     } fixture;
     fs::create_directories(fixture.root / "Assets/Models");
+    fs::create_directories(fixture.root.parent_path() / "GameScripts/Scripts/Player");
+    std::ofstream(fixture.root.parent_path() / "GameScripts/Scripts/Player/Movement.cpp") << "";
+    CHECK(GetAssetVisual("folder",true)==AssetVisual::Folder);
+    CHECK(GetAssetVisual("A.CPP",false)==AssetVisual::Script);
+    CHECK(GetAssetVisual("A.animgraph",false)==AssetVisual::Animation);
+    CHECK(GetAssetVisual("A.wav",false)==AssetVisual::Audio);
+    CHECK(GetAssetVisual("A.png",false)==AssetVisual::Texture);
+    CHECK(GetAssetVisual("A.material",false)==AssetVisual::Material);
+    CHECK(GetAssetVisual("A.fbx",false)==AssetVisual::Model);
+    CHECK(GetAssetVisual("Assets/Skyboxes/A.dds",false)==AssetVisual::Skybox);
     fs::create_directories(fixture.root / "Assets/Prefabs");
     fs::create_directories(fixture.root / "Assets/Textures");
     fs::create_directories(fixture.root / "Scenes");
@@ -84,12 +95,57 @@ int main()
         CHECK(contains("[Prefab] CoolThingie.prefab"));
         CHECK(contains("[Prefab] Models/Loose.PREFAB"));
         CHECK(!contains("[Scene]"));
-        // Asset navigation and document selection are independent.
-        CHECK(!doubleClick(row("AssetFiles", 0)));
+        // A single click selects a tile, and a double click opens a folder.
+        auto tile = [&](int n) {
+            auto* w=child("AssetFiles"); CHECK(w);
+            const float size=ImGui::GetFontSize()*6.f;
+            return ImVec2(w->DC.CursorStartPos.x+n*(size+ImGui::GetStyle().ItemSpacing.x)+size*.5f,
+                w->DC.CursorStartPos.y+size*.5f);
+        };
+        auto click = [&](ImVec2 pos) {
+            io.AddMousePosEvent(pos.x,pos.y); frame(.5f);
+            io.AddMouseButtonEvent(0,true); frame();
+            io.AddMouseButtonEvent(0,false); return frame();
+        };
+        auto rootCrumb = [&]() {
+            auto* w=ImGui::FindWindowByName("Assets"); CHECK(w);
+            return ImVec2(w->DC.CursorStartPos.x+15,w->DC.CursorStartPos.y+6);
+        };
+        CHECK(contains("[Folder] Scripts"));
+        auto inspect=click(tile(0));
+        CHECK(inspect && inspect->action==AssetBrowser::Action::Inspect);
+        CHECK(browser.SelectedAsset().filename()=="Models");
+        auto folder=doubleClick(tile(0));
+        CHECK(folder && folder->path.filename()=="Models");
+        CHECK(browser.SelectedAsset().empty());
         CHECK(contains("[Model] Cube.obj"));
         CHECK(!contains("[File] Loose.PREFAB"));
+        CHECK(!contains("[Prefab] Loose.PREFAB"));
         CHECK(contains("[Prefab] Models/Loose.PREFAB"));
-        CHECK(!doubleClick(row("AssetFiles", 0)));
+        click(rootCrumb()); frame();
+        CHECK(contains("[Folder] Models"));
+        auto scripts=doubleClick(tile(1));
+        CHECK(scripts && scripts->path.filename()=="Scripts");
+        CHECK(contains("[Folder] Player"));
+        auto player=doubleClick(tile(0));
+        CHECK(player && player->path.filename()=="Player");
+        CHECK(contains("[Script] Movement.cpp"));
+        // The intermediate breadcrumb returns one level, not to the root.
+        const auto* assetWindow=ImGui::FindWindowByName("Assets");
+        const auto& style=ImGui::GetStyle();
+        const float scriptsX=assetWindow->DC.CursorStartPos.x+
+            ImGui::CalcTextSize("Assets").x+2*style.FramePadding.x+
+            ImGui::CalcTextSize(">").x+2*style.ItemSpacing.x+
+            ImGui::CalcTextSize("Scripts").x*.5f+style.FramePadding.x;
+        click(ImVec2(scriptsX,rootCrumb().y)); frame();
+        CHECK(contains("[Folder] Player"));
+        CHECK(!contains("[Script] Movement.cpp"));
+        doubleClick(tile(0));
+        CHECK(contains("[Script] Movement.cpp"));
+        click(rootCrumb()); frame();
+        CHECK(contains("[Folder] Models"));
+        doubleClick(tile(0));
+        CHECK(contains("[Model] Cube.obj"));
         auto loose = doubleClick(row("PrefabFiles", 0));
         CHECK(loose && loose->action == AssetBrowser::Action::Open);
         CHECK(loose->path == fixture.root / "Assets/Models/Loose.PREFAB");
@@ -124,7 +180,7 @@ int main()
         auto nested = doubleClick(row("SceneFiles", 2));
         CHECK(nested && nested->path == fixture.root / "Scenes/Nested/Other.json");
         ImGui::DestroyContext();
-        std::cout << "PASS: separate panels, filtering, tabs, double-click and edit lockout\n";
+        std::cout << "PASS: asset grid, type icons, scripts, breadcrumbs, document tabs and edit lockout\n";
         return 0;
     }
     catch (const std::exception& e)

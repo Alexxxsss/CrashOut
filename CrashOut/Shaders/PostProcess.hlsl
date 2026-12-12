@@ -11,8 +11,8 @@ SamplerState PointClamp : register(s3);
 
 cbuffer PostBuffer : register(b4)
 {
-    row_major float4x4 inverseVP, previousVP, view;
-    float4 eye;         // world position, projection Y scale
+    row_major float4x4 inverseView, previousVP;
+    float4 eye;         // world position, reserved
     float4 size;        // inverse width/height, width/height
     float4 grade;       // exposure multiplier, contrast, saturation, temperature
     float4 bloomAO;     // bloom intensity, threshold, AO strength, AO radius
@@ -20,6 +20,7 @@ cbuffer PostBuffer : register(b4)
     float4 lensFinish;  // focus range, motion strength, vignette, sharpening
     float4 temporal;    // auto exposure, valid prior exposure, blend, FXAA
     float4 direction;   // xy: blur offset, z: color grading enabled, w: reserved
+    float4 projection;  // P11, P22, P33, P43 of LH perspective projection
 };
 
 struct Fullscreen
@@ -39,15 +40,26 @@ Fullscreen FullscreenVS(uint id : SV_VertexID)
 float Luminance(float3 c) { return dot(c, float3(.2126,.7152,.0722)); }
 float3 ColorAt(float2 uv) { return clamp(SceneColor.SampleLevel(LinearClamp,uv,0).rgb,0,60000.0); }
 float DepthAt(float2 uv) { return SceneDepth.SampleLevel(PointClamp,uv,0); }
-float3 WorldAt(float2 uv, float d)
+// For D3D's LH perspective depth d = P33 + P43 / viewZ.
+// AO and DOF need only view-space coordinates, not two matrix transforms
+// per depth tap. The camera uses a standard forward-Z perspective projection.
+float ViewZ(float depth) { return -projection.w / max(projection.z-depth,1e-8); }
+float3 ViewPosition(float2 uv, float z)
 {
-    float4 h = mul(float4(uv*float2(2,-2)+float2(-1,1), d, 1), inverseVP);
-    return h.xyz / max(h.w, 1e-7);
+    return float3((uv*float2(2,-2)+float2(-1,1))*z/projection.xy,z);
 }
-float ViewZ(float3 p) { return mul(float4(p,1),view).z; }
+float3 WorldOffset(float2 uv, float depth)
+{
+    return mul(float4(ViewPosition(uv,ViewZ(depth)),0),inverseView).xyz;
+}
+float3 WorldAt(float2 uv, float depth)
+{
+    return WorldOffset(uv,depth)+eye.xyz;
+}
 float Exposure()
 {
-    return grade.x * (temporal.x > .5 ? ExposureTexture.Load(int3(0,0,0)) : 1);
+    [branch] if (temporal.x > .5) return grade.x * ExposureTexture.Load(int3(0,0,0));
+    return grade.x;
 }
 
 float4 LogLuminance(Fullscreen i) : SV_Target
@@ -68,24 +80,32 @@ float4 AdaptExposure(Fullscreen i) : SV_Target
     [loop] for (int y=0;y<16;y++) [loop] for (int x=0;x<16;x++)
         logAverage += SceneColor.Load(int3(x,y,0)).r;
     float target = clamp(.18 / exp2(logAverage/256.0), .0625, 16);
-    if (temporal.y > .5)
+    [branch] if (temporal.y > .5)
         target = lerp(ExposureTexture.Load(int3(0,0,0)),target,temporal.z);
     return target;
 }
 
+float3 BloomPrefilter(float3 color, float exposure)
+{
+    float3 c = min(color*exposure,60000.0);
+    float threshold = max(bloomAO.y,0);
+    float brightness = max(c.r,max(c.g,c.b));
+    float knee = max(.001,threshold*.5);
+    float soft = clamp(brightness-threshold+knee,0,2*knee);
+    soft = soft*soft/(4*knee);
+    return c*max(soft,brightness-threshold)/max(brightness,.001);
+}
+
 float4 ExtractBloom(Fullscreen i) : SV_Target
 {
-    // Downsample with a soft threshold, in exposed HDR space.
-    float3 c = (ColorAt(i.uv+size.xy*float2(-1,-1)) +
-                ColorAt(i.uv+size.xy*float2(1,-1)) +
-                ColorAt(i.uv+size.xy*float2(-1,1)) +
-                ColorAt(i.uv+size.xy*float2(1,1))) * (.25*Exposure());
-    c = min(c,60000.0);
-    float brightness = max(c.r,max(c.g,c.b));
-    float knee = max(.001,bloomAO.y*.5);
-    float soft = clamp(brightness-bloomAO.y+knee,0,2*knee);
-    soft = soft*soft/(4*knee);
-    return float4(c*max(soft,brightness-bloomAO.y)/max(brightness,.001),1);
+    // Threshold each tap before averaging so small HDR highlights are not
+    // averaged below the threshold during quarter-resolution downsampling.
+    float exposure = Exposure();
+    float3 c = BloomPrefilter(ColorAt(i.uv+size.xy*float2(-1,-1)),exposure) +
+               BloomPrefilter(ColorAt(i.uv+size.xy*float2(1,-1)),exposure) +
+               BloomPrefilter(ColorAt(i.uv+size.xy*float2(-1,1)),exposure) +
+               BloomPrefilter(ColorAt(i.uv+size.xy*float2(1,1)),exposure);
+    return float4(c*.25,1);
 }
 
 float4 BlurBloom(Fullscreen i) : SV_Target
@@ -108,10 +128,10 @@ float SunVisibility(float3 p)
     return gShadowMap.SampleCmpLevelZero(gShadowSampler,uv,q.z-cShadowSettings.y);
 }
 
-float4 Volumetric(Fullscreen i) : SV_Target
+float4 IntegrateVolume(float2 uv, float depth)
 {
-    if (cDirectionalCount == 0) return 0;
-    float3 delta = WorldAt(i.uv,DepthAt(i.uv))-eye.xyz;
+    if (cDirectionalCount == 0 || cDirectionalLights[0].colorIntensity.a <= 0) return 0;
+    float3 delta = WorldOffset(uv,depth);
     float dist = length(delta);
     float3 ray = delta/max(dist,.0001);
     dist = min(dist,volumeLens.y);
@@ -133,11 +153,75 @@ float4 Volumetric(Fullscreen i) : SV_Target
         cDirectionalLights[0].colorIntensity.a,0,60000.0),1-transmittance);
 }
 
+float4 Volumetric(Fullscreen i) : SV_Target
+{
+    return IntegrateVolume(i.uv,DepthAt(i.uv));
+}
+
+// Bilateral upsampling: only mix quarter-resolution volume samples with
+// compatible scene depth. At a thin silhouette with no compatible sample,
+// integrate that pixel directly instead of letting foreground/background bleed.
+float4 UpsampleVolume(float2 uv, float depth)
+{
+    uint width, height;
+    VolumeTexture.GetDimensions(width,height);
+    float2 dimensions = float2(width,height);
+    float2 pixel = uv*dimensions-.5;
+    int2 basePixel = int2(floor(pixel));
+    float2 f = frac(pixel);
+    float z = ViewZ(depth);
+    float4 total = 0;
+    float weightSum = 0;
+    [unroll] for (int y=0;y<2;y++) [unroll] for (int x=0;x<2;x++)
+    {
+        int2 q = clamp(basePixel+int2(x,y),int2(0,0),int2(width,height)-1);
+        float sampleDepth = DepthAt((float2(q)+.5)/dimensions);
+        float sampleZ = ViewZ(sampleDepth);
+        float relativeDifference = abs(sampleZ-z)/max(z,.1);
+        float compatible = ((depth >= 1) == (sampleDepth >= 1))
+            ? 1-smoothstep(.03,.15,relativeDifference) : 0;
+        float weight = (x != 0 ? f.x : 1-f.x)*(y != 0 ? f.y : 1-f.y)*compatible;
+        total += VolumeTexture.Load(int3(q,0))*weight;
+        weightSum += weight;
+    }
+    [branch] if (weightSum < .025)
+        return IntegrateVolume(uv,depth);
+    return total/weightSum;
+}
+
+float3 ReconstructNormal(float2 uv, float3 center)
+{
+    // Choose the closest-depth neighbor on each axis instead of using quad
+    // derivatives across a silhouette. This prevents sky pixels from
+    // producing bogus normals on foreground geometry.
+    float2 lo = .5*size.xy, hi = 1-lo;
+    float2 left = clamp(uv-float2(size.x,0),lo,hi);
+    float2 right = clamp(uv+float2(size.x,0),lo,hi);
+    float2 top = clamp(uv-float2(0,size.y),lo,hi);
+    float2 bottom = clamp(uv+float2(0,size.y),lo,hi);
+    float zl = ViewZ(DepthAt(left)), zr = ViewZ(DepthAt(right));
+    float zt = ViewZ(DepthAt(top)), zb = ViewZ(DepthAt(bottom));
+    float3 dx = (abs(zl-center.z)<abs(zr-center.z) || right.x<=uv.x)
+        ? center-ViewPosition(left,zl) : ViewPosition(right,zr)-center;
+    float3 dy = (abs(zt-center.z)<abs(zb-center.z) || bottom.y<=uv.y)
+        ? center-ViewPosition(top,zt) : ViewPosition(bottom,zb)-center;
+    // At a viewport boundary prefer the in-bounds difference.
+    if (left.x>=uv.x) dx = ViewPosition(right,zr)-center;
+    if (top.y>=uv.y) dy = ViewPosition(bottom,zb)-center;
+    float3 n = cross(dx,dy);
+    float magnitude = dot(n,n);
+    if (magnitude < 1e-20) return -normalize(center);
+    n *= rsqrt(magnitude);
+    return dot(n,-center)<0 ? -n : n;
+}
+
 float AmbientOcclusion(float2 uv, float3 center, float z, float3 normal)
 {
     // Depth-reconstructed hemisphere test; no normal buffer or geometry pass.
-    float r = bloomAO.w;
-    float radiusUV = min(.15, r*eye.w*.5/max(z,.05));
+    float r = max(bloomAO.w,.001);
+    float radiusUV = min(.15, r*projection.y*.5/max(z,.05));
+    // Sub-pixel radii have no useful depth information at this resolution.
+    if (radiusUV*size.w < .5) return 1;
     float2 aspect = float2(size.x/size.y,1);
     const float2 taps[8] = {
         float2(1,0),float2(.707,.707),float2(0,1),float2(-.707,.707),
@@ -152,7 +236,7 @@ float AmbientOcclusion(float2 uv, float3 center, float z, float3 normal)
             float d = DepthAt(q);
             if (d < 1)
             {
-                float3 offset = WorldAt(q,d)-center;
+                float3 offset = ViewPosition(q,ViewZ(d))-center;
                 float distanceToSample = length(offset);
                 float above = dot(normal,offset)/max(distanceToSample,.001);
                 occlusion += saturate((above-.08)*2)*saturate(1-distanceToSample/r);
@@ -162,12 +246,11 @@ float AmbientOcclusion(float2 uv, float3 center, float z, float3 normal)
     return 1-saturate(occlusion*(bloomAO.z*.5));
 }
 
-float3 LensColor(float2 uv, float depth, float3 world, float viewZ)
+float3 LensColor(float3 color, float2 uv, float depth, float viewZ)
 {
-    float3 color = ColorAt(uv);
     [branch] if (lensFinish.y > 0 && depth < 1)
     {
-        float4 prev = mul(float4(world,1),previousVP);
+        float4 prev = mul(float4(WorldAt(uv,depth),1),previousVP);
         if (prev.w > .0001)
         {
             float2 prevUV = prev.xy/prev.w*float2(.5,-.5)+.5;
@@ -177,8 +260,20 @@ float3 LensColor(float2 uv, float depth, float3 world, float viewZ)
             vel *= min(1,.035/max(length(vel),.0001));
             [branch] if (length(vel*size.zw) > .5)
             {
-                color += ColorAt(uv-vel*.25)+ColorAt(uv-vel*.5)+ColorAt(uv-vel*.75)+ColorAt(uv-vel);
-                color *= .2;
+                float weight = 1;
+                [unroll] for (int j=1;j<=4;j++)
+                {
+                    float2 q = uv-vel*(j*.25);
+                    if (all(q>=0) && all(q<=1))
+                    {
+                        float sampleDepth = DepthAt(q);
+                        float difference = abs(ViewZ(sampleDepth)-viewZ)/max(viewZ,.1);
+                        float w = sampleDepth<1 ? 1-smoothstep(.02,.12,difference) : 0;
+                        color += ColorAt(q)*w;
+                        weight += w;
+                    }
+                }
+                color /= weight;
             }
         }
     }
@@ -196,7 +291,7 @@ float3 LensColor(float2 uv, float depth, float3 world, float viewZ)
             [unroll] for (int j=0;j<8;j++)
             {
                 float2 q = saturate(uv+taps[j]*radius);
-                float sampleZ = ViewZ(WorldAt(q,DepthAt(q)));
+                float sampleZ = ViewZ(DepthAt(q));
                 // Don't pull a sharp foreground object into a blurred background.
                 float sampleCoc = saturate(abs(sampleZ-volumeLens.w)/max(lensFinish.x,.05));
                 float w = sampleZ < viewZ ? sampleCoc : 1;
@@ -219,26 +314,22 @@ float4 Composite(Fullscreen i) : SV_Target
 {
     float2 uv = i.uv;
     float3 color = ColorAt(uv);
-    [branch] if (bloomAO.z > 0 || volumeLens.z > 0 || lensFinish.y > 0)
+    [branch] if (bloomAO.z > 0 || volumeLens.z > 0 || lensFinish.y > 0 || volumeLens.x > 0)
     {
         float depth = DepthAt(uv);
-        float3 world = WorldAt(uv,depth);
-        float z = ViewZ(world);
-        color = LensColor(uv,depth,world,z);
-        [branch] if (bloomAO.z > 0)
+        float z = ViewZ(depth);
+        [branch] if (volumeLens.z > 0 || lensFinish.y > 0)
+            color = LensColor(color,uv,depth,z);
+        [branch] if (bloomAO.z > 0 && depth < 1)
         {
-            // Derivatives must be evaluated before the per-pixel sky branch.
-            float3 n = cross(ddx(world),ddy(world));
-            n *= rsqrt(max(dot(n,n),1e-12));
-            n *= dot(n,eye.xyz-world) < 0 ? -1 : 1;
-            if (depth < 1)
-                color *= AmbientOcclusion(uv,world,z,n);
+            float3 center = ViewPosition(uv,z);
+            color *= AmbientOcclusion(uv,center,z,ReconstructNormal(uv,center));
         }
-    }
-    [branch] if (volumeLens.x > 0)
-    {
-        float4 fog = VolumeTexture.SampleLevel(LinearClamp,uv,0);
-        color = color*(1-fog.a)+fog.rgb;
+        [branch] if (volumeLens.x > 0 && cDirectionalCount > 0 && cDirectionalLights[0].colorIntensity.a > 0)
+        {
+            float4 fog = UpsampleVolume(uv,depth);
+            color = color*(1-fog.a)+fog.rgb;
+        }
     }
     color *= Exposure();
     if (bloomAO.x > 0) color += BloomTexture.SampleLevel(LinearClamp,uv,0).rgb*bloomAO.x;
