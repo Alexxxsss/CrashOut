@@ -1,0 +1,3 @@
+#define CRASHOUT_FOLIAGE_INSTANCED
+#define CRASHOUT_TERRAIN_FOLIAGE
+#include "Pixel.hlsl"

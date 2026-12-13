@@ -27,6 +27,7 @@ namespace CrashOut
             {"auto_streaming",t.autoStreaming},{"lod_enabled",t.lodEnabled},{"cast_shadows",t.castShadows},
             {"wind",{{"enabled",t.wind.enabled},{"direction",t.wind.direction},{"strength",t.wind.strength},{"speed",t.wind.speed},{"gust",t.wind.gust}}},
             {"load_radius",t.loadRadius},{"lod_distance",t.lodDistance},{"texture_tiling",t.textureTiling},
+            {"foliage_distance",t.foliageDistance},{"tree_distance",t.treeDistance},
             {"layers",t.layers},{"layer_tile_sizes",t.layerTileSizes},{"plant_assets",t.plantAssets},{"plant_textures",t.plantTextures},
             {"brush_asset",t.brushAsset},{"samples",std::move(samples)},
             {"species",std::move(species)},{"plants",std::move(plants)}};
@@ -47,6 +48,8 @@ namespace CrashOut
         t.loadRadius=j.value("load_radius",t.loadRadius);
         t.lodDistance=j.value("lod_distance",t.lodDistance);
         t.textureTiling=j.value("texture_tiling",t.textureTiling);
+        t.foliageDistance=j.value("foliage_distance",t.foliageDistance);
+        t.treeDistance=j.value("tree_distance",t.treeDistance);
         if(j.contains("wind"))
         {
             const auto& w=j.at("wind");

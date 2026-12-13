@@ -85,6 +85,7 @@ int main()
         CHECK(!t.Paint(32,32,b,.1f,5));
         mask.values={0,1,1,0}; CHECK(std::abs(mask.Sample(.5f,.5f)-.5f)<.001f);
         b.mask=nullptr;
+        const auto initialPlacementRevision=t.placementRevision;
         for(int i=0;i<3;++i)
         {
             t.plantAssets[i]=i==1?"Assets/Grass.png":"Assets/Tree.obj";
@@ -93,6 +94,7 @@ int main()
             CHECK(t.Paint(60,60,b,.5f,10+i));
         }
         CHECK(!t.plants.empty() && t.species.size()==3);
+        CHECK(t.placementRevision==initialPlacementRevision+3);
         t.plantAssets[2]="Assets/OtherTree.obj"; b.tool=TerrainTool::Tree;
         b.minPlantScale=2.5f; b.maxPlantScale=3.5f;
         CHECK(t.Paint(90,90,b,.5f,20));
@@ -107,14 +109,24 @@ int main()
         b.minPlantScale=4; b.maxPlantScale=3;
         CHECK(!t.Paint(90,90,b,.5f,20));
         t.textureTiling=3.75f;
+        t.foliageDistance=75; t.treeDistance=0;
         t.brushAsset="Assets/Brush.png";
         const auto encoded=EncodeTerrain(t);
         const auto restored=DecodeTerrain(nlohmann::json::parse(encoded.dump()));
         CHECK(restored.textureTiling==3.75f && restored.brushAsset==t.brushAsset);
+        CHECK(restored.foliageDistance==75 && restored.treeDistance==0);
+        auto defaults=encoded; defaults.erase("foliage_distance"); defaults.erase("tree_distance");
+        const auto oldTerrain=DecodeTerrain(defaults);
+        CHECK(oldTerrain.foliageDistance==60 && oldTerrain.treeDistance==150);
+        auto invalidDistance=encoded; invalidDistance["foliage_distance"]=-1;
+        bool rejectedDistance=false;
+        try { DecodeTerrain(invalidDistance); } catch(const std::exception&) {rejectedDistance=true;}
+        CHECK(rejectedDistance);
         CHECK(restored.plants.size()==t.plants.size() && restored.species==t.species);
         CHECK(restored.Get(32,32).weights==t.Get(32,32).weights);
         CHECK(restored.Get(32,32).height==t.Get(32,32).height);
         CHECK(restored.chunkVersions.empty());
+        CHECK(restored.placementRevision==1); // cache stamps are transient
         CHECK(EncodeTerrain(restored)==encoded);
         CHECK(DecodeTerrain(nlohmann::json::object()).textureTiling==8);
         auto invalidJson=encoded; invalidJson["texture_tiling"]=0;
@@ -122,10 +134,21 @@ int main()
         try { DecodeTerrain(invalidJson); } catch(const std::exception&) {invalidScale=true;}
         CHECK(invalidScale);
         b.tool=TerrainTool::Erase; b.radius=50;
+        const auto beforeErase=t.placementRevision;
         CHECK(t.Paint(60,60,b,.1f,15));
+        CHECK(t.placementRevision==beforeErase+1);
         CHECK(t.Paint(90,90,b,.1f,16));
         CHECK(t.plants.empty());
         t.Validate();
+        // Slope-aligned foliage samples height a cell away, whose bilinear
+        // neighbor can cross the boundary. Dirty the wider two-cell halo.
+        TerrainData haloTerrain;
+        TerrainBrush edgeBrush; edgeBrush.radius=.4f; edgeBrush.strength=5;
+        auto edgeStamp=haloTerrain.ChunkVersion(1,0);
+        const auto edgePlacement=haloTerrain.placementRevision;
+        CHECK(haloTerrain.Paint(30,8,edgeBrush,.5f,1));
+        CHECK(haloTerrain.ChunkVersion(1,0)>edgeStamp);
+        CHECK(haloTerrain.placementRevision==edgePlacement);
         // Streaming never mutates the sparse authored data.
         auto count=t.samples.size(); t.autoStreaming=true;
         CHECK(!t.ShouldLoad(0,0,10000,10000,true));

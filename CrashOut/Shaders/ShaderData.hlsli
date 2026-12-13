@@ -20,6 +20,10 @@ struct PixelInput
     float3 worldPosition : TEXCOORD0;
     float3 worldNormal : TEXCOORD1;
     float3 localPosition : TEXCOORD2;
+#ifdef CRASHOUT_FOLIAGE_INSTANCED
+    nointerpolation float4 foliageWeights : TEXCOORD3;
+    nointerpolation float4 foliageAnchor : TEXCOORD4;
+#endif
 };
 
 SamplerState gTextureSampler : register(s0);

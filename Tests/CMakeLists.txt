@@ -113,3 +113,9 @@ target_compile_definitions(CrashOutTerrainShaderTests PRIVATE CRASHOUT_SOURCE_DI
 target_link_libraries(CrashOutTerrainShaderTests PRIVATE d3dcompiler dxguid)
 add_test(NAME Renderer.TerrainShaders COMMAND CrashOutTerrainShaderTests)
 set_tests_properties(Renderer.TerrainShaders PROPERTIES TIMEOUT 30)
+
+# CPU-only foliage range and camera-frustum checks.
+add_executable(CrashOutFoliageVisibilityTests FoliageVisibilityTests.cpp)
+target_include_directories(CrashOutFoliageVisibilityTests PRIVATE "${PROJECT_SOURCE_DIR}/CrashOut")
+add_test(NAME Renderer.FoliageVisibility COMMAND CrashOutFoliageVisibilityTests)
+set_tests_properties(Renderer.FoliageVisibility PROPERTIES TIMEOUT 30)

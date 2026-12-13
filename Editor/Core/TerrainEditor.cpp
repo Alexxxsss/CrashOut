@@ -232,6 +232,12 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
                 ImGui::DragFloat("LOD distance",&t.lodDistance,1,1,4096,"%.0f",ImGuiSliderFlags_AlwaysClamp);
                 changed|=ImGui::IsItemDeactivatedAfterEdit();
                 ImGui::EndDisabled();
+                ImGui::DragFloat("Foliage distance",&t.foliageDistance,1,0,100000,"%.0f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Grass and mesh foliage range in world units. 0 = unlimited.");
+                ImGui::DragFloat("Tree distance",&t.treeDistance,1,0,100000,"%.0f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Tree range in world units. 0 = unlimited.");
                 changed|=ImGui::Checkbox("Cast shadows",&t.castShadows);
                 ImGui::SeparatorText("Wind");
                 changed|=ImGui::Checkbox("Enable wind",&t.wind.enabled);

@@ -513,6 +513,26 @@ void Model::RenderPart(size_t part,const CrashOut::Pose* pose)
     RenderRange(section.firstIndex,section.indexCount,pose);
 }
 
+void Model::RenderInstanced(uint32_t instanceCount)
+{
+    if (!instanceCount || !myIndexCount || !myVertexBuffer || !myIndexBuffer) return;
+
+    auto* context = myRenderer->GetContext();
+    ID3D11Buffer* vertices = GetDrawVertexBuffer(nullptr);
+    UINT stride = sizeof(Vertex), offset = 0;
+    context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
+    context->IASetIndexBuffer(myIndexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->DrawIndexedInstanced(myIndexCount, instanceCount, 0, 0, 0);
+
+    if (auto* sample = CrashOut::Profiler::GetFrame())
+    {
+        ++sample->modelDraws;
+        sample->modelVertices += uint64_t(myVertexCount) * instanceCount;
+        sample->modelTriangles += uint64_t(myIndexCount / 3) * instanceCount;
+    }
+}
+
 void Model::RenderRange(uint32_t first,uint32_t count,const CrashOut::Pose* pose)
 {
     if (!count || !myVertexBuffer || !myIndexBuffer)

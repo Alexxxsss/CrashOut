@@ -284,6 +284,7 @@ void ProfilerPanel::Draw()
                 TimingRow(f, Stage::Physics, "Physics step + sync", true);
                 TimingRow(f, Stage::Audio, "Audio update", true);
                 TimingRow(f, Stage::Scene, "Scene rendering");
+                TimingRow(f, Stage::TerrainPrepare, "Terrain / foliage preparation", true);
                 TimingRow(f, Stage::Shadows, "Shadow pass", true);
                 TimingRow(f, Stage::Opaque, "Opaque submission", true);
                 TimingRow(f, Stage::Transparent, "Transparent submission", true);
@@ -317,6 +318,14 @@ void ProfilerPanel::Draw()
             Count("Skipped mesh items (missing model/transform)", f.skippedMeshes);
             Count("Camera-frustum culled mesh items", f.culledMeshes);
             Count("Scene mesh components", s.meshes);
+            ImGui::Separator();
+            Count("Visible foliage instances", f.foliageVisible);
+            Count("Foliage distance culled", f.foliageDistanceCulled);
+            Count("Foliage frustum culled", f.foliageFrustumCulled);
+            Count("Foliage instance batches", f.foliageBatches);
+            Count("Foliage spatial groups tested", f.foliageGroupsTested);
+            Count("Foliage spatial groups rejected", f.foliageGroupsRejected);
+            Count("Foliage chunk cache rebuilds", f.foliageCacheRebuilds);
             ImGui::TextWrapped("Model counters exclude skybox, gizmos and ImGui. Shader/material Use calls count bindings, not unique state switches. Culling excludes animated/custom-shader meshes and does not affect shadow submissions.");
             ImGui::Separator();
             ImGui::TextUnformatted("Editor UI");

@@ -78,6 +78,8 @@ public:
     void CreateProcedural(const std::vector<Vertex>& vertices,const std::vector<uint32_t>& indices);
 	void Render(const CrashOut::Pose* pose = nullptr);
     void RenderPart(size_t part, const CrashOut::Pose* pose = nullptr);
+    // The calling shader obtains per-instance data via SV_InstanceID.
+    void RenderInstanced(uint32_t instanceCount);
     const std::vector<ModelPart>& GetParts() const { return myParts; }
     Material* ResolveMaterial(size_t part, const MaterialComponent* component) const;
     const std::string& GetMaterialName(size_t part) const;

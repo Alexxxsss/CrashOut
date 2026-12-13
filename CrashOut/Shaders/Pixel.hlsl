@@ -145,13 +145,19 @@ float4 main(PixelInput input) : SV_TARGET
     clip(albedo.a-max(cCustomParameters.x,0.001f));
     if(cCustomParameters.y>0)
     {
+#ifdef CRASHOUT_FOLIAGE_INSTANCED
+        float2 pos=input.foliageAnchor.xy;
+        float4 groundWeights=input.foliageWeights;
+#else
         float2 pos=cGroundAnchor.xy;
+        float4 groundWeights=cGroundWeights;
+#endif
         float3 a=(cTextureFlags & 2u) ? gNormalMap.Sample(gTextureSampler,TerrainUV(pos,0)).rgb : float3(.28,.43,.20);
         float3 b=(cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,TerrainUV(pos,1)).rgb : float3(.36,.24,.13);
         float3 c=(cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,TerrainUV(pos,2)).rgb : float3(.44,.45,.43);
         float3 d=(cTextureFlags & 16u) ? gOcclusionMap.Sample(gTextureSampler,TerrainUV(pos,3)).rgb : float3(.72,.65,.42);
-        float3 ground=dot(cGroundWeights, float4(1,1,1,1))>0 ?
-            a*cGroundWeights.x+b*cGroundWeights.y+c*cGroundWeights.z+d*cGroundWeights.w : a;
+        float3 ground=dot(groundWeights, float4(1,1,1,1))>0 ?
+            a*groundWeights.x+b*groundWeights.y+c*groundWeights.z+d*groundWeights.w : a;
         albedo.rgb=lerp(albedo.rgb,ground,saturate(cCustomParameters.y));
     }
     return float4(CalculateLighting(input.worldPosition,normalize(input.worldNormal),albedo.rgb,.85,0,1),1);

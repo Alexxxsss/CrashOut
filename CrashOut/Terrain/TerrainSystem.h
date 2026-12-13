@@ -1,6 +1,7 @@
 #pragma once
 #include "TerrainComponent.h"
 #include <DirectXMath.h>
+#include <DirectXCollision.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <memory>
@@ -29,13 +30,22 @@ namespace CrashOut
         Microsoft::WRL::ComPtr<ID3D11Buffer> terrainConstants;
         TerrainShaderData terrainData;
         Microsoft::WRL::ComPtr<ID3D11SamplerState> cardSampler;
+        // Instanced main/shadow batches share the cached placement format
+        // and animation constants; off-screen shadow casters use their own list.
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> instances;
+        uint32_t instanceCount = 0;
+        bool mainPass = true;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> foliageConstants;
+        // Terrain-local conservative bounds of shadow-casting spatial groups.
+        std::vector<DirectX::BoundingBox> shadowBounds;
     };
     class TerrainSystem
     {
     public:
         // Only active chunks own generated models and splat textures.
         std::vector<TerrainDraw> Prepare(Registry& registry, ResourceManager& resources,
-            const DirectX::XMFLOAT3& eye);
+            const DirectX::XMFLOAT3& eye, DirectX::FXMMATRIX view,
+            const DirectX::BoundingFrustum& frustum);
         static void Draw(const std::vector<TerrainDraw>& draws, Shader& standard,
             DirectX::FXMMATRIX viewProjection, const DirectX::XMFLOAT3& eye);
         static bool Raycast(const TerrainComponent& terrain, DirectX::FXMVECTOR localOrigin,

@@ -38,7 +38,9 @@ void RenderSystem::Render(
     auto cameraWorld = XMMatrixInverse(nullptr,view);
     XMFLOAT3 eye;
     XMStoreFloat3(&eye,cameraWorld.r[3]);
-    auto terrain = resources ? myTerrainSystem.Prepare(aRegistry,*resources,eye) :
+    BoundingFrustum frustum;
+    BoundingFrustum::CreateFromMatrix(frustum, projection);
+    auto terrain = resources ? myTerrainSystem.Prepare(aRegistry,*resources,eye,view,frustum) :
         std::vector<CrashOut::TerrainDraw>{};
 
     {
@@ -52,8 +54,6 @@ void RenderSystem::Render(
     auto* context = aDefaultMaterial.GetContext();
     struct DrawItem { Entity entity; MeshComponent* mesh; Material* material; size_t part; XMFLOAT4X4 world; float z; };
     std::vector<DrawItem> opaque, transparent;
-    BoundingFrustum frustum;
-    BoundingFrustum::CreateFromMatrix(frustum, projection);
     std::size_t culled = 0, skipped = 0;
     if (meshPool) for (auto& [entity, mesh] : meshPool->data)
     {

@@ -75,6 +75,9 @@ namespace CrashOut
         bool autoStreaming = true, lodEnabled = true, castShadows = true;
         int loadRadius = 3;
         float lodDistance = 48, textureTiling = 8;
+        // World-space distance limits, independent of terrain mesh LOD.
+        // Zero disables the corresponding distance limit.
+        float foliageDistance = 60, treeDistance = 150;
         TerrainWind wind;
         std::array<std::string,4> layers;
         // X/Y sizes in terrain-local units (Y maps to terrain Z).
@@ -92,6 +95,9 @@ namespace CrashOut
         std::vector<TerrainPlantSpecies> species;
         std::vector<TerrainPlant> plants;
         uint64_t revision = 1;
+        // Placement-index stamp, not serialized. Paint updates it independently
+        // of mesh/surface revisions. Direct edits should call Touch().
+        uint64_t placementRevision = 1;
         std::map<int,uint64_t> chunkVersions; // transient dirty stamps
         uint64_t ChunkVersion(int cx,int cz) const;
 

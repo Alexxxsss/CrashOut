@@ -264,9 +264,12 @@ namespace CrashOut
                 if (value.height==0 && value.weights==TerrainSample{}.weights) samples.erase(key); else samples[key]=value;
             changed=!updates.empty();
         }
+        if (changed && b.tool>=TerrainTool::FoliageMesh) ++placementRevision;
         if (changed && b.tool<TerrainTool::FoliageMesh)
         {
-            float size=TerrainCells*cellSize, halo=cellSize;
+            // Cached ground-aligned plants sample +/- one cell, including
+            // that sample's bilinear neighbors across chunk boundaries.
+            float size=TerrainCells*cellSize, halo=2*cellSize;
             for(int cz=0;cz<chunksZ;++cz) for(int cx=0;cx<chunksX;++cx)
                 if(x+b.radius+halo>=cx*size && x-b.radius-halo<=(cx+1)*size &&
                    z+b.radius+halo>=cz*size && z-b.radius-halo<=(cz+1)*size)
@@ -280,6 +283,8 @@ namespace CrashOut
         check(chunksX>=1 && chunksZ>=1 && chunksX<=TerrainMaxChunks && chunksZ<=TerrainMaxChunks);
         check(std::isfinite(cellSize)&&cellSize>=.25f&&cellSize<=16 && loadRadius>=0&&loadRadius<=16);
         check(std::isfinite(lodDistance)&&lodDistance>=1&&std::isfinite(textureTiling)&&textureTiling>0);
+        check(std::isfinite(foliageDistance)&&foliageDistance>=0&&foliageDistance<=100000 &&
+            std::isfinite(treeDistance)&&treeDistance>=0&&treeDistance<=100000);
         check(wind.IsValid());
         auto path=[&](const std::string& p){check(p.empty() || (p.rfind("Assets/",0)==0 && p.find("..")==std::string::npos && p.find('\\')==std::string::npos && p.find(':')==std::string::npos));};
         for(auto& p:layers) path(p);

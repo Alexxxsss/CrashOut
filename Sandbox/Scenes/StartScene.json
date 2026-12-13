@@ -5087,7 +5087,8 @@
             0.30000001192092896
           ],
           "enabled": true,
-          "intensity": 0.6499999761581421
+          "intensity": 0.6499999761581421,
+          "shadow_distance": 0.0
         },
         "Transform": {
           "position": [
@@ -5201,7 +5202,8 @@
           "far_plane": 100.0,
           "fov": 50.0,
           "is_primary": true,
-          "near_plane": 0.009999999776482582
+          "near_plane": 0.009999999776482582,
+          "post_fx": false
         },
         "Transform": {
           "position": [

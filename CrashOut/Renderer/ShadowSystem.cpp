@@ -4,6 +4,7 @@
 #include "Animation/AnimationSystem.h"
 #include "Renderer.h"
 #include "Model.h"
+#include "Shader.h"
 #include "Camera.h"
 #include "ShadowCoverage.h"
 #include <limits>
@@ -278,10 +279,10 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
     const float cx=horizontal.center,cy=vertical.center;
     // Include off-screen casters whose light-space footprints overlap the map.
     // This also removes the old fixed 70/180-unit depth clipping.
-    auto includeCaster=[&](const Model& model,FXMMATRIX world)
+    auto includeCaster=[&](const BoundingBox& bounds,FXMMATRIX world)
     {
         BoundingBox box;
-        model.GetBounds().Transform(box,world*rotation);
+        bounds.Transform(box,world*rotation);
         if(!horizontal.Overlaps(box.Center.x,box.Extents.x) ||
            !vertical.Overlaps(box.Center.y,box.Extents.y)) return;
         lo.z=(std::min)(lo.z,box.Center.z-box.Extents.z);
@@ -289,9 +290,19 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
     };
     if(meshPool) for(const auto& [entity,mesh]:meshPool->data)
         if(mesh.model && mesh.castShadows && registry.HasComponent<TransformComponent>(entity))
-            includeCaster(*mesh.model,CrashOut::TransformSystem::GetWorldMatrix(registry,entity));
+            includeCaster(mesh.model->GetBounds(),CrashOut::TransformSystem::GetWorldMatrix(registry,entity));
     for(const auto& item:terrain)
-        if(item.shadow && item.model) includeCaster(*item.model,XMLoadFloat4x4(&item.world));
+    {
+        if(!item.shadow || !item.model) continue;
+        const auto world=XMLoadFloat4x4(&item.world);
+        if(item.instanceCount)
+        {
+            // Animated instances use cached conservative bounds per group,
+            // not the origin/extent of a single undeformed plant.
+            for(const auto& bound:item.shadowBounds) includeCaster(bound,world);
+        }
+        else includeCaster(item.model->GetBounds(),world);
+    }
     const float zOrigin=lo.z-20.f;
     const float depth=(std::max)(1.f,hi.z-zOrigin+20.f);
     const auto lightView=rotation*XMMatrixTranslation(-cx,-cy,-zOrigin);
@@ -361,7 +372,31 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
 
         for(const auto& item:terrain)
         {
-            if(!item.shadow) continue;
+            if(!item.shadow || !item.model) continue;
+            if(item.instanceCount)
+            {
+                if(!item.material || !item.material->customShader || !item.instances || !item.foliageConstants) continue;
+                // Reuse the production vertex animation for mesh-foliage
+                // shadows, with the same time and wind and light MVP.
+                auto& shader=*item.material->customShader;
+                const auto world=XMLoadFloat4x4(&item.world);
+                shader.Use();
+                shader.UpdateObjectBuffer(world,world*myLightViewProjection);
+                context->PSSetShader(nullptr,nullptr,0);
+                context->VSSetShaderResources(8,1,item.instances.GetAddressOf());
+                context->VSSetConstantBuffers(5,1,item.foliageConstants.GetAddressOf());
+                item.model->RenderInstanced(item.instanceCount);
+
+                ID3D11ShaderResourceView* emptySrv=nullptr;
+                ID3D11Buffer* emptyBuffer=nullptr;
+                context->VSSetShaderResources(8,1,&emptySrv);
+                context->VSSetConstantBuffers(5,1,&emptyBuffer);
+                // Later non-instanced terrain draws still use the depth shader.
+                context->IASetInputLayout(myInputLayout.Get());
+                context->VSSetShader(myDepthVS.Get(),nullptr,0);
+                context->VSSetConstantBuffers(0,1,myDepthObjectBuffer.GetAddressOf());
+                continue;
+            }
             ShadowObjectConstants object{};
             object.worldLightViewProjection=XMMatrixTranspose(XMLoadFloat4x4(&item.world)*myLightViewProjection);
             context->UpdateSubresource(myDepthObjectBuffer.Get(),0,nullptr,&object,0,0);
