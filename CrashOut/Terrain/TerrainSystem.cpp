@@ -84,10 +84,12 @@ namespace CrashOut
                 float x=i?0:.5f, z=i?.5f:0;
                 for(int back=0;back<2;++back)
                 {
-                    float nx=i?1:0,nz=i?0:-1; if(back){nx=-nx;nz=-nz;}
+                    // Texture cards approximate a clump of vegetation, not a flat wall.
+                    // Give both faces and both crossed planes the same terrain-local up
+                    // lighting normal so camera-facing yaw and wind shear cannot flip the light.
                     uint32_t k=uint32_t(v.size());
-                    v.insert(v.end(),{{{-x,0,-z},{0,1},{nx,0,nz}},{{-x,1,-z},{0,0},{nx,0,nz}},
-                        {{x,1,z},{1,0},{nx,0,nz}},{{x,0,z},{1,1},{nx,0,nz}}});
+                    v.insert(v.end(),{{{-x,0,-z},{0,1},{0,1,0}},{{-x,1,-z},{0,0},{0,1,0}},
+                        {{x,1,z},{1,0},{0,1,0}},{{x,0,z},{1,1},{0,1,0}}});
                     if(back) indices.insert(indices.end(),{k,k+2,k+1,k,k+3,k+2});
                     else indices.insert(indices.end(),{k,k+1,k+2,k,k+2,k+3});
                 }

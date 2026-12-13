@@ -188793,7 +188793,7 @@
               ],
               "cross_planes": false,
               "diffuse": "",
-              "ground_blend": 0.0,
+              "ground_blend": 1.0,
               "height": 1.0,
               "kind": 1,
               "max_scale": 1.2000000476837158,

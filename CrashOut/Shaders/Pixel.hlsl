@@ -30,11 +30,17 @@ float SampleSunShadow(float3 worldPosition)
 float3 SurfaceLight(float3 n, float3 l, float3 v, float3 base, float roughness, float metallic)
 {
     float nl = saturate(dot(n,l));
+#ifdef CRASHOUT_TERRAIN_FOLIAGE
+    // Texture foliage is a matte cutout. Do not let the camera-dependent
+    // specular half-vector brighten or darken the cards as the view rotates.
+    return nl * base;
+#else
     float3 h = l + v;
     h *= rsqrt(max(dot(h,h), 1e-8));
     float power = max(2.0, 2.0 / max(roughness*roughness, 0.0025) - 2.0);
     float3 f0 = lerp(float3(0.04,0.04,0.04), base, metallic);
     return nl * (base * (1.0-metallic) + f0 * pow(saturate(dot(n,h)),power));
+#endif
 }
 float3 CalculateLighting(float3 worldPosition, float3 normal, float3 base, float roughness, float metallic, float ao)
 {
