@@ -24,6 +24,8 @@ void MaterialAsset::Validate() const
     if (!unit(color.x) || !unit(color.y) || !unit(color.z) || !unit(color.w) ||
         !unit(roughness) || !unit(metallic) || !std::isfinite(normalStrength) || normalStrength < 0 || normalStrength > 4)
         throw std::runtime_error("Invalid material parameters.");
+    for(float v:{tileSize.x,tileSize.y})
+        if(!std::isfinite(v)||v<.001f||v>1024.f) throw std::runtime_error("Invalid material tile size.");
     if (!std::isfinite(emissionIntensity) || emissionIntensity < 0 || emissionIntensity > 100)
         throw std::runtime_error("Invalid emission intensity.");
     for (float v : {emission.x,emission.y,emission.z,customParameters.x,customParameters.y,customParameters.z,customParameters.w})
@@ -54,6 +56,8 @@ MaterialAsset MaterialAsset::Load(const fs::path& path)
     };
     std::array<float,4> color{1,1,1,1}, custom{0,0,0,0};
     std::array<float,3> emission{0,0,0};
+    std::array<float,2> tile{1,1};
+    vec("tile_size",tile); a.tileSize={tile[0],tile[1]};
     vec("color",color); vec("emission",emission); vec("custom_parameters",custom);
     a.color={color[0],color[1],color[2],color[3]};
     a.emission={emission[0],emission[1],emission[2]};
@@ -68,6 +72,7 @@ void MaterialAsset::Save(const fs::path& path) const
         {"vertex_shader",vertexShader},{"pixel_shader",pixelShader},{"normal_strength",normalStrength},
         {"roughness",roughness},{"metallic",metallic},{"transparent",transparent},{"unlit",unlit},
         {"color",{color.x,color.y,color.z,color.w}},{"emission",{emission.x,emission.y,emission.z}},{"emission_intensity",emissionIntensity},
+        {"tile_size",{tileSize.x,tileSize.y}},
         {"custom_parameters",{customParameters.x,customParameters.y,customParameters.z,customParameters.w}}};
     auto tmp=path; tmp+=L".tmp";
     std::ofstream f(tmp,std::ios::trunc);

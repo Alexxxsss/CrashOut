@@ -732,6 +732,9 @@ void Inspector::DrawAsset(const std::filesystem::path& path,bool disabled)
             ImGui::ColorEdit3("Emission Color",&m.emission.x,ImGuiColorEditFlags_HDR|ImGuiColorEditFlags_Float);
             ImGui::SliderFloat("Emission Intensity",&m.emissionIntensity,0,100,"%.2f",ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
             ImGui::SeparatorText("Texture Maps");
+            ImGui::DragFloat2("Tile size X / Y",&m.tileSize.x,.01f,.001f,1024.f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("UV units per repeat. 1 = original size; 0.5 = two repeats.");
+            if(ImGui::SmallButton("Reset tile size")) m.tileSize={1,1};
             // Each picker reports problems without aborting the ImGui ID stack.
             try
             {

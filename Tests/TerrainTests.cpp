@@ -1,6 +1,8 @@
 #include "TestSupport.h"
 #include "Terrain/TerrainData.h"
 #include "Terrain/TerrainSerialization.h"
+#include "Renderer/ShadowCoverage.h"
+#include <limits>
 #include <iostream>
 #include <numeric>
 #include <cmath>
@@ -131,6 +133,118 @@ int main()
         TerrainData invalid=t; invalid.layers[0]="../evil.png";
         bool rejected=false; try{invalid.Validate();}catch(const std::exception&){rejected=true;}
         CHECK(rejected);
+        // Independent terrain-local tile sizes, including legacy repeats migration.
+        TerrainData lists;
+        lists.cellSize=2; lists.textureTiling=4;
+        CHECK(lists.TileSize(0)[0]==16 && lists.TileSize(0)[1]==16);
+        lists.layerTileSizes[1]={3.5f,7.f};
+        CHECK(lists.TileSize(1)[0]==3.5f && lists.TileSize(1)[1]==7.f);
+        CHECK(lists.TileSize(0)[0]==16);
+        TerrainPlantSpecies card{1,"Assets/Grass.png",{}};
+        card.name="Grass"; card.billboard=true; card.crossPlanes=false;
+        card.randomRotation=false; card.color={.2f,.7f,.4f}; card.groundBlend=.6f;
+        card.alphaCutoff=.3f; card.minScale=2; card.maxScale=3; card.spacing=.1f;
+        int grass=lists.AddSpecies(card);
+        int fern=lists.AddSpecies(card); // same asset is allowed in multiple independently editable entries
+        TerrainPlantSpecies tree{2,"Assets/Tree.obj",{}};
+        tree.castShadows=false; tree.width=2; tree.height=3;
+        int oak=lists.AddSpecies(tree);
+        TerrainPlantSpecies mesh{0,"Assets/Fern.obj",{}};
+        mesh.alignToGround=true;
+        int meshIndex=lists.AddSpecies(mesh);
+        CHECK(grass==0 && fern==1 && oak==2 && meshIndex==3);
+        TerrainBrush scatter; scatter.radius=12; scatter.strength=30;
+        scatter.tool=TerrainTool::FoliageTexture; scatter.species=grass;
+        CHECK(lists.Paint(24,24,scatter,.5f,42));
+        scatter.species=fern; CHECK(lists.Paint(24,24,scatter,.5f,43));
+        scatter.species=oak; CHECK(!lists.Paint(24,24,scatter,.5f,44)); // type mismatch
+        scatter.tool=TerrainTool::Tree; CHECK(lists.Paint(40,40,scatter,.5f,45));
+        auto beforeEdit=lists.plants.size();
+        auto changedCard=card; changedCard.name="Edited grass"; changedCard.minScale=4; changedCard.maxScale=5;
+        CHECK(lists.EditSpecies(grass,changedCard));
+        CHECK(lists.plants.size()==beforeEdit);
+        for(auto& plant:lists.plants)
+        {
+            if(plant.species==grass) CHECK(plant.scale>=4 && plant.scale<=5);
+            if(plant.species==fern) CHECK(plant.scale>=2 && plant.scale<=3);
+        }
+        auto restoredLists=DecodeTerrain(EncodeTerrain(lists));
+        CHECK(restoredLists.species==lists.species && restoredLists.layerTileSizes==lists.layerTileSizes);
+        CHECK(restoredLists.plants.size()==beforeEdit);
+        auto countGrass=std::count_if(lists.plants.begin(),lists.plants.end(),[&](const auto& p){return p.species==grass;});
+        CHECK(restoredLists.RemoveSpecies(grass));
+        CHECK(restoredLists.plants.size()==beforeEdit-countGrass && restoredLists.species.size()==3);
+        CHECK(restoredLists.species[0]==card && restoredLists.species[1]==tree && restoredLists.species[2]==mesh);
+        for(auto& plant:restoredLists.plants) CHECK(plant.kind==restoredLists.species[plant.species].kind);
+        CHECK(DecodeTerrain(EncodeTerrain(restoredLists)).species.size()==3);
+        CHECK(restoredLists.RemoveSpecies(2)); // unpainted entry
+        CHECK(restoredLists.plants.size()==beforeEdit-countGrass);
+        auto legacy=EncodeTerrain(lists);
+        legacy.erase("layer_tile_sizes");
+        legacy["plant_assets"][0]="Assets/OldMesh.obj";
+        auto migrated=DecodeTerrain(legacy);
+        CHECK(migrated.species.size()==5 && migrated.plantAssets[0].empty());
+        CHECK(migrated.TileSize(1)[0]==16 && migrated.TileSize(1)[1]==16);
+        CHECK(migrated.RemoveSpecies(4));
+        CHECK(DecodeTerrain(EncodeTerrain(migrated)).species.size()==4);
+        auto badTile=EncodeTerrain(lists); badTile["layer_tile_sizes"][1]={-1,2};
+        bool rejectedTile=false; try{DecodeTerrain(badTile);}catch(const std::exception&){rejectedTile=true;}
+        CHECK(rejectedTile);
+        lists.samples[0].weights={0,1,0,0};
+        auto ground=lists.GroundWeights(1,1);
+        CHECK(std::abs(ground[1]-.25f)<.001f);
+        // A terrain-local wind field is deterministic at a given time, coherent
+        // across nearby plants, and independent of placement/streaming order.
+        TerrainWind wind;
+        wind.direction=73; wind.strength=.32f; wind.speed=1.6f; wind.gust=.8f;
+        const auto v=wind.Sample(31,35,3.5,1);
+        const auto again=wind.Sample(31,35,3.5,1);
+        CHECK(v==again);
+        CHECK(std::hypot(v[0],v[1])>0);
+        const auto twice=wind.Sample(31,35,3.5,2);
+        CHECK(std::abs(twice[0]-2*v[0])<.00001f && std::abs(twice[1]-2*v[1])<.00001f);
+        const auto zero=wind.Sample(31,35,3.5,0);
+        CHECK(zero[0]==0 && zero[1]==0);
+        const auto later=wind.Sample(31,35,4.5,1);
+        CHECK(v!=later);
+        auto neighbor=wind.Sample(31.1f,35,3.5,1);
+        CHECK(std::hypot(neighbor[0]-v[0],neighbor[1]-v[1])<.02f);
+        wind.enabled=false;
+        auto stopped=wind.Sample(31,35,3.5,1);
+        CHECK(stopped[0]==0 && stopped[1]==0);
+        wind.enabled=true;
+        wind.speed=0;
+        CHECK(wind.Sample(31,35,3.5,1)==wind.Sample(31,35,8,1));
+        wind.speed=1.6f;
+        lists.wind=wind;
+        lists.species[0].windInfluence=1.7f;
+        lists.species[2].windInfluence=.1f;
+        const auto windSave=EncodeTerrain(lists);
+        const auto windLoad=DecodeTerrain(windSave);
+        CHECK(windLoad.wind==wind && windLoad.species==lists.species);
+        auto oldWindSave=windSave; oldWindSave.erase("wind");
+        for(auto& sp:oldWindSave["species"]) sp.erase("wind_influence");
+        CHECK(DecodeTerrain(oldWindSave).wind==TerrainWind{});
+        CHECK(DecodeTerrain(oldWindSave).species[0].windInfluence==.5f);
+        auto badWind=windSave; badWind["wind"]["strength"]=-1;
+        bool rejectedWind=false; try{DecodeTerrain(badWind);}catch(const std::exception&){rejectedWind=true;}
+        CHECK(rejectedWind);
+        auto invalidSpecies=lists.species[0]; invalidSpecies.windInfluence=3;
+        CHECK(!lists.EditSpecies(0,invalidSpecies));
+        // A translated light-space camera slice fits equally far from origin.
+        const auto axis=FitShadowAxis(-70,100,90,4096);
+        const auto moved=FitShadowAxis(9930,10100,90,4096);
+        CHECK(axis.span==moved.span);
+        CHECK(std::abs((moved.center-axis.center)-10000)<axis.span/4096);
+        CHECK(moved.Overlaps(10090,0));
+        CHECK(moved.Overlaps(moved.center+moved.span*.5f+2,3));
+        CHECK(!moved.Overlaps(moved.center+moved.span*.5f+5,3));
+        CHECK((moved.center-moved.span*.5f)<9930 && (moved.center+moved.span*.5f)>10100);
+        const float noTerrain=std::numeric_limits<float>::infinity();
+        CHECK(ShadowViewDistance(256,.1f,50000,noTerrain)==256);
+        CHECK(ShadowViewDistance(256,.1f,100,noTerrain)==100);
+        CHECK(ShadowViewDistance(256,.1f,50000,500)==628);
+        CHECK(ShadowViewDistance(256,.1f,600,500)==600);
         std::cout << "Terrain data tests passed\n";
         return 0;
     }

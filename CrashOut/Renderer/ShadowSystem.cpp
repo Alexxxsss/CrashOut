@@ -4,6 +4,9 @@
 #include "Animation/AnimationSystem.h"
 #include "Renderer.h"
 #include "Model.h"
+#include "Camera.h"
+#include "ShadowCoverage.h"
+#include <limits>
 #include "DXError.h"
 #include "../Core/AssetPath.h"
 #include "../Ecs/Registry.h"
@@ -37,6 +40,11 @@ void ShadowSystem::SetCoverage(float width, float height)
 {
     myCoverageWidth = (std::max)(1.0f, width);
     myCoverageHeight = (std::max)(1.0f, height);
+}
+
+void ShadowSystem::SetDistance(float distance)
+{
+    if(std::isfinite(distance)) myDistance=std::clamp(distance,16.f,8192.f);
 }
 
 void ShadowSystem::SetBias(float bias)
@@ -183,7 +191,7 @@ void ShadowSystem::Init(Renderer& renderer, UINT resolution)
         "Create shadow vertex layout");
 }
 
-void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::TerrainDraw>& terrain)
+void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::TerrainDraw>& terrain,const Camera* camera)
 {
     myHasShadow = false;
     if (!myEnabled || !myRenderer)
@@ -211,18 +219,85 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
         return;
 
     const XMFLOAT3 direction = NormalizeOrDefault(sun->direction);
-    const XMVECTOR target = XMLoadFloat3(&myFocus);
     const XMVECTOR dir = XMLoadFloat3(&direction);
-    const XMVECTOR eye = XMVectorSubtract(target, XMVectorScale(dir, 70.0f));
     const XMVECTOR up =
         (std::abs(direction.y) > 0.98f)
         ? XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f)
         : XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
-
-    const XMMATRIX lightView = XMMatrixLookAtLH(eye, target, up);
-    const XMMATRIX lightProjection = XMMatrixOrthographicLH(
-        myCoverageWidth, myCoverageHeight, 0.1f, 180.0f);
-    myLightViewProjection = lightView * lightProjection;
+    // Fit the directional light to the current camera, not the world origin.
+    // Use a rotation-only light space so both camera and caster bounds can be
+    // projected consistently, including objects outside the camera frustum.
+    const XMMATRIX rotation=XMMatrixLookToLH(XMVectorZero(),dir,up);
+    constexpr float inf=(std::numeric_limits<float>::max)();
+    XMFLOAT3 lo{inf,inf,inf},hi{-inf,-inf,-inf};
+    auto include=[&](FXMVECTOR worldPoint)
+    {
+        XMFLOAT3 p; XMStoreFloat3(&p,XMVector3TransformCoord(worldPoint,rotation));
+        lo.x=(std::min)(lo.x,p.x); lo.y=(std::min)(lo.y,p.y); lo.z=(std::min)(lo.z,p.z);
+        hi.x=(std::max)(hi.x,p.x); hi.y=(std::max)(hi.y,p.y); hi.z=(std::max)(hi.z,p.z);
+    };
+    if(camera)
+    {
+        XMFLOAT4X4 projection; XMStoreFloat4x4(&projection,camera->GetProjection());
+        float sx=1.f/projection._11,sy=1.f/projection._22;
+        const auto view=camera->GetView();
+        const auto inverseView=XMMatrixInverse(nullptr,view);
+        const float ne=camera->GetNearPlane();
+        const float distance=std::isfinite(sun->shadowDistance)&&sun->shadowDistance>0?
+            std::clamp(sun->shadowDistance,16.f,8192.f):myDistance;
+        // When looking down from a high editor overview, extend coverage to
+        // the nearest visible resident terrain rather than stopping in midair.
+        float nearest=inf;
+        for(const auto& item:terrain) if(item.splat && item.model)
+        {
+            BoundingBox box;
+            item.model->GetBounds().Transform(box,XMLoadFloat4x4(&item.world)*view);
+            float front=box.Center.z-box.Extents.z,back=box.Center.z+box.Extents.z;
+            if(back<ne || front>camera->GetFarPlane()) continue;
+            if(std::abs(box.Center.x)-box.Extents.x>back*sx ||
+                std::abs(box.Center.y)-box.Extents.y>back*sy) continue;
+            nearest=(std::min)(nearest,(std::max)(ne,front));
+        }
+        const float shadowFar=CrashOut::ShadowViewDistance(distance,ne,camera->GetFarPlane(),
+            nearest==inf?std::numeric_limits<float>::infinity():nearest);
+        for(float z:{ne,shadowFar})
+            for(float x:{-1.f,1.f}) for(float y:{-1.f,1.f})
+                include(XMVector3TransformCoord(XMVectorSet(x*sx*z,y*sy*z,z,1),inverseView));
+    }
+    else
+    {
+        // Preserve the explicit focus/coverage API for callers without a camera.
+        XMFLOAT3 p; XMStoreFloat3(&p,XMVector3TransformCoord(XMLoadFloat3(&myFocus),rotation));
+        lo={p.x-myCoverageWidth*.5f,p.y-myCoverageHeight*.5f,p.z-70};
+        hi={p.x+myCoverageWidth*.5f,p.y+myCoverageHeight*.5f,p.z+110};
+    }
+    // Rounded coverage plus a texel-aligned center reduce flicker during motion.
+    const auto horizontal=CrashOut::FitShadowAxis(lo.x,hi.x,myCoverageWidth,myViewport.Width);
+    const auto vertical=CrashOut::FitShadowAxis(lo.y,hi.y,myCoverageHeight,myViewport.Height);
+    const float width=horizontal.span,height=vertical.span;
+    const float cx=horizontal.center,cy=vertical.center;
+    // Include off-screen casters whose light-space footprints overlap the map.
+    // This also removes the old fixed 70/180-unit depth clipping.
+    auto includeCaster=[&](const Model& model,FXMMATRIX world)
+    {
+        BoundingBox box;
+        model.GetBounds().Transform(box,world*rotation);
+        if(!horizontal.Overlaps(box.Center.x,box.Extents.x) ||
+           !vertical.Overlaps(box.Center.y,box.Extents.y)) return;
+        lo.z=(std::min)(lo.z,box.Center.z-box.Extents.z);
+        hi.z=(std::max)(hi.z,box.Center.z+box.Extents.z);
+    };
+    if(meshPool) for(const auto& [entity,mesh]:meshPool->data)
+        if(mesh.model && mesh.castShadows && registry.HasComponent<TransformComponent>(entity))
+            includeCaster(*mesh.model,CrashOut::TransformSystem::GetWorldMatrix(registry,entity));
+    for(const auto& item:terrain)
+        if(item.shadow && item.model) includeCaster(*item.model,XMLoadFloat4x4(&item.world));
+    const float zOrigin=lo.z-20.f;
+    const float depth=(std::max)(1.f,hi.z-zOrigin+20.f);
+    const auto lightView=rotation*XMMatrixTranslation(-cx,-cy,-zOrigin);
+    const auto lightProjection=XMMatrixOrthographicLH(width,height,.1f,depth);
+    myLightViewProjection=lightView*lightProjection;
+    myFrameBias=std::clamp(myBias*180.f/depth,0.f,.02f);
 
     auto* context = myRenderer->GetContext();
 
@@ -314,7 +389,7 @@ void ShadowSystem::BindForLighting()
     constants.lightViewProjection = XMMatrixTranspose(myLightViewProjection);
     constants.settings = {
         myEnabled && myHasShadow ? 1.0f : 0.0f,
-        myBias, 0.0f, 0.0f
+        myFrameBias, 0.0f, 0.0f
     };
     context->UpdateSubresource(
         myShadowPixelBuffer.Get(), 0, nullptr, &constants, 0, 0);

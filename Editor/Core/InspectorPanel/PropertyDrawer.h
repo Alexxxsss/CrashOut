@@ -209,9 +209,18 @@ namespace PropertyDrawer
                     }
                 }
 
+                if constexpr (std::is_same_v<T, DirectionalLightComponent>)
+                {
+                    if(name=="shadowDistance") {min=0; max=8192;}
+                }
                 auto field = DrawField(
                     name, value, min, max
                 );
+                if constexpr (std::is_same_v<T, DirectionalLightComponent>)
+                {
+                    if(name=="shadowDistance" && ImGui::IsItemHovered())
+                        ImGui::SetTooltip("World units from the camera. 0 = default 256. Larger distances reduce shadow detail.");
+                }
 
                 result.changed |= field.changed;
                 result.finished |= field.finished;

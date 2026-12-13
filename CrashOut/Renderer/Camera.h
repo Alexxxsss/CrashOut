@@ -34,6 +34,8 @@ public:
 
 	// Get view matrix
 	inline DirectX::XMMATRIX GetView() const { return myView; }
+    float GetNearPlane() const { return myNearPlane; }
+    float GetFarPlane() const { return myFarPlane; }
 
 	void Move(float x, float y, float z);
     void FlyLook(float pitch, float yaw);

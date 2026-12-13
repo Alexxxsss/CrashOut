@@ -106,3 +106,10 @@ add_executable(CrashOutColliderTests ColliderTests.cpp)
 target_link_libraries(CrashOutColliderTests PRIVATE CrashOut)
 add_test(NAME Physics.AdditionalColliders COMMAND CrashOutColliderTests)
 set_tests_properties(Physics.AdditionalColliders PROPERTIES TIMEOUT 30)
+
+# Verify all shared terrain pixel variants and the card-only clamp sampler contract.
+add_executable(CrashOutTerrainShaderTests TerrainShaderTests.cpp)
+target_compile_definitions(CrashOutTerrainShaderTests PRIVATE CRASHOUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(CrashOutTerrainShaderTests PRIVATE d3dcompiler dxguid)
+add_test(NAME Renderer.TerrainShaders COMMAND CrashOutTerrainShaderTests)
+set_tests_properties(Renderer.TerrainShaders PROPERTIES TIMEOUT 30)

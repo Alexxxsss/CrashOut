@@ -7,6 +7,7 @@
 
 class Renderer;
 class Registry;
+class Camera;
 
 // First shadow-mapping pass: one enabled directional light (the sun).
 // The regular LightingSystem still owns color/intensity. This system only
@@ -14,14 +15,16 @@ class Registry;
 class ShadowSystem
 {
 public:
-    void Init(Renderer& renderer, UINT resolution = 2048);
-    void RenderDepth(Registry& registry, const std::vector<CrashOut::TerrainDraw>& terrain = {});
+    void Init(Renderer& renderer, UINT resolution = 4096);
+    void RenderDepth(Registry& registry, const std::vector<CrashOut::TerrainDraw>& terrain = {}, const Camera* camera = nullptr);
     void BindForLighting();
 
     void SetEnabled(bool enabled) { myEnabled = enabled; }
     void SetFocus(const DirectX::XMFLOAT3& focus) { myFocus = focus; }
     void SetCoverage(float width, float height);
     void SetBias(float bias);
+    // Visible distance around the active camera; overview cameras adapt automatically.
+    void SetDistance(float distance);
 
 private:
     struct ShadowObjectConstants
@@ -53,6 +56,8 @@ private:
     float myCoverageWidth = 90.0f;
     float myCoverageHeight = 90.0f;
     float myBias = 0.0008f;
+    float myFrameBias = 0.0008f;
+    float myDistance = 256.f;
     bool myEnabled = true;
     bool myHasShadow = false;
 };

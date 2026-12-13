@@ -41,6 +41,27 @@ namespace CrashOut
         return topology;
     }
 
+    bool TerrainWind::IsValid() const
+    {
+        auto range=[](float v,float lo,float hi){return std::isfinite(v)&&v>=lo&&v<=hi;};
+        return range(direction,0,360)&&range(strength,0,1)&&range(speed,0,10)&&range(gust,0,1);
+    }
+    std::array<float,2> TerrainWind::Sample(float x,float z,double seconds,float influence) const
+    {
+        if(!enabled || strength<=0 || influence<=0 || !IsValid() ||
+            !std::isfinite(x)||!std::isfinite(z)||!std::isfinite(seconds)||!std::isfinite(influence)) return {};
+        constexpr double pi=3.14159265358979323846;
+        double angle=direction*pi/180, dx=std::cos(angle), dz=std::sin(angle);
+        // Shared travelling waves: nearby plants move together, with small crosswind variation.
+        double along=x*dx+z*dz, across=-x*dz+z*dx;
+        double t=seconds*speed;
+        double wave=std::sin(t*2.1-along*.23+across*.065);
+        double pulse=.5+.5*std::sin(t*.72-along*.075);
+        double bend=strength*influence*(.40+.35*wave+gust*.45*pulse);
+        double side=strength*influence*.14*std::sin(t*1.5-along*.13-across*.19);
+        return {float(dx*bend-dz*side),float(dz*bend+dx*side)};
+    }
+
     float TerrainBrushMask::Sample(float u,float v) const
     {
         if (!width || !height || values.size()!=size_t(width)*height) return 1;
@@ -66,6 +87,74 @@ namespace CrashOut
         float h=Get(a,b).height, h1=Get(a+1,b).height, h2=Get(a,b+1).height,h3=Get(a+1,b+1).height;
         // Match the diagonal used by the full-resolution mesh.
         return u+v<=1 ? h+u*(h1-h)+v*(h2-h) : h3+(1-u)*(h2-h3)+(1-v)*(h1-h3);
+    }
+    std::array<float,2> TerrainData::TileSize(int layer) const
+    {
+        auto size=layerTileSizes.at(layer);
+        float legacy=TerrainCells*cellSize/textureTiling;
+        return size[0]>0 && size[1]>0?size:std::array<float,2>{legacy,legacy};
+    }
+    std::array<float,4> TerrainData::GroundWeights(float x,float z) const
+    {
+        x=std::clamp(x/cellSize,0.f,float(Width())); z=std::clamp(z/cellSize,0.f,float(Depth()));
+        int a=int(x),b=int(z); float u=x-a,v=z-b;
+        auto w00=Get(a,b).weights,w10=Get(a+1,b).weights,w01=Get(a,b+1).weights,w11=Get(a+1,b+1).weights;
+        std::array<float,4> out{};
+        for(int i=0;i<4;++i) out[i]=std::lerp(std::lerp(w00[i],w10[i],u),std::lerp(w01[i],w11[i],u),v);
+        return out;
+    }
+    namespace
+    {
+        bool ValidAssetPath(const std::string& p)
+        {
+            return p.empty() || (p.rfind("Assets/",0)==0 && p.find("..")==std::string::npos &&
+                p.find('\\')==std::string::npos && p.find(':')==std::string::npos);
+        }
+        bool ValidSpecies(const TerrainPlantSpecies& s)
+        {
+            auto range=[](float v,float lo,float hi){return std::isfinite(v)&&v>=lo&&v<=hi;};
+            return s.kind>=0&&s.kind<3&&!s.asset.empty()&&ValidAssetPath(s.asset)&&ValidAssetPath(s.diffuse)&&
+                std::all_of(s.color.begin(),s.color.end(),[&](float c){return range(c,0,1);})&&
+                range(s.groundBlend,0,1)&&range(s.alphaCutoff,0,1)&&range(s.windInfluence,0,2)&&
+                range(s.minScale,.01f,100)&&range(s.maxScale,s.minScale,100)&&
+                range(s.spacing,.1f,64)&&range(s.width,.01f,100)&&range(s.height,.01f,100)&&range(s.yOffset,-100,100);
+        }
+    }
+    int TerrainData::AddSpecies(const TerrainPlantSpecies& type)
+    {
+        if(species.size()>=1024 || !ValidSpecies(type)) return -1;
+        species.push_back(type); Touch(); return int(species.size()-1);
+    }
+    bool TerrainData::EditSpecies(int index,const TerrainPlantSpecies& type)
+    {
+        if(index<0 || size_t(index)>=species.size() || type.kind!=species[index].kind || !ValidSpecies(type)) return false;
+        const auto old=species[index];
+        if(old.minScale!=type.minScale || old.maxScale!=type.maxScale)
+            for(auto& p:plants) if(p.species==index)
+            {
+                float fraction=old.maxScale>old.minScale?std::clamp((p.scale-old.minScale)/(old.maxScale-old.minScale),0.f,1.f):.5f;
+                p.scale=std::lerp(type.minScale,type.maxScale,fraction);
+            }
+        species[index]=type; Touch(); return true;
+    }
+    bool TerrainData::RemoveSpecies(int index)
+    {
+        if(index<0 || size_t(index)>=species.size()) return false;
+        plants.erase(std::remove_if(plants.begin(),plants.end(),[&](const auto& p){return p.species==index;}),plants.end());
+        for(auto& p:plants) if(p.species>index) --p.species;
+        species.erase(species.begin()+index);
+        Touch(); return true;
+    }
+    void TerrainData::MigrateLegacySpecies()
+    {
+        for(int kind=0;kind<3;++kind)
+        {
+            if(plantAssets[kind].empty()) continue;
+            auto diffuse=kind==1?std::string{}:plantTextures[kind];
+            auto found=std::find_if(species.begin(),species.end(),[&](const auto& s){return s.kind==kind&&s.asset==plantAssets[kind]&&s.diffuse==diffuse;});
+            if(found==species.end() && species.size()<1024) species.push_back({kind,plantAssets[kind],diffuse});
+        }
+        plantAssets={}; plantTextures={};
     }
     bool TerrainData::ShouldLoad(int cx,int cz,float x,float z,bool loaded) const
     {
@@ -109,16 +198,29 @@ namespace CrashOut
             if(!std::isfinite(b.minPlantScale)||!std::isfinite(b.maxPlantScale)||
                 b.minPlantScale<=0||b.maxPlantScale>100||b.minPlantScale>b.maxPlantScale) return false;
             int kind=int(b.tool)-int(TerrainTool::FoliageMesh);
-            if (plantAssets[kind].empty()) return false;
-            TerrainPlantSpecies type{kind,plantAssets[kind],kind==1?std::string{}:plantTextures[kind]};
-            auto found=std::find(species.begin(),species.end(),type);
-            int speciesIndex=found==species.end()?-1:int(found-species.begin());
+            int speciesIndex=b.species;
+            TerrainPlantSpecies type;
+            if(speciesIndex>=0)
+            {
+                if(size_t(speciesIndex)>=species.size() || species[speciesIndex].kind!=kind) return false;
+                type=species[speciesIndex];
+                if(!ValidSpecies(type)) return false;
+            }
+            else
+            {
+                if(plantAssets[kind].empty()) return false;
+                type={kind,plantAssets[kind],kind==1?std::string{}:plantTextures[kind]};
+                auto found=std::find_if(species.begin(),species.end(),[&](const auto& s){return s.kind==kind&&s.asset==type.asset&&s.diffuse==type.diffuse;});
+                speciesIndex=found==species.end()?-1:int(found-species.begin());
+            }
+            float minScale=b.species>=0?type.minScale:b.minPlantScale;
+            float maxScale=b.species>=0?type.maxScale:b.maxPlantScale;
             std::mt19937 rng(seed); std::uniform_real_distribution<float> unit(0,1);
             int attempts=std::clamp(int(b.strength*seconds*20+1),1,64);
-            float spacing=(std::max)(0.1f,b.spacing);
+            float spacing=(std::max)(0.1f,b.species>=0?type.spacing:b.spacing);
             std::vector<TerrainPlant> nearby;
             for(const auto& p:plants)
-                if(p.kind==kind && std::abs(p.x-x)<=b.radius+spacing && std::abs(p.z-z)<=b.radius+spacing)
+                if((b.species>=0?p.species==speciesIndex:p.kind==kind) && std::abs(p.x-x)<=b.radius+spacing && std::abs(p.z-z)<=b.radius+spacing)
                     nearby.push_back(p);
             for (int i=0;i<attempts && plants.size()<100000;++i)
             {
@@ -130,7 +232,7 @@ namespace CrashOut
                     if(species.size()>=1024) break;
                     speciesIndex=int(species.size()); species.push_back(type);
                 }
-                plants.push_back({px,pz,unit(rng)*6.2831853f,std::lerp(b.minPlantScale,b.maxPlantScale,unit(rng)),kind,speciesIndex}); nearby.push_back(plants.back()); changed=true;
+                plants.push_back({px,pz,unit(rng)*6.2831853f,std::lerp(minScale,maxScale,unit(rng)),kind,speciesIndex}); nearby.push_back(plants.back()); changed=true;
             }
         }
         else
@@ -178,8 +280,11 @@ namespace CrashOut
         check(chunksX>=1 && chunksZ>=1 && chunksX<=TerrainMaxChunks && chunksZ<=TerrainMaxChunks);
         check(std::isfinite(cellSize)&&cellSize>=.25f&&cellSize<=16 && loadRadius>=0&&loadRadius<=16);
         check(std::isfinite(lodDistance)&&lodDistance>=1&&std::isfinite(textureTiling)&&textureTiling>0);
+        check(wind.IsValid());
         auto path=[&](const std::string& p){check(p.empty() || (p.rfind("Assets/",0)==0 && p.find("..")==std::string::npos && p.find('\\')==std::string::npos && p.find(':')==std::string::npos));};
         for(auto& p:layers) path(p);
+        for(auto size:layerTileSizes)
+            check((size[0]==0&&size[1]==0)||(std::isfinite(size[0])&&std::isfinite(size[1])&&size[0]>=.01f&&size[1]>=.01f&&size[0]<=8192&&size[1]<=8192));
         for(auto& p:plantAssets) path(p);
         for(auto& p:plantTextures) path(p);
         path(brushAsset);
@@ -191,7 +296,7 @@ namespace CrashOut
             float sum=0; for(float w:s.weights){check(std::isfinite(w)&&w>=0&&w<=1);sum+=w;} check(std::abs(sum-1)<.001f);
         }
         check(species.size()<=1024);
-        for(auto& s:species){check(s.kind>=0&&s.kind<3&&!s.asset.empty());path(s.asset);path(s.diffuse);}
+        for(auto& s:species) check(ValidSpecies(s));
         for(auto& p:plants)
             check(p.kind>=0&&p.kind<3&&p.species>=0&&size_t(p.species)<species.size()&&species[p.species].kind==p.kind&&
                 std::isfinite(p.x)&&std::isfinite(p.z)&&p.x>=0&&p.z>=0&&std::isfinite(p.yaw)&&std::isfinite(p.scale)&&p.scale>0&&p.scale<=100);

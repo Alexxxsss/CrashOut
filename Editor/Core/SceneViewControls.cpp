@@ -457,7 +457,7 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
     }
 
     Viewport vp{min,max,camera.GetView(),camera.GetProjection()};
-    if(paint.enabled && selectedTerrain && !dragEntity)
+    if(paint.enabled && selectedTerrain && paint.targetScene==&scene && paint.targetEntity==selection && !dragEntity)
     {
         bool stamped=false;
         if(!looking && !panning && !rightPending && hovered && ImGui::IsMousePosValid())

@@ -14,6 +14,11 @@ class Shader;
 
 namespace CrashOut
 {
+    // Shared PS b4 layout for terrain surfaces and ground-tinted cards.
+    struct TerrainShaderData
+    {
+        DirectX::XMFLOAT4 tileX{},tileY{},weights{},anchor{};
+    };
     struct TerrainDraw
     {
         std::shared_ptr<Model> model;
@@ -21,6 +26,9 @@ namespace CrashOut
         DirectX::XMFLOAT4X4 world;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> splat;
         bool shadow = true;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> terrainConstants;
+        TerrainShaderData terrainData;
+        Microsoft::WRL::ComPtr<ID3D11SamplerState> cardSampler;
     };
     class TerrainSystem
     {

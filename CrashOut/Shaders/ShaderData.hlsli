@@ -78,6 +78,7 @@ cbuffer MaterialBuffer : register(b3)
     uint cTransparent;
     uint cUnlit;
     uint cMaterialPadding;
+    float4 cUVTileSize; // x/y: UV units per texture repeat
 };
 Texture2D gNormalMap : register(t2);
 Texture2D gRoughnessMap : register(t3);

@@ -116,6 +116,7 @@ int main()
         material.color.w=0.4f;
         material.roughness=0.2f;
         material.customParameters={1,2,3,4};
+        material.tileSize={.25f,2.f};
         material.emission={1,.5f,.2f}; material.emissionIntensity=8;
         material.Save(materialPath);
         auto savedMaterial=MaterialAsset::Load(materialPath);
@@ -123,13 +124,16 @@ int main()
         CHECK(savedMaterial.pixelShader==material.pixelShader && savedMaterial.transparent);
         CHECK(savedMaterial.color.w==material.color.w && savedMaterial.roughness==material.roughness);
         CHECK(savedMaterial.customParameters.w==4);
+        CHECK(savedMaterial.tileSize.x==.25f && savedMaterial.tileSize.y==2.f);
         CHECK(savedMaterial.emissionIntensity==8 && savedMaterial.emission.y==.5f);
         // Legacy version-1 materials retain their original emissive appearance.
         nlohmann::json oldMaterial;
         { std::ifstream in(materialPath); in >> oldMaterial; }
         oldMaterial.erase("emission_intensity");
+        oldMaterial.erase("tile_size");
         { std::ofstream out(materialPath); out << oldMaterial; }
         CHECK(MaterialAsset::Load(materialPath).emissionIntensity==1);
+        CHECK(MaterialAsset::Load(materialPath).tileSize.x==1 && MaterialAsset::Load(materialPath).tileSize.y==1);
         savedMaterial.normal="Assets/../Invalid.png";
         bool invalidMaterial=false;
         try { savedMaterial.Validate(); } catch (const std::exception&) { invalidMaterial=true; }
@@ -139,12 +143,16 @@ int main()
         auto& registry = edit.GetRegistry();
         registry.GetComponent<TransformComponent>(id)->position.y = 4;
         registry.AddComponent<BoxColliderComponent>(id);
+        registry.AddComponent<DirectionalLightComponent>(id).shadowDistance=600;
         auto& terrain=registry.AddComponent<TerrainComponent>(id);
         terrain.autoStreaming=false; terrain.chunksX=2; terrain.textureTiling=3.75f; terrain.layers[1]="Assets/Textures/Dirt.png";
+        terrain.layerTileSizes[1]={3,5};
+        terrain.wind.direction=120; terrain.wind.strength=.3f;
         terrain.plantAssets[2]="Assets/Models/Tree.obj"; terrain.brushAsset="Assets/Terrain/Brushes/Soft.png";
         CrashOut::TerrainBrush sculpt; sculpt.radius=4; sculpt.strength=5;
         CHECK(terrain.Paint(10,10,sculpt,.2f,1));
         terrain.species.push_back({2,terrain.plantAssets[2],{}});
+        terrain.species[0].name="Oak"; terrain.species[0].randomRotation=false; terrain.species[0].height=2; terrain.species[0].windInfluence=.2f;
         terrain.plants.push_back({10,10,.5f,1.2f,2,0});
         auto cameraId = edit.CreateEntity("Camera");
         CHECK(cameraId == 43);
@@ -204,6 +212,9 @@ int main()
         auto* clonedTerrain=rr.GetComponent<TerrainComponent>(id);
         CHECK(clonedTerrain && !clonedTerrain->autoStreaming && clonedTerrain->chunksX==2);
         CHECK(clonedTerrain->textureTiling==terrain.textureTiling);
+        CHECK(clonedTerrain->wind==terrain.wind);
+        CHECK(rr.GetComponent<DirectionalLightComponent>(id)->shadowDistance==600);
+        CHECK(clonedTerrain->species==terrain.species && clonedTerrain->layerTileSizes==terrain.layerTileSizes);
         CHECK(clonedTerrain->layers[1]==terrain.layers[1] && clonedTerrain->brushAsset==terrain.brushAsset);
         CHECK(clonedTerrain->Get(10,10).height==terrain.Get(10,10).height && clonedTerrain->plants.size()==1);
         CHECK(!clonedTerrain->runtime.cache);
@@ -245,6 +256,9 @@ int main()
         auto* restoredTerrain=loaded->GetRegistry().GetComponent<TerrainComponent>(id);
         CHECK(restoredTerrain && restoredTerrain->Get(10,10).height==terrain.Get(10,10).height);
         CHECK(restoredTerrain->textureTiling==terrain.textureTiling);
+        CHECK(restoredTerrain->wind==terrain.wind);
+        CHECK(loaded->GetRegistry().GetComponent<DirectionalLightComponent>(id)->shadowDistance==600);
+        CHECK(restoredTerrain->species==terrain.species && restoredTerrain->layerTileSizes==terrain.layerTileSizes);
         CHECK(restoredTerrain->plants.size()==1 && restoredTerrain->plants[0].kind==2);
         CHECK(loaded->skyboxPath==edit.skyboxPath && loaded->previewSkybox==edit.previewSkybox);
         CHECK(loaded->ambientColor.z==edit.ambientColor.z && loaded->ambientIntensity==edit.ambientIntensity);
@@ -281,6 +295,9 @@ int main()
         auto* pastedTerrain=lr.GetComponent<TerrainComponent>(pasted);
         CHECK(pastedTerrain && pastedTerrain->textureTiling==3.75f);
         CHECK(pastedTerrain->plants.size()==1 && !pastedTerrain->runtime.cache);
+        CHECK(pastedTerrain->species[0].name=="Oak" && pastedTerrain->TileSize(1)[1]==5);
+        CHECK(pastedTerrain->wind.direction==120 && pastedTerrain->species[0].windInfluence==.2f);
+        CHECK(lr.GetComponent<DirectionalLightComponent>(pasted)->shadowDistance==600);
         const auto pastedChildren = loaded->GetChildren(pasted);
         CHECK(pastedChildren.size() == 1 && pastedChildren.front() != childId);
         CHECK(lr.GetComponent<StandaloneBoxColliderComponent>(pastedChildren.front())->isSensor);

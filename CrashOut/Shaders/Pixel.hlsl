@@ -20,8 +20,11 @@ float SampleSunShadow(float3 worldPosition)
         return 1.0f;
 
     // Comparison sampler does the depth test and filters 4 neighbors (PCF).
-    return gShadowMap.SampleCmpLevelZero(
+    float shadow = gShadowMap.SampleCmpLevelZero(
         gShadowSampler, uv, projected.z - cShadowSettings.y);
+    // Fade at the edge instead of exposing a hard rectangular cutoff.
+    float edge = min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
+    return lerp(1.0,shadow,smoothstep(0.0,0.04,edge));
 }
 
 float3 SurfaceLight(float3 n, float3 l, float3 v, float3 base, float roughness, float metallic)
@@ -93,6 +96,22 @@ float3 CalculateLighting(float3 worldPosition, float3 normal, float3 base, float
     return total;
 }
 
+#if defined(CRASHOUT_TERRAIN) || defined(CRASHOUT_TERRAIN_FOLIAGE)
+cbuffer TerrainBuffer : register(b4)
+{
+    float4 cTileX;
+    float4 cTileY;
+    float4 cGroundWeights;
+    float4 cGroundAnchor;
+};
+float2 TerrainUV(float2 pos, int layer)
+{
+    return pos / max(float2(cTileX[layer], cTileY[layer]), float2(0.00001,0.00001));
+}
+#endif
+#ifdef CRASHOUT_TERRAIN_FOLIAGE
+SamplerState gFoliageClampSampler : register(s2);
+#endif
 #ifdef CRASHOUT_TERRAIN
 Texture2D gTerrainSplat : register(t7);
 #endif
@@ -104,23 +123,38 @@ float4 main(PixelInput input) : SV_TARGET
     float4 weights = gTerrainSplat.Sample(gTextureSampler,blendUV);
     // Continuous terrain-local coordinates avoid seams even at fractional scales.
     // Splat sampling above still uses chunk-local UVs.
-    float2 uv = input.localPosition.xz * (cCustomParameters.x / max(cCustomParameters.y, 0.001f));
-    float3 a = (cTextureFlags & 1u) ? gTextureDiffuse.Sample(gTextureSampler,uv).rgb : float3(.28,.43,.20);
-    float3 b = (cTextureFlags & 2u) ? gNormalMap.Sample(gTextureSampler,uv).rgb : float3(.36,.24,.13);
-    float3 c = (cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,uv).rgb : float3(.44,.45,.43);
-    float3 d = (cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,uv).rgb : float3(.72,.65,.42);
+    float2 pos = input.localPosition.xz;
+    float3 a = (cTextureFlags & 1u) ? gTextureDiffuse.Sample(gTextureSampler,TerrainUV(pos,0)).rgb : float3(.28,.43,.20);
+    float3 b = (cTextureFlags & 2u) ? gNormalMap.Sample(gTextureSampler,TerrainUV(pos,1)).rgb : float3(.36,.24,.13);
+    float3 c = (cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,TerrainUV(pos,2)).rgb : float3(.44,.45,.43);
+    float3 d = (cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,TerrainUV(pos,3)).rgb : float3(.72,.65,.42);
     float3 base = a*weights.x+b*weights.y+c*weights.z+d*weights.w;
     return float4(CalculateLighting(input.worldPosition,normalize(input.worldNormal),base,.85,0,1),1);
 #else
+    float2 materialUV=input.tex / max(cUVTileSize.xy,float2(.001,.001));
     float4 albedo = cBaseColor;
-    if (cTextureFlags & 1u) albedo *= gTextureDiffuse.Sample(gTextureSampler,input.tex);
 #ifdef CRASHOUT_TERRAIN_FOLIAGE
-    clip(albedo.a-.45);
-#endif
+    // Card UVs must never wrap: bottom-row opaque texels can otherwise bleed into the top.
+    if (cTextureFlags & 1u) albedo *= gTextureDiffuse.Sample(gFoliageClampSampler,saturate(materialUV));
+    clip(albedo.a-max(cCustomParameters.x,0.001f));
+    if(cCustomParameters.y>0)
+    {
+        float2 pos=cGroundAnchor.xy;
+        float3 a=(cTextureFlags & 2u) ? gNormalMap.Sample(gTextureSampler,TerrainUV(pos,0)).rgb : float3(.28,.43,.20);
+        float3 b=(cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,TerrainUV(pos,1)).rgb : float3(.36,.24,.13);
+        float3 c=(cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,TerrainUV(pos,2)).rgb : float3(.44,.45,.43);
+        float3 d=(cTextureFlags & 16u) ? gOcclusionMap.Sample(gTextureSampler,TerrainUV(pos,3)).rgb : float3(.72,.65,.42);
+        float3 ground=dot(cGroundWeights, float4(1,1,1,1))>0 ?
+            a*cGroundWeights.x+b*cGroundWeights.y+c*cGroundWeights.z+d*cGroundWeights.w : a;
+        albedo.rgb=lerp(albedo.rgb,ground,saturate(cCustomParameters.y));
+    }
+    return float4(CalculateLighting(input.worldPosition,normalize(input.worldNormal),albedo.rgb,.85,0,1),1);
+#else
+    if (cTextureFlags & 1u) albedo *= gTextureDiffuse.Sample(gTextureSampler,materialUV);
     float3 normal = normalize(input.worldNormal);
     // Derivative tangent frame supports existing OBJ meshes without tangent vertices.
     float3 dpdx = ddx(input.worldPosition), dpdy = ddy(input.worldPosition);
-    float2 duvdx = ddx(input.tex), duvdy = ddy(input.tex);
+    float2 duvdx = ddx(materialUV), duvdy = ddy(materialUV);
     float det = duvdx.x*duvdy.y - duvdx.y*duvdy.x;
     if ((cTextureFlags & 2u) && cSurface.x>0 && abs(det)>1e-8)
     {
@@ -132,18 +166,19 @@ float4 main(PixelInput input) : SV_TARGET
             tangent = normalize(tangent);
             float handedness = dot(cross(normal,tangent),bitangent)<0 ? -1 : 1;
             bitangent = cross(normal,tangent)*handedness;
-            float3 mapped = gNormalMap.SampleGrad(gTextureSampler,input.tex,duvdx,duvdy).xyz*2-1;
+            float3 mapped = gNormalMap.SampleGrad(gTextureSampler,materialUV,duvdx,duvdy).xyz*2-1;
             // Tangent-space normal maps may be RGB or two-channel (BC5).
             mapped.z = max(1e-4,sqrt(saturate(1-dot(mapped.xy,mapped.xy))));
             mapped.xy *= cSurface.x;
             normal = normalize(tangent*mapped.x+bitangent*mapped.y+normal*mapped.z);
         }
     }
-    float roughness = saturate(cSurface.y * ((cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,input.tex).r : 1));
-    float metallic = saturate(cSurface.z * ((cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,input.tex).r : 1));
-    float ao = (cTextureFlags & 16u) ? gOcclusionMap.Sample(gTextureSampler,input.tex).r : 1;
-    float3 emission = cEmission.rgb * ((cTextureFlags & 32u) ? gEmissiveMap.Sample(gTextureSampler,input.tex).rgb : float3(1,1,1));
+    float roughness = saturate(cSurface.y * ((cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,materialUV).r : 1));
+    float metallic = saturate(cSurface.z * ((cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,materialUV).r : 1));
+    float ao = (cTextureFlags & 16u) ? gOcclusionMap.Sample(gTextureSampler,materialUV).r : 1;
+    float3 emission = cEmission.rgb * ((cTextureFlags & 32u) ? gEmissiveMap.Sample(gTextureSampler,materialUV).rgb : float3(1,1,1));
     float3 lit = cUnlit ? albedo.rgb : CalculateLighting(input.worldPosition,normal,albedo.rgb,roughness,metallic,ao);
     return float4(lit+emission,cTransparent ? albedo.a : 1);
+#endif
 #endif
 }

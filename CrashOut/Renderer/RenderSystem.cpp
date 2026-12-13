@@ -43,7 +43,7 @@ void RenderSystem::Render(
 
     {
         CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Shadows);
-        aShadowSystem.RenderDepth(aRegistry,terrain); // First pass: write sun depth map.
+        aShadowSystem.RenderDepth(aRegistry,terrain,&aCamera); // First pass: write sun depth map.
     }
 
     aLightingSystem.UpdateAndBind(aRegistry); // PS b1: colors/intensity.

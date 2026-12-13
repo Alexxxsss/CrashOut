@@ -10,6 +10,7 @@
 #include "Core/AssetPath.h"
 #include <DirectXCollision.h>
 #include <limits>
+#include <chrono>
 #include <map>
 #include <filesystem>
 #include <unordered_set>
@@ -30,6 +31,8 @@ namespace CrashOut
         uint64_t revision=0;
         std::map<int,TerrainChunk> chunks;
         std::shared_ptr<Material> surface;
+        ComPtr<ID3D11Buffer> terrainConstants;
+        ComPtr<ID3D11SamplerState> cardSampler;
         struct PlantAsset {std::shared_ptr<Model> model; std::shared_ptr<Material> material;};
         std::map<int,PlantAsset> plantAssets;
         std::string error;
@@ -73,10 +76,10 @@ namespace CrashOut
             DX::Check(r.GetDevice()->CreateShaderResourceView(texture.Get(),nullptr,srv.GetAddressOf()));
             return srv;
         }
-        std::shared_ptr<Model> BuildCards(Renderer& r)
+        std::shared_ptr<Model> BuildCards(Renderer& r,bool crossed)
         {
             std::vector<Vertex> v; std::vector<uint32_t> indices;
-            for(int i=0;i<2;++i)
+            for(int i=0;i<(crossed?2:1);++i)
             {
                 float x=i?0:.5f, z=i?.5f:0;
                 for(int back=0;back<2;++back)
@@ -98,8 +101,22 @@ namespace CrashOut
             auto shader=[&](const wchar_t* name){ return resources.LoadShader(AssetPath(L"Shaders/Vertex.hlsl"),AssetPath(name)); };
             c.error.clear(); c.surface=std::make_shared<Material>(); c.surface->Init(&renderer);
             c.surface->customShader=shader(L"Shaders/Terrain.hlsl");
-            c.surface->settings.customParameters.x=t.textureTiling;
-            c.surface->settings.customParameters.y=TerrainCells*t.cellSize;
+            if(!c.terrainConstants)
+            {
+                D3D11_BUFFER_DESC desc{};
+                desc.ByteWidth=sizeof(TerrainShaderData); desc.Usage=D3D11_USAGE_DEFAULT;
+                desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+                DX::Check(renderer.GetDevice()->CreateBuffer(&desc,nullptr,c.terrainConstants.GetAddressOf()));
+            }
+            if(!c.cardSampler)
+            {
+                D3D11_SAMPLER_DESC desc{};
+                desc.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+                desc.AddressU=desc.AddressV=desc.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;
+                desc.ComparisonFunc=D3D11_COMPARISON_NEVER;
+                desc.MaxAnisotropy=1; desc.MaxLOD=D3D11_FLOAT32_MAX;
+                DX::Check(renderer.GetDevice()->CreateSamplerState(&desc,c.cardSampler.GetAddressOf()));
+            }
             for(int i=0;i<4;++i) if(!t.layers[i].empty())
                 try { c.surface->textures[i]=texture(t.layers[i]); }
                 catch(const std::exception& e){ c.error=e.what(); }
@@ -117,11 +134,15 @@ namespace CrashOut
             try
             {
                 auto material=std::make_shared<Material>(); material->Init(&renderer);
+                material->settings.color={type.color[0],type.color[1],type.color[2],1};
                 if(type.kind==1)
                 {
                     material->SetTexture(texture(type.asset));
                     material->customShader=resources.LoadShader(AssetPath(L"Shaders/Vertex.hlsl"),AssetPath(L"Shaders/TerrainFoliage.hlsl"));
-                    out.model=BuildCards(renderer);
+                    out.model=BuildCards(renderer,type.crossPlanes);
+                    material->settings.customParameters={type.alphaCutoff,type.groundBlend,0,0};
+                    // Slots 1..4 carry the actual painted terrain textures for card tinting.
+                    for(int i=0;i<4;++i) material->textures[i+1]=c.surface->textures[i];
                 }
                 else
                 {
@@ -138,6 +159,10 @@ namespace CrashOut
     std::vector<TerrainDraw> TerrainSystem::Prepare(Registry& registry,ResourceManager& resources,const XMFLOAT3& eye)
     {
         std::vector<TerrainDraw> draws;
+        // One monotonic time sample for this frame; shadows use the same prepared transforms.
+        using Clock=std::chrono::steady_clock;
+        static const auto start=Clock::now();
+        const double seconds=std::chrono::duration<double>(Clock::now()-start).count();
         auto* pool=registry.GetPool<TerrainComponent>(); if(!pool) return draws;
         auto& renderer=resources.GetRenderer();
         for(auto& [id,t]:pool->data)
@@ -151,8 +176,10 @@ namespace CrashOut
                 {
                     t.Validate(); c.chunks.clear(); LoadAssets(c,t,resources);
                 }
-                // Tiling changes only a material constant, not the chunk geometry.
-                c.surface->settings.customParameters.x=t.textureTiling;
+                // Tile sizes are terrain-local and continuous across chunk boundaries.
+                const auto a=t.TileSize(0),b=t.TileSize(1),d=t.TileSize(2),e=t.TileSize(3);
+                TerrainShaderData tileData;
+                tileData.tileX={a[0],b[0],d[0],e[0]}; tileData.tileY={a[1],b[1],d[1],e[1]};
                 auto world=TransformSystem::GetWorldMatrix(registry,id);
                 float det=XMVectorGetX(XMMatrixDeterminant(world));
                 if(!std::isfinite(det)||std::abs(det)<1e-8f) continue;
@@ -204,7 +231,7 @@ namespace CrashOut
                         chunk.mesh=std::move(mesh);
                         chunk.step=step; chunk.stamp=stamp; chunk.revision=t.revision;
                     }
-                    draws.push_back({chunk.mesh,c.surface,matrix,chunk.splat,t.castShadows});
+                    draws.push_back({chunk.mesh,c.surface,matrix,chunk.splat,t.castShadows,c.terrainConstants,tileData,{}});
                     for(const auto& p:plants[key])
                     {
                         // Grass cards are culled at the farthest LOD; trees remain visible.
@@ -212,10 +239,38 @@ namespace CrashOut
                         activeSpecies.insert(p.species);
                         auto& plant=LoadPlant(c,t,p.species,resources);
                         if(!plant.model || !plant.material) continue;
-                        auto transform=XMMatrixScaling(p.scale,p.scale,p.scale)*XMMatrixRotationY(p.yaw)*
-                            XMMatrixTranslation(p.x,t.Height(p.x,p.z),p.z)*world;
+                        const auto& type=t.species[p.species];
+                        float yaw=type.randomRotation?p.yaw:0.f;
+                        if(type.kind==1 && type.billboard)
+                        {
+                            // Upright camera-facing card. Random yaw is ignored in billboard mode,
+                            // since rotating away from the viewer would defeat billboarding.
+                            yaw=std::atan2(local.x-p.x,local.z-p.z);
+                        }
+                        auto alignment=XMMatrixIdentity();
+                        if(type.kind==0 && type.alignToGround)
+                        {
+                            float h=t.cellSize;
+                            auto normal=XMVector3Normalize(XMVectorSet(t.Height(p.x-h,p.z)-t.Height(p.x+h,p.z),2*h,
+                                t.Height(p.x,p.z-h)-t.Height(p.x,p.z+h),0));
+                            auto axis=XMVector3Cross(XMVectorSet(0,1,0,0),normal);
+                            if(XMVectorGetX(XMVector3LengthSq(axis))>1e-8f)
+                                alignment=XMMatrixRotationAxis(axis,std::acos(std::clamp(XMVectorGetY(normal),-1.f,1.f)));
+                        }
+                        // A height-proportional shear leaves the root fixed and leans the tips.
+                        // Terrain-local wind is shared by cards, mesh foliage and tree shadows.
+                        auto bend=t.wind.Sample(p.x,p.z,seconds,type.windInfluence);
+                        auto sway=XMMatrixSet(1,0,0,0, bend[0],1,bend[1],0, 0,0,1,0, 0,0,0,1);
+                        auto transform=XMMatrixScaling(p.scale*type.width,p.scale*type.height,p.scale*type.width)*XMMatrixRotationY(yaw)*alignment*sway*
+                            XMMatrixTranslation(p.x,t.Height(p.x,p.z)+type.yOffset,p.z)*world;
                         XMFLOAT4X4 pm; XMStoreFloat4x4(&pm,transform);
-                        draws.push_back({plant.model,plant.material,pm,{},t.castShadows&&p.kind!=1});
+                        auto data=tileData;
+                        if(type.kind==1 && type.groundBlend>0)
+                        {
+                            auto w=t.GroundWeights(p.x,p.z);
+                            data.weights={w[0],w[1],w[2],w[3]}; data.anchor={p.x,p.z,0,0};
+                        }
+                        draws.push_back({plant.model,plant.material,pm,{},t.castShadows&&p.kind!=1&&type.castShadows,c.terrainConstants,data,type.kind==1?c.cardSampler:ComPtr<ID3D11SamplerState>{}});
                     }
                 }
                 for(auto it=c.plantAssets.begin();it!=c.plantAssets.end();)
@@ -236,8 +291,16 @@ namespace CrashOut
             d.material->Use(eye);
             auto* srv=d.splat.Get(); auto* context=d.material->GetContext();
             context->PSSetShaderResources(7,1,&srv);
+            if(d.terrainConstants)
+            {
+                context->UpdateSubresource(d.terrainConstants.Get(),0,nullptr,&d.terrainData,0,0);
+                context->PSSetConstantBuffers(4,1,d.terrainConstants.GetAddressOf());
+            }
+            if(d.cardSampler) context->PSSetSamplers(2,1,d.cardSampler.GetAddressOf());
             d.model->Render();
+            if(d.cardSampler){ID3D11SamplerState* emptySampler=nullptr; context->PSSetSamplers(2,1,&emptySampler);}
             srv=nullptr; context->PSSetShaderResources(7,1,&srv);
+            ID3D11Buffer* empty=nullptr; context->PSSetConstantBuffers(4,1,&empty);
         }
     }
 

@@ -396,7 +396,8 @@ namespace CrashOut
                 if (auto* l = registry.GetComponent<DirectionalLightComponent>(id))
                     c["DirectionalLight"] = {{"direction", Write3(l->direction)},
                         {"color", Write3(l->color)}, {"intensity", Number(l->intensity)},
-                        {"enabled", l->enabled}, {"casts_shadows", l->castsShadows}};
+                        {"enabled", l->enabled}, {"casts_shadows", l->castsShadows},
+                        {"shadow_distance", Number(l->shadowDistance)}};
                 if (auto* l = registry.GetComponent<PointLightComponent>(id))
                     c["PointLight"] = {{"color", Write3(l->color)},
                         {"intensity", Number(l->intensity)}, {"range", Number(l->range)}, {"enabled", l->enabled}};
@@ -621,6 +622,8 @@ namespace CrashOut
                         l.intensity = Number(d.at("intensity"));
                         l.enabled = d.at("enabled").get<bool>();
                         l.castsShadows = d.at("casts_shadows").get<bool>();
+                        if(d.contains("shadow_distance"))
+                            l.shadowDistance=std::clamp(Number(d.at("shadow_distance")),0.f,8192.f);
                     }
                     else if (key == "PointLight")
                     {

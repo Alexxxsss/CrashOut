@@ -170,7 +170,8 @@ struct DirectionalLightComponent
     DirectX::XMFLOAT3 color = { 1.0f, 1.0f, 1.0f };
     float intensity = 1.0f;
     bool enabled = true;
-    bool castsShadows = true; 
+    bool castsShadows = true;
+    float shadowDistance = 0.f; // 0 uses renderer default (256 world units) 
 };
 
 struct PointLightComponent

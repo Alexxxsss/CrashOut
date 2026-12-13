@@ -27,7 +27,7 @@ void Material::Init(Renderer* renderer)
         mySamplerState.ReleaseAndGetAddressOf()
     ));
     D3D11_BUFFER_DESC buffer{};
-    buffer.ByteWidth = 96;
+    buffer.ByteWidth = 112;
     buffer.Usage = D3D11_USAGE_DEFAULT;
     buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     DX::Check(myRenderer->GetDevice()->CreateBuffer(&buffer, nullptr, myConstants.GetAddressOf()));
@@ -55,12 +55,13 @@ void Material::Use(const DirectX::XMFLOAT3& cameraPosition)
     struct Data {
         DirectX::XMFLOAT4 color, emission, factors, camera, custom;
         UINT flags, transparent, unlit, pad;
+        DirectX::XMFLOAT4 tileSize;
     };
     const Data data{settings.color, {settings.emission.x*settings.emissionIntensity,settings.emission.y*settings.emissionIntensity,settings.emission.z*settings.emissionIntensity,0},
         {settings.normalStrength,settings.roughness,settings.metallic,0},
         {cameraPosition.x,cameraPosition.y,cameraPosition.z,0}, settings.customParameters,
-        flags, settings.transparent ? 1u : 0u, settings.unlit ? 1u : 0u, 0};
-    static_assert(sizeof(Data)==96);
+        flags, settings.transparent ? 1u : 0u, settings.unlit ? 1u : 0u, 0, {settings.tileSize.x,settings.tileSize.y,0,0}};
+    static_assert(sizeof(Data)==112);
     context->UpdateSubresource(myConstants.Get(),0,nullptr,&data,0,0);
     context->PSSetConstantBuffers(3,1,myConstants.GetAddressOf());
     context->VSSetConstantBuffers(3,1,myConstants.GetAddressOf());

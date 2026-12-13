@@ -10,6 +10,7 @@ struct MaterialAsset
     std::string vertexShader, pixelShader;
     DirectX::XMFLOAT4 color{1,1,1,1};
     DirectX::XMFLOAT3 emission{0,0,0};
+    DirectX::XMFLOAT2 tileSize{1,1}; // UV units per texture repeat
     DirectX::XMFLOAT4 customParameters{0,0,0,0};
     float normalStrength = 1, roughness = 0.65f, metallic = 0;
     bool transparent = false;

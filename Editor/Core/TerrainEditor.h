@@ -8,6 +8,8 @@ namespace CrashOut { class Scene; }
 struct TerrainPaintSettings
 {
     bool enabled=false;
+    Entity targetEntity=0;
+    const CrashOut::Scene* targetScene=nullptr;
     CrashOut::TerrainBrush brush;
     CrashOut::TerrainTool sculptTool=CrashOut::TerrainTool::Raise, foliageTool=CrashOut::TerrainTool::FoliageMesh;
     CrashOut::TerrainBrushMask mask;

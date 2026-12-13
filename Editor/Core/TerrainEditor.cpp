@@ -10,6 +10,7 @@
 #include <wrl/client.h>
 #include <filesystem>
 #include <optional>
+#include <cstdio>
 
 using namespace CrashOut;
 namespace fs=std::filesystem;
@@ -94,6 +95,63 @@ namespace
         if(!path.empty() && ImGui::SmallButton("Clear")){path.clear();changed=true;}
         return changed;
     }
+    const char* SpeciesKind(int kind)
+    {
+        return kind==1?"Texture foliage":kind==2?"Tree mesh":"Mesh foliage";
+    }
+    std::string SpeciesName(const TerrainPlantSpecies& type)
+    {
+        return type.name.empty()?EditorPathText(fs::u8path(type.asset).stem()):type.name;
+    }
+    struct FoliageDialog
+    {
+        int selected=-1, editing=-1, removing=-1;
+        TerrainPlantSpecies draft;
+        char name[256]{};
+        std::string error;
+        void Open(int index,const TerrainPlantSpecies& type)
+        {
+            editing=index; draft=type; error.clear();
+            std::snprintf(name,sizeof(name),"%s",type.name.c_str());
+        }
+    };
+    void SpeciesControls(FoliageDialog& dialog)
+    {
+        auto& type=dialog.draft;
+        ImGui::InputText("Name",dialog.name,sizeof(dialog.name));
+        AssetField(type.kind==1?"Card texture":"Mesh (OBJ / FBX)",type.asset,type.kind!=1);
+        if(type.kind!=1) AssetField("Diffuse texture (optional)",type.diffuse);
+        ImGui::SeparatorText("Appearance");
+        ImGui::ColorEdit3("Tint color",type.color.data());
+        if(type.kind==1)
+        {
+            ImGui::Checkbox("Camera-facing billboard",&type.billboard);
+            ImGui::Checkbox("Crossed planes",&type.crossPlanes);
+            ImGui::SliderFloat("Ground color blend",&type.groundBlend,0,1,"%.2f");
+            ImGui::SliderFloat("Alpha cutoff",&type.alphaCutoff,0,1,"%.2f");
+        }
+        else
+        {
+            ImGui::Checkbox("Cast shadows",&type.castShadows);
+            if(type.kind==0) ImGui::Checkbox("Align to ground slope",&type.alignToGround);
+        }
+        ImGui::BeginDisabled(type.kind==1 && type.billboard);
+        ImGui::Checkbox("Random rotation",&type.randomRotation);
+        ImGui::EndDisabled();
+        if(type.kind==1 && type.billboard) ImGui::TextDisabled("Billboards face the camera instead of using random yaw.");
+        ImGui::DragFloat(type.kind==2?"Tree width":"Width multiplier",&type.width,.02f,.01f,100,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        ImGui::DragFloat(type.kind==2?"Tree height":"Height multiplier",&type.height,.02f,.01f,100,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        ImGui::DragFloat("Ground offset",&type.yOffset,.02f,-100,100,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloat("Wind influence",&type.windInfluence,0,2,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("0 = rigid, 1 = full wind, 2 = twice the terrain wind.");
+        ImGui::SeparatorText("Placement");
+        ImGui::DragFloat("Spacing",&type.spacing,.1f,.1f,64,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        if(ImGui::DragFloat("Min scale",&type.minScale,.02f,.01f,100,"%.2f",ImGuiSliderFlags_AlwaysClamp))
+            type.maxScale=(std::max)(type.minScale,type.maxScale);
+        if(ImGui::DragFloat("Max scale",&type.maxScale,.02f,.01f,100,"%.2f",ImGuiSliderFlags_AlwaysClamp))
+            type.minScale=(std::min)(type.minScale,type.maxScale);
+    }
+
 }
 void RefreshTerrainBrush(const std::string& path)
 {
@@ -112,6 +170,12 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
 {
     auto& t=*scene.GetRegistry().GetComponent<TerrainComponent>(entity);
     auto& paint=GetTerrainPaintSettings();
+    static FoliageDialog foliage;
+    if(paint.targetScene!=&scene || paint.targetEntity!=entity)
+    {
+        paint.enabled=false; paint.targetScene=&scene; paint.targetEntity=entity;
+        paint.brush.species=-1; foliage=FoliageDialog{};
+    }
     bool changed=false, rebuild=false;
     auto setting=[&](bool edited){ if(edited){changed=true;rebuild=true;} };
     try
@@ -169,6 +233,18 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
                 changed|=ImGui::IsItemDeactivatedAfterEdit();
                 ImGui::EndDisabled();
                 changed|=ImGui::Checkbox("Cast shadows",&t.castShadows);
+                ImGui::SeparatorText("Wind");
+                changed|=ImGui::Checkbox("Enable wind",&t.wind.enabled);
+                ImGui::BeginDisabled(!t.wind.enabled);
+                ImGui::SliderFloat("Direction",&t.wind.direction,0,360,"%.0f deg",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::SliderFloat("Strength",&t.wind.strength,0,1,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::SliderFloat("Speed",&t.wind.speed,0,10,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::SliderFloat("Gusts",&t.wind.gust,0,1,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::EndDisabled();
                 ImGui::EndTabItem();
             }
             if(ImGui::BeginTabItem("Terrain"))
@@ -188,13 +264,20 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
             {
                 paint.brush.tool=TerrainTool::Texture;
                 ImGui::SeparatorText("Texture layers");
-                ImGui::DragFloat("Texture scale",&t.textureTiling,.1f,.1f,128,"%.2f repeats/chunk",ImGuiSliderFlags_AlwaysClamp);
-                changed|=ImGui::IsItemDeactivatedAfterEdit();
-                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Higher values repeat textures more often (smaller details).");
-                if(ImGui::SmallButton("Reset texture scale")) {t.textureTiling=8; changed=true;}
                 const char* labels[]={"1 - Base","2 - Layer","3 - Layer","4 - Layer"};
                 ImGui::Combo("Paint layer",&paint.brush.layer,labels,4);
-                for(int i=0;i<4;++i) setting(AssetField(labels[i],t.layers[i]));
+                for(int i=0;i<4;++i)
+                {
+                    ImGui::PushID(i);
+                    setting(AssetField(labels[i],t.layers[i]));
+                    auto size=t.TileSize(i);
+                    if(ImGui::DragFloat2("Tile size X / Y",size.data(),.1f,.01f,8192,"%.2f",ImGuiSliderFlags_AlwaysClamp))
+                        t.layerTileSizes[i]=size;
+                    changed|=ImGui::IsItemDeactivatedAfterEdit();
+                    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Terrain-local units per repeat. Y follows terrain Z.");
+                    if(ImGui::SmallButton("Reset tile size")) {t.layerTileSizes[i]={4,4}; changed=true;}
+                    ImGui::PopID();
+                }
                 ImGui::TextWrapped("Unassigned layers use fallback ground colors.");
                 ImGui::SeparatorText("Paint brush");
                 brushControls();
@@ -202,30 +285,107 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
             }
             if(ImGui::BeginTabItem("Foliage"))
             {
-                paint.brush.tool=paint.foliageTool;
-                const char* tools[]={"Foliage mesh","Foliage texture","Tree","Erase vegetation"};
-                int mode=int(paint.brush.tool)-int(TerrainTool::FoliageMesh);
-                ImGui::SeparatorText("Scatter vegetation");
-                if(ImGui::Combo("Tool",&mode,tools,IM_ARRAYSIZE(tools)))
-                    paint.foliageTool=paint.brush.tool=TerrainTool(mode+int(TerrainTool::FoliageMesh));
-                if(paint.brush.tool!=TerrainTool::Erase)
+                if(std::any_of(t.plantAssets.begin(),t.plantAssets.end(),[](const auto& a){return !a.empty();}))
                 {
-                    ImGui::DragFloat("Plant spacing",&paint.brush.spacing,.1f,.1f,64,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-                    if(ImGui::DragFloat("Min plant scale",&paint.brush.minPlantScale,.02f,.01f,100,"%.2f",ImGuiSliderFlags_AlwaysClamp))
-                        paint.brush.maxPlantScale=(std::max)(paint.brush.minPlantScale,paint.brush.maxPlantScale);
-                    if(ImGui::DragFloat("Max plant scale",&paint.brush.maxPlantScale,.02f,.01f,100,"%.2f",ImGuiSliderFlags_AlwaysClamp))
-                        paint.brush.minPlantScale=(std::min)(paint.brush.minPlantScale,paint.brush.maxPlantScale);
-                    ImGui::TextWrapped("Scale range affects new placements only.");
+                    t.MigrateLegacySpecies(); changed=true; rebuild=true;
                 }
-                ImGui::SeparatorText("Vegetation assets");
-                changed|=AssetField("Foliage mesh",t.plantAssets[0],true);
-                changed|=AssetField("Foliage diffuse (optional)",t.plantTextures[0]);
-                changed|=AssetField("Foliage card texture",t.plantAssets[1]);
-                changed|=AssetField("Tree mesh",t.plantAssets[2],true);
-                changed|=AssetField("Tree diffuse (optional)",t.plantTextures[2]);
-                ImGui::TextWrapped("%zu placements. New assets create new species; earlier plants stay intact. Cards use texture alpha.",t.plants.size());
+                if(foliage.selected>=int(t.species.size())) foliage.selected=-1;
+                bool erase=paint.foliageTool==TerrainTool::Erase;
+                if(ImGui::Checkbox("Erase vegetation",&erase))
+                    paint.foliageTool=erase?TerrainTool::Erase:TerrainTool::FoliageMesh;
+                bool openSettings=false, openRemove=false;
+                std::vector<size_t> counts(t.species.size());
+                for(const auto& p:t.plants) if(p.species>=0 && size_t(p.species)<counts.size()) ++counts[p.species];
+                for(int kind:{1,2,0})
+                {
+                    ImGui::PushID(kind);
+                    ImGui::SeparatorText(SpeciesKind(kind));
+                    if(ImGui::BeginListBox("##species",ImVec2(-1,ImGui::GetTextLineHeightWithSpacing()*3.5f)))
+                    {
+                        bool any=false;
+                        for(int i=0;i<int(t.species.size());++i)
+                        {
+                            const auto& type=t.species[i]; if(type.kind!=kind) continue;
+                            any=true; ImGui::PushID(i);
+                            auto count=counts[i];
+                            auto label=SpeciesName(type)+" ("+std::to_string(count)+")###entry";
+                            if(ImGui::Selectable(label.c_str(),foliage.selected==i&&!erase))
+                            {foliage.selected=i; erase=false;}
+                            if(ImGui::BeginPopupContextItem("entry actions"))
+                            {
+                                if(ImGui::MenuItem("Edit")) {foliage.Open(i,type); openSettings=true;}
+                                if(ImGui::MenuItem("Remove")) {foliage.removing=i; openRemove=true;}
+                                ImGui::EndPopup();
+                            }
+                            ImGui::PopID();
+                        }
+                        if(!any) ImGui::TextDisabled("No entries");
+                        ImGui::EndListBox();
+                    }
+                    ImGui::BeginDisabled(t.species.size()>=1024);
+                    if(ImGui::Button("+ Add"))
+                    {
+                        TerrainPlantSpecies type; type.kind=kind;
+                        type.windInfluence=kind==1?1.f:kind==2?.15f:.6f;
+                        foliage.Open(-1,type); openSettings=true;
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                }
+                if(openSettings) ImGui::OpenPopup("Foliage settings");
+                if(openRemove) ImGui::OpenPopup("Remove foliage");
+                ImGui::SetNextWindowSize(ImVec2(480,0),ImGuiCond_Appearing);
+                if(ImGui::BeginPopupModal("Foliage settings",nullptr,ImGuiWindowFlags_AlwaysAutoResize))
+                {
+                    ImGui::TextUnformatted(SpeciesKind(foliage.draft.kind));
+                    SpeciesControls(foliage);
+                    ImGui::BeginDisabled(foliage.draft.asset.empty());
+                    if(ImGui::Button(foliage.editing<0?"Create":"Apply"))
+                    {
+                        foliage.draft.name=foliage.name;
+                        int index=foliage.editing;
+                        bool ok=index<0?(index=t.AddSpecies(foliage.draft))>=0:t.EditSpecies(index,foliage.draft);
+                        if(ok){changed=true; foliage.selected=index; erase=false; ImGui::CloseCurrentPopup();}
+                        else foliage.error="Invalid foliage settings or the terrain entry limit was reached.";
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+                    if(!foliage.error.empty()) ImGui::TextWrapped("%s",foliage.error.c_str());
+                    if(!importError.empty()) ImGui::TextWrapped("%s",importError.c_str());
+                    ImGui::EndPopup();
+                }
+                if(ImGui::BeginPopupModal("Remove foliage",nullptr,ImGuiWindowFlags_AlwaysAutoResize))
+                {
+                    int i=foliage.removing;
+                    if(i>=0 && i<int(t.species.size()))
+                        ImGui::TextWrapped("Remove %s and every placement of this entry from the terrain?",SpeciesName(t.species[i]).c_str());
+                    if(ImGui::Button("Remove all placements"))
+                    {
+                        if(t.RemoveSpecies(i))
+                        {
+                            changed=true;
+                            if(foliage.selected==i) foliage.selected=-1;
+                            else if(foliage.selected>i) --foliage.selected;
+                        }
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
+                paint.brush.species=foliage.selected;
+                if(erase) paint.foliageTool=TerrainTool::Erase;
+                else if(foliage.selected>=0) paint.foliageTool=TerrainTool(int(TerrainTool::FoliageMesh)+t.species[foliage.selected].kind);
+                else paint.foliageTool=TerrainTool::FoliageMesh;
+                paint.brush.tool=paint.foliageTool;
+                ImGui::TextDisabled("%zu placements",t.plants.size());
                 ImGui::SeparatorText("Paint brush");
+                bool canPaint=erase||foliage.selected>=0;
+                if(!canPaint){paint.enabled=false; ImGui::TextDisabled("Select a foliage entry to paint.");}
+                ImGui::BeginDisabled(!canPaint);
                 brushControls();
+                ImGui::EndDisabled();
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();

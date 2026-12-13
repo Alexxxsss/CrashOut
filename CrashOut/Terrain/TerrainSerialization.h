@@ -16,13 +16,18 @@ namespace CrashOut
         for(const auto& [key,s]:t.samples)
             samples.push_back({{"key",key},{"height",s.height},{"weights",s.weights}});
         for(const auto& s:t.species)
-            species.push_back({{"kind",s.kind},{"asset",s.asset},{"diffuse",s.diffuse}});
+            species.push_back({{"kind",s.kind},{"asset",s.asset},{"diffuse",s.diffuse},{"name",s.name},
+                {"billboard",s.billboard},{"cross_planes",s.crossPlanes},{"random_rotation",s.randomRotation},
+                {"cast_shadows",s.castShadows},{"align_to_ground",s.alignToGround},{"color",s.color},{"ground_blend",s.groundBlend},
+                {"alpha_cutoff",s.alphaCutoff},{"wind_influence",s.windInfluence},{"min_scale",s.minScale},{"max_scale",s.maxScale},
+                {"spacing",s.spacing},{"width",s.width},{"height",s.height},{"y_offset",s.yOffset}});
         for(const auto& p:t.plants)
             plants.push_back({{"x",p.x},{"z",p.z},{"yaw",p.yaw},{"scale",p.scale},{"kind",p.kind},{"species",p.species}});
         return {{"chunks_x",t.chunksX},{"chunks_z",t.chunksZ},{"cell_size",t.cellSize},
             {"auto_streaming",t.autoStreaming},{"lod_enabled",t.lodEnabled},{"cast_shadows",t.castShadows},
+            {"wind",{{"enabled",t.wind.enabled},{"direction",t.wind.direction},{"strength",t.wind.strength},{"speed",t.wind.speed},{"gust",t.wind.gust}}},
             {"load_radius",t.loadRadius},{"lod_distance",t.lodDistance},{"texture_tiling",t.textureTiling},
-            {"layers",t.layers},{"plant_assets",t.plantAssets},{"plant_textures",t.plantTextures},
+            {"layers",t.layers},{"layer_tile_sizes",t.layerTileSizes},{"plant_assets",t.plantAssets},{"plant_textures",t.plantTextures},
             {"brush_asset",t.brushAsset},{"samples",std::move(samples)},
             {"species",std::move(species)},{"plants",std::move(plants)}};
     }
@@ -42,6 +47,15 @@ namespace CrashOut
         t.loadRadius=j.value("load_radius",t.loadRadius);
         t.lodDistance=j.value("lod_distance",t.lodDistance);
         t.textureTiling=j.value("texture_tiling",t.textureTiling);
+        if(j.contains("wind"))
+        {
+            const auto& w=j.at("wind");
+            t.wind.enabled=w.value("enabled",t.wind.enabled);
+            t.wind.direction=w.value("direction",t.wind.direction);
+            t.wind.strength=w.value("strength",t.wind.strength);
+            t.wind.speed=w.value("speed",t.wind.speed);
+            t.wind.gust=w.value("gust",t.wind.gust);
+        }
         auto readArray=[&](const char* key,auto& out)
         {
             if(!j.contains(key)) return;
@@ -50,6 +64,7 @@ namespace CrashOut
             for(size_t i=0;i<out.size();++i) a.at(i).get_to(out[i]);
         };
         readArray("layers",t.layers);
+        readArray("layer_tile_sizes",t.layerTileSizes);
         readArray("plant_assets",t.plantAssets);
         readArray("plant_textures",t.plantTextures);
         t.brushAsset=j.value("brush_asset",t.brushAsset);
@@ -71,11 +86,33 @@ namespace CrashOut
                 throw std::runtime_error("Duplicate terrain sample");
         }
         for(const auto& s:list("species",1024))
-            t.species.push_back({s.at("kind").get<int>(),s.at("asset").get<std::string>(),s.value("diffuse",std::string{})});
+        {
+            TerrainPlantSpecies type{s.at("kind").get<int>(),s.at("asset").get<std::string>(),s.value("diffuse",std::string{})};
+            type.name=s.value("name",type.name);
+            type.billboard=s.value("billboard",type.billboard);
+            type.crossPlanes=s.value("cross_planes",type.crossPlanes);
+            type.randomRotation=s.value("random_rotation",type.randomRotation);
+            type.castShadows=s.value("cast_shadows",type.castShadows);
+            type.alignToGround=s.value("align_to_ground",type.alignToGround);
+            type.color=s.value("color",type.color);
+            type.groundBlend=s.value("ground_blend",type.groundBlend);
+            type.alphaCutoff=s.value("alpha_cutoff",type.alphaCutoff);
+            type.windInfluence=s.value("wind_influence",type.windInfluence);
+            type.minScale=s.value("min_scale",type.minScale); type.maxScale=s.value("max_scale",type.maxScale);
+            type.spacing=s.value("spacing",type.spacing);
+            type.width=s.value("width",type.width); type.height=s.value("height",type.height); type.yOffset=s.value("y_offset",type.yOffset);
+            t.species.push_back(std::move(type));
+        }
         for(const auto& p:list("plants",100000))
             t.plants.push_back({p.at("x").get<float>(),p.at("z").get<float>(),p.at("yaw").get<float>(),
                 p.at("scale").get<float>(),p.at("kind").get<int>(),p.at("species").get<int>()});
         t.Validate();
+        if(!j.contains("layer_tile_sizes"))
+        {
+            // Old scenes stored the active asset slots separately from painted species.
+            // Promote unpainted selections so they are not lost on upgrade.
+            t.MigrateLegacySpecies();
+        }
         return t;
     }
 }
