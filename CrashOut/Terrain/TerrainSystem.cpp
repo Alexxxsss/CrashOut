@@ -18,6 +18,7 @@
 #include <unordered_set>
 #include <cstring>
 #include <utility>
+#include <cwctype>
 
 using namespace DirectX;
 using Microsoft::WRL::ComPtr;
@@ -30,16 +31,19 @@ namespace CrashOut
         std::shared_ptr<Model> mesh;
         ComPtr<ID3D11ShaderResourceView> splat;
     };
-    // Six float4 rows, shared with TerrainFoliageInstancedVS.hlsl.
+    // Eleven float4 rows, shared with TerrainFoliageInstancedVS.hlsl.
     // Positions, ground heights, alignment and weights are resolved on cache
     // rebuild. GPU evaluates animation from the frame constants.
     struct FoliageInstance
     {
         XMFLOAT4 rootYaw, scaleWindBillboard;
         XMFLOAT4 alignment0Radius, alignment1, alignment2;
-        XMFLOAT4 weights;
+        TerrainGroundWeights weights{};
+        XMFLOAT4 groundNormalHeight{0,1,0,0};
     };
-    static_assert(sizeof(FoliageInstance)==96);
+    static_assert(sizeof(FoliageInstance)==176);
+    static_assert(TerrainGroundTextureCount==17 && TerrainGroundWeightGroups==5);
+    static_assert(sizeof(TerrainShaderData)==640);
 
     struct FoliageFrameData
     {
@@ -73,6 +77,8 @@ namespace CrashOut
         std::map<int,std::vector<size_t>> placementIndex;
         std::map<int,FoliageChunk> foliageChunks;
         std::shared_ptr<Material> surface;
+        std::shared_ptr<TerrainGroundViews> groundViews;
+        TerrainShaderData groundData;
         ComPtr<ID3D11Buffer> terrainConstants, foliageConstants;
         ComPtr<ID3D11SamplerState> cardSampler;
         struct PlantAsset
@@ -136,30 +142,39 @@ namespace CrashOut
         // exactly the same boundary (no skirts or T-junctions).
         std::shared_ptr<Model> BuildMesh(Renderer& r,const TerrainData& t,int cx,int cz,int step)
         {
-            auto topology=BuildTerrainTopology(step);
+            auto topology=BuildTerrainTopology(step,t.heightResolution);
             std::vector<Vertex> vertices; vertices.reserve(topology.points.size());
             for(auto point:topology.points)
             {
                 int x=point[0],z=point[1];
-                int gx=cx*TerrainCells+x,gz=cz*TerrainCells+z;
-                auto h=[&](int a,int b){return t.Get(a,b).height;};
-                XMFLOAT3 n; XMStoreFloat3(&n,XMVector3Normalize(XMVectorSet(
-                    h(gx-1,gz)-h(gx+1,gz),2*t.cellSize,h(gx,gz-1)-h(gx,gz+1),0)));
-                vertices.push_back({{gx*t.cellSize,h(gx,gz),gz*t.cellSize},{float(x)/TerrainCells,float(z)/TerrainCells},{n.x,n.y,n.z}});
+                int gx=cx*t.heightResolution+x,gz=cz*t.heightResolution+z;
+                const auto n=t.GroundNormalAt(gx,gz);
+                vertices.push_back({{gx*t.HeightCellSize(),t.Get(gx,gz).height,gz*t.HeightCellSize()},
+                    {float(x)/t.heightResolution,float(z)/t.heightResolution},{n[0],n[1],n[2]}});
             }
             return MakeModel(r,vertices,topology.indices);
         }
         ComPtr<ID3D11ShaderResourceView> BuildSplat(Renderer& r,const TerrainData& t,int cx,int cz)
         {
-            constexpr int N=TerrainCells+1;
-            std::vector<std::array<float,4>> weights; weights.reserve(N*N);
-            for(int z=0;z<N;++z) for(int x=0;x<N;++x) weights.push_back(t.Get(cx*TerrainCells+x,cz*TerrainCells+z).weights);
+            const int N=t.textureResolution+1;
+            // One RGBA array slice per group of four layer weights. All
+            // chunks evaluate the same lattice, including shared edge samples.
+            std::vector<std::array<float,4>> weights(size_t(N)*N*TerrainGroundWeightGroups);
+            for(int z=0;z<N;++z) for(int x=0;x<N;++x)
+            {
+                const auto w=t.SurfaceWeightsAt(cx*t.textureResolution+x,cz*t.textureResolution+z);
+                for(int group=0;group<TerrainGroundWeightGroups;++group)
+                    std::copy_n(w.begin()+group*4,4,weights[size_t(group)*N*N+z*N+x].begin());
+            }
             D3D11_TEXTURE2D_DESC desc{};
-            desc.Width=N; desc.Height=N; desc.MipLevels=1; desc.ArraySize=1; desc.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
+            desc.Width=N; desc.Height=N; desc.MipLevels=1; desc.ArraySize=TerrainGroundWeightGroups;
+            desc.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
             desc.SampleDesc.Count=1; desc.Usage=D3D11_USAGE_IMMUTABLE; desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-            D3D11_SUBRESOURCE_DATA data{weights.data(),N*sizeof(weights[0]),0};
+            std::array<D3D11_SUBRESOURCE_DATA,TerrainGroundWeightGroups> data{};
+            for(int group=0;group<TerrainGroundWeightGroups;++group)
+                data[group]={weights.data()+size_t(group)*N*N,UINT(N*sizeof(weights[0])),0};
             ComPtr<ID3D11Texture2D> texture; ComPtr<ID3D11ShaderResourceView> srv;
-            DX::Check(r.GetDevice()->CreateTexture2D(&desc,&data,texture.GetAddressOf()));
+            DX::Check(r.GetDevice()->CreateTexture2D(&desc,data.data(),texture.GetAddressOf()));
             DX::Check(r.GetDevice()->CreateShaderResourceView(texture.Get(),nullptr,srv.GetAddressOf()));
             return srv;
         }
@@ -187,9 +202,8 @@ namespace CrashOut
         {
             auto& renderer=resources.GetRenderer();
             auto texture=[&](const std::string& p){return resources.LoadTexture(resources.ResolveAssetPath(std::filesystem::u8path(p)).wstring());};
-            auto shader=[&](const wchar_t* name){ return resources.LoadShader(AssetPath(L"Shaders/Vertex.hlsl"),AssetPath(name)); };
             c.error.clear(); c.surface=std::make_shared<Material>(); c.surface->Init(&renderer);
-            c.surface->customShader=shader(L"Shaders/Terrain.hlsl");
+            c.surface->customShader=resources.LoadShader(AssetPath(L"Shaders/TerrainVS.hlsl"),AssetPath(L"Shaders/Terrain.hlsl"));
             if(!c.terrainConstants)
             {
                 D3D11_BUFFER_DESC desc{};
@@ -213,9 +227,38 @@ namespace CrashOut
                 desc.MaxAnisotropy=1; desc.MaxLOD=D3D11_FLOAT32_MAX;
                 DX::Check(renderer.GetDevice()->CreateSamplerState(&desc,c.cardSampler.GetAddressOf()));
             }
-            for(int i=0;i<4;++i) if(!t.layers[i].empty())
-                try { c.surface->textures[i]=texture(t.layers[i]); }
-                catch(const std::exception& e){ c.error=e.what(); }
+            c.groundViews=std::make_shared<TerrainGroundViews>();
+            c.groundData={};
+            const XMFLOAT4 palette[]={{.28f,.43f,.20f,1},{.36f,.24f,.13f,1},
+                {.44f,.45f,.43f,1},{.72f,.65f,.42f,1}};
+            for(int i=0;i<TerrainGroundTextureCount;++i)
+            {
+                const auto layer=t.GroundTexture(i);
+                c.groundData.layers[i]={layer.tileSize[0],layer.tileSize[1],0,0};
+                c.groundData.colors[i]=palette[layer.fallbackColor];
+                if(!layer.asset.empty())
+                    try
+                    {
+                        auto path=layer.asset;
+                        auto ext=std::filesystem::u8path(path).extension().wstring();
+                        std::transform(ext.begin(),ext.end(),ext.begin(),[](wchar_t ch){return std::towlower(ch);});
+                        XMFLOAT4 tint{1,1,1,1};
+                        if(ext==L".material")
+                        {
+                            // Terrain shares a diffuse blend and lighting model;
+                            // material entries contribute their albedo and tint.
+                            auto material=MaterialAsset::Load(resources.ResolveAssetPath(std::filesystem::u8path(path)));
+                            path=material.albedo; tint=material.color;
+                        }
+                        if(!path.empty())
+                        {
+                            (*c.groundViews)[i]=texture(path)->GetShaderResourceView();
+                            c.groundData.layers[i].w=(*c.groundViews)[i]?1.f:0.f;
+                        }
+                        c.groundData.colors[i]=tint;
+                    }
+                    catch(const std::exception& e){ c.error=e.what(); }
+            }
             c.plantAssets.clear();
             c.placementIndex.clear(); c.foliageChunks.clear();
             c.placementRevision=0;
@@ -240,8 +283,7 @@ namespace CrashOut
                         AssetPath(L"Shaders/TerrainFoliageInstancedPS.hlsl"));
                     out.model=BuildCards(renderer,type.crossPlanes);
                     material->settings.customParameters={type.alphaCutoff,type.groundBlend,0,0};
-                    // Slots 1..4 carry the actual painted terrain textures for card tinting.
-                    for(int i=0;i<4;++i) material->textures[i+1]=c.surface->textures[i];
+                    // Ground tint uses the same dedicated terrain SRVs as the surface.
                 }
                 else
                 {
@@ -266,7 +308,7 @@ namespace CrashOut
             if(c.placementRevision==t.placementRevision && c.placementCount==t.plants.size()) return;
             c.placementIndex.clear();
             c.foliageChunks.clear();
-            const float size=TerrainCells*t.cellSize;
+            const float size=t.ChunkSize();
             for(size_t i=0;i<t.plants.size();++i)
             {
                 const auto& p=t.plants[i];
@@ -285,7 +327,7 @@ namespace CrashOut
             const auto found=c.placementIndex.find(cz*TerrainMaxChunks+cx);
             if(found==c.placementIndex.end()) return result;
             constexpr int subdivisions=8;
-            const float chunkSize=TerrainCells*t.cellSize, groupSize=chunkSize/subdivisions;
+            const float chunkSize=t.ChunkSize(), groupSize=chunkSize/subdivisions;
             for(size_t index:found->second)
             {
                 const auto& p=t.plants[index];
@@ -295,13 +337,15 @@ namespace CrashOut
                 const auto& type=t.species[p.species];
 
                 FoliageInstance instance{};
-                instance.rootYaw={p.x,t.Height(p.x,p.z)+type.yOffset,p.z,type.randomRotation?p.yaw:0.f};
+                const float groundHeight=t.Height(p.x,p.z);
+                instance.rootYaw={p.x,groundHeight+type.yOffset,p.z,type.randomRotation?p.yaw:0.f};
+                instance.groundNormalHeight.w=groundHeight;
                 instance.scaleWindBillboard={p.scale*type.width,p.scale*type.height,
                     type.windInfluence,(type.kind==1 && type.billboard)?1.f:0.f};
                 auto alignment=XMMatrixIdentity();
                 if(type.kind==0 && type.alignToGround)
                 {
-                    const float h=t.cellSize;
+                    const float h=t.HeightCellSize();
                     auto normal=XMVector3Normalize(XMVectorSet(t.Height(p.x-h,p.z)-t.Height(p.x+h,p.z),2*h,
                         t.Height(p.x,p.z-h)-t.Height(p.x,p.z+h),0));
                     auto axis=XMVector3Cross(XMVectorSet(0,1,0,0),normal);
@@ -319,8 +363,9 @@ namespace CrashOut
                 instance.alignment0Radius.w=radius;
                 if(type.kind==1 && type.groundBlend>0)
                 {
-                    auto w=t.GroundWeights(p.x,p.z);
-                    instance.weights={w[0],w[1],w[2],w[3]};
+                    instance.weights=t.SurfaceWeights(p.x,p.z);
+                    const auto n=t.GroundNormal(p.x,p.z);
+                    instance.groundNormalHeight={n[0],n[1],n[2],groundHeight};
                 }
                 const int gx=std::clamp(int((p.x-cx*chunkSize)/groupSize),0,subdivisions-1);
                 const int gz=std::clamp(int((p.z-cz*chunkSize)/groupSize),0,subdivisions-1);
@@ -423,9 +468,7 @@ namespace CrashOut
                     t.Validate(); c.chunks.clear(); LoadAssets(c,t,resources);
                 }
                 // Tile sizes are terrain-local and continuous across chunk boundaries.
-                const auto a=t.TileSize(0),b=t.TileSize(1),d=t.TileSize(2),e=t.TileSize(3);
-                TerrainShaderData tileData;
-                tileData.tileX={a[0],b[0],d[0],e[0]}; tileData.tileY={a[1],b[1],d[1],e[1]};
+                const auto& tileData=c.groundData;
                 auto world=TransformSystem::GetWorldMatrix(registry,id);
                 float det=XMVectorGetX(XMMatrixDeterminant(world));
                 if(!std::isfinite(det)||std::abs(det)<1e-8f) continue;
@@ -468,7 +511,7 @@ namespace CrashOut
                     int key=cz*TerrainMaxChunks+cx;
                     if(c.chunks.contains(key)||t.ShouldLoad(cx,cz,local.x,local.z,false)) wanted.push_back(key);
                 }
-                float size=TerrainCells*t.cellSize;
+                float size=t.ChunkSize();
                 auto dist=[&](int key){return std::hypot((key%TerrainMaxChunks+.5f)*size-local.x,(key/TerrainMaxChunks+.5f)*size-local.z);};
                 std::sort(wanted.begin(),wanted.end(),[&](int a,int b){return dist(a)<dist(b);});
                 int loads=0, lodChanges=0;
@@ -493,6 +536,7 @@ namespace CrashOut
                         chunk.step=step; chunk.stamp=stamp; chunk.revision=t.revision;
                     }
                     TerrainDraw surface{chunk.mesh,c.surface,matrix,chunk.splat,t.castShadows,c.terrainConstants,tileData,{}};
+                    surface.groundViews=c.groundViews;
                     BoundingBox surfaceBounds;
                     chunk.mesh->GetBounds().Transform(surfaceBounds,worldView);
                     surface.mainPass=frustum.Contains(surfaceBounds)!=DISJOINT;
@@ -527,6 +571,7 @@ namespace CrashOut
                         UploadInstances(renderer,stream);
                         TerrainDraw batch{asset.model,asset.material,matrix,{},isShadow,c.terrainConstants,tileData,
                             t.species[it->first].kind==1?c.cardSampler:ComPtr<ID3D11SamplerState>{}};
+                        if(t.species[it->first].kind==1) batch.groundViews=c.groundViews;
                         batch.instances=stream.view;
                         batch.instanceCount=static_cast<uint32_t>(stream.visible.size());
                         batch.mainPass=!isShadow;
@@ -556,6 +601,12 @@ namespace CrashOut
             d.material->Use(eye);
             auto* srv=d.splat.Get(); auto* context=d.material->GetContext();
             context->PSSetShaderResources(7,1,&srv);
+            if(d.groundViews)
+            {
+                std::array<ID3D11ShaderResourceView*,TerrainGroundTextureCount> views{};
+                for(int i=0;i<TerrainGroundTextureCount;++i) views[i]=(*d.groundViews)[i].Get();
+                context->PSSetShaderResources(16,UINT(views.size()),views.data());
+            }
             if(d.terrainConstants)
             {
                 context->UpdateSubresource(d.terrainConstants.Get(),0,nullptr,&d.terrainData,0,0);
@@ -577,6 +628,11 @@ namespace CrashOut
             }
             else d.model->Render();
             if(d.cardSampler){ID3D11SamplerState* emptySampler=nullptr; context->PSSetSamplers(2,1,&emptySampler);}
+            if(d.groundViews)
+            {
+                std::array<ID3D11ShaderResourceView*,TerrainGroundTextureCount> emptyViews{};
+                context->PSSetShaderResources(16,UINT(emptyViews.size()),emptyViews.data());
+            }
             srv=nullptr; context->PSSetShaderResources(7,1,&srv);
             ID3D11Buffer* empty=nullptr; context->PSSetConstantBuffers(4,1,&empty);
         }
@@ -596,11 +652,11 @@ namespace CrashOut
         }
         for(int cz=0;cz<t.chunksZ;++cz) for(int cx=0;cx<t.chunksX;++cx)
         {
-            float size=TerrainCells*t.cellSize, nearestDistance=0;
+            float size=t.ChunkSize(), nearestDistance=0;
             BoundingBox box({(cx+.5f)*size,0,(cz+.5f)*size},{size*.5f,256.f,size*.5f});
             if(!box.Intersects(origin,direction,nearestDistance) || nearestDistance>distance) continue;
-            auto v=[&](int x,int z){return XMVectorSet(x*t.cellSize,t.Get(x,z).height,z*t.cellSize,0);};
-            for(int z=cz*TerrainCells;z<(cz+1)*TerrainCells;++z) for(int x=cx*TerrainCells;x<(cx+1)*TerrainCells;++x)
+            auto v=[&](int x,int z){return XMVectorSet(x*t.HeightCellSize(),t.Get(x,z).height,z*t.HeightCellSize(),0);};
+            for(int z=cz*t.heightResolution;z<(cz+1)*t.heightResolution;++z) for(int x=cx*t.heightResolution;x<(cx+1)*t.heightResolution;++x)
             {
                 auto a=v(x,z),b=v(x+1,z),c=v(x,z+1),d=v(x+1,z+1);
                 float q=0;

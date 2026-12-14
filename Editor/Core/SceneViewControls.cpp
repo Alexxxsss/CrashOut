@@ -153,7 +153,7 @@ namespace
             {
                 float low=0, high=0;
                 for(auto& [key,s]:terrain->samples){low=(std::min)(low,s.height);high=(std::max)(high,s.height);}
-                float w=terrain->Width()*terrain->cellSize*.5f, d=terrain->Depth()*terrain->cellSize*.5f;
+                float w=terrain->LocalWidth()*.5f, d=terrain->LocalDepth()*.5f;
                 float focus=terrain->autoStreaming?(std::max)(terrain->cellSize*8,terrain->cellSize*CrashOut::TerrainCells*(terrain->loadRadius+.5f)*.3f):(std::max)(w,d);
                 bounds=BoundingBox({w,(low+high)*.5f,d},{(std::min)(w,focus),(std::max)(.25f,(high-low)*.5f),(std::min)(d,focus)});
             }

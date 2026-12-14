@@ -29,6 +29,8 @@ public:
         UINT aSlot = 0
     ) const;
 
+    ID3D11ShaderResourceView* GetShaderResourceView() const { return myTextureView.Get(); }
+
 private:
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>
         myTextureView;

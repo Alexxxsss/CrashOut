@@ -87,6 +87,20 @@ int main()
         CHECK(bool(height));
         CHECK(height->columnCount==33 && height->rowCount==33);
         CHECK(!TerrainHeightField(terrain,{-1,1,1}));
+        CHECK(terrain.SetResolutions(64,32));
+        auto higherHeight=TerrainHeightField(terrain,{1,1.5f,1});
+        CHECK(bool(higherHeight));
+        CHECK(higherHeight->columnCount==65 && higherHeight->rowCount==65);
+        CHECK(higherHeight->scale.x==.5f && higherHeight->scale.z==.5f);
+        CHECK(terrain.LocalWidth()==32 && terrain.LocalDepth()==32);
+        {
+            World world;
+            auto shapeDef=b3DefaultShapeDef(); shapeDef.density=0;
+            auto shape=b3CreateHeightFieldShape(world.StaticBody(),&shapeDef,higherHeight.get());
+            CHECK(b3Shape_IsValid(shape) && b3Shape_GetType(shape)==b3_heightShape);
+            const float y=world.DropSphere(25.2f,24.3f);
+            CHECK(y>3.45f && y<3.6f);
+        }
         {
             World world;
             auto shapeDef=b3DefaultShapeDef(); shapeDef.density=0;

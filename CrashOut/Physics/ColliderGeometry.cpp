@@ -124,7 +124,7 @@ namespace CrashOut::ColliderGeometry
         def.heights=heights.data();
         def.countX=width;
         def.countZ=depth;
-        def.scale={terrain.cellSize*scale.x,scale.y,terrain.cellSize*scale.z};
+        def.scale={terrain.HeightCellSize()*scale.x,scale.y,terrain.HeightCellSize()*scale.z};
         if(!Finite(def.scale)) return {nullptr,b3DestroyHeightField};
         def.globalMinimumHeight=minimum;
         def.globalMaximumHeight=maximum;

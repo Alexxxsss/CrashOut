@@ -12,18 +12,57 @@ namespace CrashOut
     // One shared lattice prevents cracks and lost edits at chunk boundaries.
     constexpr int TerrainCells = 32;
     constexpr int TerrainMaxChunks = 16;
-    constexpr int TerrainStride = TerrainCells * TerrainMaxChunks + 1;
+    constexpr int TerrainStride = TerrainCells * TerrainMaxChunks + 1; // legacy/default lattice
+    constexpr std::array<int,4> TerrainResolutionOptions{16,32,64,128};
+    constexpr bool ValidTerrainResolution(int cells)
+    {
+        return cells==16||cells==32||cells==64||cells==128;
+    }
     struct TerrainTopology
     {
         std::vector<std::array<int,2>> points;
         std::vector<uint32_t> indices;
     };
-    TerrainTopology BuildTerrainTopology(int step);
+    TerrainTopology BuildTerrainTopology(int step,int cells=TerrainCells);
+
+    // Separate automatic coverage from authored paint. Slot zero is the
+    // single base/fallback, 1..8 are rules, and 9..16 are paint textures.
+    constexpr int TerrainMaxBaseRules = 8;
+    constexpr int TerrainMaxPaintTextures = 8;
+    constexpr int TerrainPaintSlot = 1 + TerrainMaxBaseRules;
+    constexpr int TerrainGroundTextureCount = TerrainPaintSlot + TerrainMaxPaintTextures;
+    constexpr int TerrainGroundWeightGroups = (TerrainGroundTextureCount + 3) / 4;
+    using TerrainGroundWeights = std::array<float, TerrainGroundWeightGroups * 4>;
+
+    enum class TerrainBaseMode { Single, Height, HeightAndSteepness };
+    struct TerrainTexture
+    {
+        std::string asset, name;
+        std::array<float,2> tileSize{}; // zero pair inherits legacy repeat size
+        int fallbackColor = 0; // preserves unassigned legacy-layer colors
+        bool operator==(const TerrainTexture&) const = default;
+    };
+    struct TerrainBaseRule
+    {
+        TerrainTexture texture;
+        float minHeight = -256, maxHeight = 256;
+        float minSteepness = 0, maxSteepness = 90; // degrees from horizontal
+        bool operator==(const TerrainBaseRule&) const = default;
+    };
+    struct TerrainBaseSettings
+    {
+        TerrainBaseMode mode = TerrainBaseMode::Single;
+        TerrainTexture single;
+        std::vector<TerrainBaseRule> rules;
+        bool operator==(const TerrainBaseSettings&) const = default;
+    };
 
     struct TerrainSample
     {
         float height = 0;
-        std::array<float,4> weights{1,0,0,0};
+        std::array<float,4> weights{1,0,0,0}; // legacy splat data
+        std::array<float,TerrainMaxPaintTextures> paintWeights{}; // remainder is automatic base
+        bool operator==(const TerrainSample&) const = default;
     };
     struct TerrainPlantSpecies
     {
@@ -54,7 +93,7 @@ namespace CrashOut
     {
         TerrainTool tool = TerrainTool::Raise;
         float radius = 4, strength = 3, flattenHeight = 0, spacing = 1;
-        int layer = 1;
+        int layer = 1; // paint entry index with texture lists enabled (-1 erases to base)
         int species = -1; // -1 retains the legacy programmatic brush API
         float minPlantScale = .8f, maxPlantScale = 1.2f;
         const TerrainBrushMask* mask = nullptr;
@@ -71,7 +110,18 @@ namespace CrashOut
     struct TerrainData
     {
         int chunksX = 4, chunksZ = 4;
-        float cellSize = 1;
+        float cellSize = 1; // size of a legacy 32-cells-per-chunk grid cell
+        int heightResolution = TerrainCells, textureResolution = TerrainCells;
+        // Resolution changes resample authored maps while retaining physical dimensions.
+        bool SetResolutions(int heightCells,int textureCells);
+        bool SeparateTextureMap() const { return heightResolution!=textureResolution; }
+        float ChunkSize() const { return TerrainCells*cellSize; }
+        float HeightCellSize() const { return ChunkSize()/heightResolution; }
+        float TextureCellSize() const { return ChunkSize()/textureResolution; }
+        int HeightStride() const { return heightResolution*TerrainMaxChunks+1; }
+        int TextureStride() const { return textureResolution*TerrainMaxChunks+1; }
+        int TextureWidth() const { return chunksX*textureResolution; }
+        int TextureDepth() const { return chunksZ*textureResolution; }
         bool autoStreaming = true, lodEnabled = true, castShadows = true;
         int loadRadius = 3;
         float lodDistance = 48, textureTiling = 8;
@@ -84,6 +134,19 @@ namespace CrashOut
         // Zero pairs inherit the original repeats-per-chunk setting.
         std::array<std::array<float,2>,4> layerTileSizes{};
         std::array<float,2> TileSize(int layer) const;
+        // Old scenes/programmatic callers can keep the original four slots
+        // until they opt in. The editor migrates them without losing paint.
+        bool textureListsEnabled = false;
+        TerrainBaseSettings baseTexture;
+        std::vector<TerrainTexture> paintTextures;
+        void EnableTextureLists();
+        bool SetBaseTexture(const TerrainBaseSettings& settings);
+        int AddPaintTexture(const TerrainTexture& texture);
+        bool EditPaintTexture(int index,const TerrainTexture& texture);
+        bool RemovePaintTexture(int index);
+        TerrainTexture GroundTexture(int slot) const;
+        TerrainGroundWeights SurfaceWeightsAt(int x,int z) const;
+        TerrainGroundWeights SurfaceWeights(float x,float z) const;
         int AddSpecies(const TerrainPlantSpecies& type);
         bool EditSpecies(int index,const TerrainPlantSpecies& type);
         bool RemoveSpecies(int index);
@@ -91,7 +154,11 @@ namespace CrashOut
         std::array<std::string,3> plantAssets;
         std::array<std::string,3> plantTextures; // optional diffuse for meshes; card uses plantAssets[1]
         std::string brushAsset;
-        std::map<int,TerrainSample> samples;
+        // Combined when both resolutions match; otherwise samples stores only
+        // height and textureSamples stores paint on its independent lattice.
+        std::map<int,TerrainSample> samples, textureSamples;
+        std::map<int,TerrainSample>& PaintSamples() { return SeparateTextureMap()?textureSamples:samples; }
+        const std::map<int,TerrainSample>& PaintSamples() const { return SeparateTextureMap()?textureSamples:samples; }
         std::vector<TerrainPlantSpecies> species;
         std::vector<TerrainPlant> plants;
         uint64_t revision = 1;
@@ -101,11 +168,17 @@ namespace CrashOut
         std::map<int,uint64_t> chunkVersions; // transient dirty stamps
         uint64_t ChunkVersion(int cx,int cz) const;
 
-        int Width() const { return chunksX * TerrainCells; }
-        int Depth() const { return chunksZ * TerrainCells; }
-        TerrainSample Get(int x,int z) const;
+        int Width() const { return chunksX * heightResolution; }
+        int Depth() const { return chunksZ * heightResolution; }
+        float LocalWidth() const { return chunksX*ChunkSize(); }
+        float LocalDepth() const { return chunksZ*ChunkSize(); }
+        TerrainSample Get(int x,int z) const; // height lattice (paint too when resolutions are equal)
+        TerrainSample GetTexture(int x,int z) const; // texture lattice
         float Height(float x,float z) const;
-        std::array<float,4> GroundWeights(float x,float z) const;
+        // Smooth terrain-local normals shared by terrain vertices and ground tint.
+        std::array<float,3> GroundNormalAt(int x,int z) const;
+        std::array<float,3> GroundNormal(float x,float z) const;
+        std::array<float,4> GroundWeights(float x,float z) const; // legacy four-slot API; use SurfaceWeights for rendering
         bool InBounds(float x,float z) const;
         bool ShouldLoad(int cx,int cz,float eyeX,float eyeZ,bool alreadyLoaded) const;
         int LodStep(int cx,int cz,float eyeX,float eyeZ) const;

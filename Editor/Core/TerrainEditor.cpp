@@ -53,7 +53,7 @@ namespace
         if(!GetOpenFileNameW(&dialog)) return {};
         return fs::path(file);
     }
-    bool AssetField(const char* label,std::string& path,bool mesh=false,bool brush=false)
+    bool AssetField(const char* label,std::string& path,bool mesh=false,bool brush=false,bool material=false)
     {
         ImGui::PushID(label);
         struct PopId { ~PopId(){ImGui::PopID();} } pop;
@@ -67,6 +67,7 @@ namespace
             {
             const wchar_t* filter=mesh?L"Models (*.obj;*.fbx)\0*.obj;*.fbx\0":
                 brush?L"Brush images (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff)\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff\0":
+                material?L"Materials and textures (*.material;*.png;*.jpg;*.jpeg;*.bmp;*.dds;*.tif;*.tiff)\0*.material;*.png;*.jpg;*.jpeg;*.bmp;*.dds;*.tif;*.tiff\0":
                 L"Textures (*.png;*.jpg;*.jpeg;*.bmp;*.dds;*.tif;*.tiff)\0*.png;*.jpg;*.jpeg;*.bmp;*.dds;*.tif;*.tiff\0";
             if(auto chosen=ChooseFile(filter))
             {
@@ -90,10 +91,140 @@ namespace
         }
         auto dropped=mesh?AcceptAsset({L".obj",L".fbx"}):
             brush?AcceptAsset({L".png",L".jpg",L".jpeg",L".bmp",L".tif",L".tiff"}):
+            material?AcceptAsset({L".material",L".png",L".jpg",L".jpeg",L".bmp",L".dds",L".tif",L".tiff"}):
             AcceptAsset({L".png",L".jpg",L".jpeg",L".bmp",L".dds",L".tif",L".tiff"});
         if(dropped){path=*dropped;changed=true;}
         if(!path.empty() && ImGui::SmallButton("Clear")){path.clear();changed=true;}
         return changed;
+    }
+    bool ResolutionCombo(const char* label,int& resolution)
+    {
+        const char* options[]={"16 x 16","32 x 32","64 x 64","128 x 128"};
+        int selected=0;
+        for(int i=0;i<int(TerrainResolutionOptions.size());++i)
+            if(TerrainResolutionOptions[i]==resolution) selected=i;
+        if(!ImGui::Combo(label,&selected,options,IM_ARRAYSIZE(options))) return false;
+        resolution=TerrainResolutionOptions[selected];
+        return true;
+    }
+    const char* BaseModeName(TerrainBaseMode mode)
+    {
+        switch(mode)
+        {
+        case TerrainBaseMode::Height: return "Height based texture";
+        case TerrainBaseMode::HeightAndSteepness: return "Height and steepness based texture";
+        default: return "One base texture";
+        }
+    }
+    std::string TextureName(const TerrainTexture& layer,const char* fallback="Choose a texture")
+    {
+        if(!layer.name.empty()) return layer.name;
+        if(!layer.asset.empty()) return EditorPathText(fs::u8path(layer.asset).stem());
+        return fallback;
+    }
+    void TextureControls(TerrainTexture& layer,const TerrainData& t,bool allowMaterial=false)
+    {
+        AssetField(allowMaterial?"Material / texture":"Texture",layer.asset,false,false,allowMaterial);
+        auto size=layer.tileSize;
+        if(size[0]<=0||size[1]<=0)
+            size={TerrainCells*t.cellSize/t.textureTiling,TerrainCells*t.cellSize/t.textureTiling};
+        if(ImGui::DragFloat2("Tile size X / Y",size.data(),.1f,.01f,8192,"%.2f",ImGuiSliderFlags_AlwaysClamp))
+            layer.tileSize=size;
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip("Terrain-local units per repeat. Y follows terrain Z.");
+        if(ImGui::SmallButton("Reset tile size")) layer.tileSize={4,4};
+    }
+    struct TextureDialog
+    {
+        int selected=-1, editing=-1, removing=-1, ruleSelected=-1;
+        bool erase=false;
+        TerrainTexture paintDraft;
+        TerrainBaseSettings baseDraft;
+        char name[256]{};
+        std::string error;
+        void OpenPaint(int index,const TerrainTexture& texture)
+        {
+            editing=index; paintDraft=texture; error.clear();
+            std::snprintf(name,sizeof(name),"%s",texture.name.c_str());
+        }
+    };
+
+    void BaseTextureControls(TextureDialog& dialog,const TerrainData& t)
+    {
+        auto& draft=dialog.baseDraft;
+        const char* modes[]={"One base texture","Height based texture","Height and steepness based texture"};
+        int mode=int(draft.mode);
+        if(ImGui::Combo("Base texture mode",&mode,modes,IM_ARRAYSIZE(modes))) draft.mode=TerrainBaseMode(mode);
+        ImGui::Separator();
+        if(draft.mode==TerrainBaseMode::Single)
+        {
+            TextureControls(draft.single,t);
+            return;
+        }
+
+        ImGui::TextWrapped("The first matching material is used. Unmatched areas use the default ground color.");
+        if(ImGui::BeginListBox("##base_rules",ImVec2(-1,ImGui::GetTextLineHeightWithSpacing()*4.5f)))
+        {
+            for(int i=0;i<int(draft.rules.size());++i)
+            {
+                ImGui::PushID(i);
+                const auto& rule=draft.rules[i];
+                auto label=TextureName(rule.texture,"New material")+"###rule";
+                if(ImGui::Selectable(label.c_str(),dialog.ruleSelected==i)) dialog.ruleSelected=i;
+                ImGui::PopID();
+            }
+            if(draft.rules.empty()) ImGui::TextDisabled("No materials");
+            ImGui::EndListBox();
+        }
+        ImGui::BeginDisabled(draft.rules.size()>=TerrainMaxBaseRules);
+        if(ImGui::Button("+ Add material"))
+        {
+            draft.rules.emplace_back(); dialog.ruleSelected=int(draft.rules.size())-1;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        const bool valid=dialog.ruleSelected>=0&&dialog.ruleSelected<int(draft.rules.size());
+        ImGui::BeginDisabled(!valid);
+        if(ImGui::Button("Remove material")&&valid)
+        {
+            draft.rules.erase(draft.rules.begin()+dialog.ruleSelected);
+            dialog.ruleSelected=(std::min)(dialog.ruleSelected,int(draft.rules.size())-1);
+        }
+        ImGui::EndDisabled();
+        if(dialog.ruleSelected>=0&&dialog.ruleSelected<int(draft.rules.size()))
+        {
+            int index=dialog.ruleSelected;
+            ImGui::BeginDisabled(index==0);
+            if(ImGui::SmallButton("Move up")&&index>0)
+            {
+                std::swap(draft.rules[index],draft.rules[index-1]); --dialog.ruleSelected;
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            index=dialog.ruleSelected;
+            ImGui::BeginDisabled(index+1>=int(draft.rules.size()));
+            if(ImGui::SmallButton("Move down")&&index+1<int(draft.rules.size()))
+            {
+                std::swap(draft.rules[index],draft.rules[index+1]); ++dialog.ruleSelected;
+            }
+            ImGui::EndDisabled();
+
+            auto& rule=draft.rules[dialog.ruleSelected];
+            ImGui::SeparatorText("Selected material");
+            TextureControls(rule.texture,t,true);
+            if(ImGui::DragFloat("Min height",&rule.minHeight,.25f,-256,256,"%.2f",ImGuiSliderFlags_AlwaysClamp))
+                rule.maxHeight=(std::max)(rule.minHeight,rule.maxHeight);
+            if(ImGui::DragFloat("Max height",&rule.maxHeight,.25f,-256,256,"%.2f",ImGuiSliderFlags_AlwaysClamp))
+                rule.minHeight=(std::min)(rule.minHeight,rule.maxHeight);
+            if(draft.mode==TerrainBaseMode::HeightAndSteepness)
+            {
+                if(ImGui::DragFloat("Min steepness",&rule.minSteepness,.25f,0,90,"%.1f deg",ImGuiSliderFlags_AlwaysClamp))
+                    rule.maxSteepness=(std::max)(rule.minSteepness,rule.maxSteepness);
+                if(ImGui::DragFloat("Max steepness",&rule.maxSteepness,.25f,0,90,"%.1f deg",ImGuiSliderFlags_AlwaysClamp))
+                    rule.minSteepness=(std::min)(rule.minSteepness,rule.maxSteepness);
+                ImGui::TextDisabled("0 deg = flat, 90 deg = vertical");
+            }
+        }
+        ImGui::TextDisabled("%zu / %d materials",draft.rules.size(),TerrainMaxBaseRules);
     }
     const char* SpeciesKind(int kind)
     {
@@ -171,10 +302,12 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
     auto& t=*scene.GetRegistry().GetComponent<TerrainComponent>(entity);
     auto& paint=GetTerrainPaintSettings();
     static FoliageDialog foliage;
+    static TextureDialog textures;
+    static int pendingHeightResolution=TerrainCells,pendingTextureResolution=TerrainCells;
     if(paint.targetScene!=&scene || paint.targetEntity!=entity)
     {
         paint.enabled=false; paint.targetScene=&scene; paint.targetEntity=entity;
-        paint.brush.species=-1; foliage=FoliageDialog{};
+        paint.brush.species=-1; foliage=FoliageDialog{}; textures=TextureDialog{};
     }
     bool changed=false, rebuild=false;
     auto setting=[&](bool edited){ if(edited){changed=true;rebuild=true;} };
@@ -214,11 +347,44 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
                 ImGui::SeparatorText("Terrain layout");
                 setting(ImGui::SliderInt("Chunks X",&t.chunksX,1,TerrainMaxChunks));
                 setting(ImGui::SliderInt("Chunks Z",&t.chunksZ,1,TerrainMaxChunks));
-                ImGui::BeginDisabled(!t.samples.empty()||!t.plants.empty());
+                ImGui::BeginDisabled(!t.samples.empty()||!t.textureSamples.empty()||!t.plants.empty());
                 setting(ImGui::DragFloat("Cell size",&t.cellSize,.05f,.25f,16,"%.2f",ImGuiSliderFlags_AlwaysClamp));
                 ImGui::EndDisabled();
-                ImGui::TextDisabled("Size: %.1f x %.1f local units",t.Width()*t.cellSize,t.Depth()*t.cellSize);
+                ImGui::TextDisabled("Size: %.1f x %.1f local units",t.LocalWidth(),t.LocalDepth());
                 ImGui::TextWrapped("Paint data is retained if terrain is resized. Cell size is locked after painting.");
+
+                ImGui::SeparatorText("Resolution");
+                int heightResolution=t.heightResolution,textureResolution=t.textureResolution;
+                bool resolutionEdited=ResolutionCombo("Height resolution",heightResolution);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Heightfield cells per chunk. Higher values allow finer sculpting.");
+                resolutionEdited|=ResolutionCombo("Texture resolution",textureResolution);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Texture-paint cells per chunk. Higher values allow finer paint and base rule coverage.");
+                ImGui::TextDisabled("Heightmap: %d x %d samples",t.Width()+1,t.Depth()+1);
+                ImGui::TextDisabled("Texture map: %d x %d samples",t.TextureWidth()+1,t.TextureDepth()+1);
+                ImGui::TextWrapped("Resolution is per chunk; the terrain keeps its size. Higher values use more memory.");
+
+                if(resolutionEdited)
+                {
+                    if((heightResolution<t.heightResolution||textureResolution<t.textureResolution) &&
+                        (!t.samples.empty()||!t.textureSamples.empty()))
+                    {
+                        pendingHeightResolution=heightResolution; pendingTextureResolution=textureResolution;
+                        ImGui::OpenPopup("Reduce terrain resolution?");
+                    }
+                    else if(t.SetResolutions(heightResolution,textureResolution)) changed=true;
+                }
+                if(ImGui::BeginPopupModal("Reduce terrain resolution?",nullptr,ImGuiWindowFlags_AlwaysAutoResize))
+                {
+                    ImGui::TextWrapped("The terrain will keep its size, but fine sculpting or painted details may be lost.");
+                    if(ImGui::Button("Reduce resolution"))
+                    {
+                        if(t.SetResolutions(pendingHeightResolution,pendingTextureResolution)) changed=true;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
 
                 ImGui::SeparatorText("Rendering & streaming");
                 changed|=ImGui::Checkbox("Auto chunk streaming",&t.autoStreaming);
@@ -269,24 +435,140 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
             if(ImGui::BeginTabItem("Texture"))
             {
                 paint.brush.tool=TerrainTool::Texture;
-                ImGui::SeparatorText("Texture layers");
-                const char* labels[]={"1 - Base","2 - Layer","3 - Layer","4 - Layer"};
-                ImGui::Combo("Paint layer",&paint.brush.layer,labels,4);
-                for(int i=0;i<4;++i)
+                if(!t.textureListsEnabled)
                 {
-                    ImGui::PushID(i);
-                    setting(AssetField(labels[i],t.layers[i]));
-                    auto size=t.TileSize(i);
-                    if(ImGui::DragFloat2("Tile size X / Y",size.data(),.1f,.01f,8192,"%.2f",ImGuiSliderFlags_AlwaysClamp))
-                        t.layerTileSizes[i]=size;
-                    changed|=ImGui::IsItemDeactivatedAfterEdit();
-                    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Terrain-local units per repeat. Y follows terrain Z.");
-                    if(ImGui::SmallButton("Reset tile size")) {t.layerTileSizes[i]={4,4}; changed=true;}
-                    ImGui::PopID();
+                    t.EnableTextureLists(); changed=true;
                 }
-                ImGui::TextWrapped("Unassigned layers use fallback ground colors.");
+                if(ImGui::Button("Base texture settings",ImVec2(-1,0)))
+                {
+                    textures.baseDraft=t.baseTexture;
+                    textures.ruleSelected=textures.baseDraft.rules.empty()?-1:0;
+                    textures.error.clear(); paint.enabled=false;
+                    ImGui::OpenPopup("Base texture settings");
+                }
+                ImGui::TextDisabled("%s",BaseModeName(t.baseTexture.mode));
+
+                ImGui::SeparatorText("Paint textures");
+                if(textures.selected>=int(t.paintTextures.size())) textures.selected=-1;
+                bool openEdit=false,openRemove=false;
+                if(ImGui::BeginListBox("##paint_textures",ImVec2(-1,ImGui::GetTextLineHeightWithSpacing()*4.5f)))
+                {
+                    for(int i=0;i<int(t.paintTextures.size());++i)
+                    {
+                        const auto& layer=t.paintTextures[i];
+                        ImGui::PushID(i);
+                        auto label=TextureName(layer)+"###paint";
+                        if(ImGui::Selectable(label.c_str(),textures.selected==i&&!textures.erase))
+                        {textures.selected=i; textures.erase=false;}
+                        if(ImGui::BeginPopupContextItem("Texture actions"))
+                        {
+                            if(ImGui::MenuItem("Edit"))
+                            {textures.OpenPaint(i,layer); openEdit=true;}
+                            if(ImGui::MenuItem("Remove"))
+                            {textures.removing=i; openRemove=true;}
+                            ImGui::EndPopup();
+                        }
+                        ImGui::PopID();
+                    }
+                    if(t.paintTextures.empty()) ImGui::TextDisabled("No paint textures");
+                    ImGui::EndListBox();
+                }
+                ImGui::BeginDisabled(t.paintTextures.size()>=TerrainMaxPaintTextures);
+                if(ImGui::Button("+ Add texture"))
+                {textures.OpenPaint(-1,TerrainTexture{}); openEdit=true;}
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::TextDisabled("%zu / %d",t.paintTextures.size(),TerrainMaxPaintTextures);
+                ImGui::BeginDisabled(textures.selected<0);
+                if(ImGui::SmallButton("Edit selected")&&textures.selected>=0)
+                {textures.OpenPaint(textures.selected,t.paintTextures[textures.selected]); openEdit=true;}
+                ImGui::SameLine();
+                if(ImGui::SmallButton("Remove selected")&&textures.selected>=0)
+                {textures.removing=textures.selected; openRemove=true;}
+                ImGui::EndDisabled();
+
+                if(openEdit){paint.enabled=false; ImGui::OpenPopup("Paint texture settings");}
+                if(openRemove){paint.enabled=false; ImGui::OpenPopup("Remove paint texture");}
+                ImGui::SetNextWindowSize(ImVec2(510,0),ImGuiCond_Appearing);
+                if(ImGui::BeginPopupModal("Base texture settings",nullptr,ImGuiWindowFlags_AlwaysAutoResize))
+                {
+                    BaseTextureControls(textures,t);
+                    const bool incomplete=textures.baseDraft.mode!=TerrainBaseMode::Single &&
+                        std::any_of(textures.baseDraft.rules.begin(),textures.baseDraft.rules.end(),
+                            [](const auto& rule){return rule.texture.asset.empty();});
+                    ImGui::BeginDisabled(incomplete);
+                    if(ImGui::Button("Apply"))
+                    {
+                        auto settings=textures.baseDraft;
+                        if(settings.mode==TerrainBaseMode::Single)
+                            std::erase_if(settings.rules,[](const auto& rule){return rule.texture.asset.empty();});
+                        if(t.SetBaseTexture(settings)){changed=true; ImGui::CloseCurrentPopup();}
+                        else textures.error="Invalid base texture settings.";
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+                    if(incomplete) ImGui::TextWrapped("Assign a texture to each material or remove the unfinished material.");
+                    if(!textures.error.empty()) ImGui::TextWrapped("%s",textures.error.c_str());
+                    if(!importError.empty()) ImGui::TextWrapped("%s",importError.c_str());
+                    ImGui::EndPopup();
+                }
+
+                ImGui::SetNextWindowSize(ImVec2(480,0),ImGuiCond_Appearing);
+                if(ImGui::BeginPopupModal("Paint texture settings",nullptr,ImGuiWindowFlags_AlwaysAutoResize))
+                {
+                    ImGui::InputText("Name",textures.name,sizeof(textures.name));
+                    TextureControls(textures.paintDraft,t);
+                    ImGui::BeginDisabled(textures.paintDraft.asset.empty());
+                    if(ImGui::Button(textures.editing<0?"Create":"Apply"))
+                    {
+                        textures.paintDraft.name=textures.name;
+                        int index=textures.editing;
+                        bool ok=index<0?(index=t.AddPaintTexture(textures.paintDraft))>=0:
+                            t.EditPaintTexture(index,textures.paintDraft);
+                        if(ok)
+                        {
+                            changed=true; textures.selected=index; textures.erase=false;
+                            ImGui::CloseCurrentPopup();
+                        }
+                        else textures.error="Invalid texture or the paint texture limit was reached.";
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+                    if(!textures.error.empty()) ImGui::TextWrapped("%s",textures.error.c_str());
+                    if(!importError.empty()) ImGui::TextWrapped("%s",importError.c_str());
+                    ImGui::EndPopup();
+                }
+                if(ImGui::BeginPopupModal("Remove paint texture",nullptr,ImGuiWindowFlags_AlwaysAutoResize))
+                {
+                    int i=textures.removing;
+                    if(i>=0&&i<int(t.paintTextures.size()))
+                        ImGui::TextWrapped("Remove %s and its painted coverage? Automatic base texture will show through.",
+                            TextureName(t.paintTextures[i]).c_str());
+                    if(ImGui::Button("Remove texture and paint"))
+                    {
+                        if(t.RemovePaintTexture(i))
+                        {
+                            changed=true;
+                            if(textures.selected==i) textures.selected=-1;
+                            else if(textures.selected>i) --textures.selected;
+                        }
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
+
+                ImGui::Checkbox("Erase painted textures",&textures.erase);
+                paint.brush.layer=textures.erase?-1:textures.selected;
                 ImGui::SeparatorText("Paint brush");
+                bool canPaint=textures.erase||textures.selected>=0;
+                if(!canPaint){paint.enabled=false; ImGui::TextDisabled("Select a texture to paint.");}
+                ImGui::BeginDisabled(!canPaint);
                 brushControls();
+                ImGui::EndDisabled();
                 ImGui::EndTabItem();
             }
             if(ImGui::BeginTabItem("Foliage"))

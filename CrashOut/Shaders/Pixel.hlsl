@@ -103,38 +103,96 @@ float3 CalculateLighting(float3 worldPosition, float3 normal, float3 base, float
 }
 
 #if defined(CRASHOUT_TERRAIN) || defined(CRASHOUT_TERRAIN_FOLIAGE)
+// Match TerrainShaderData. Texture slot 0 is single base/fallback,
+// slots 1..8 are rules, and 9..16 are manually painted textures.
 cbuffer TerrainBuffer : register(b4)
 {
-    float4 cTileX;
-    float4 cTileY;
-    float4 cGroundWeights;
+    float4 cGroundLayers[17]; // xy = tile size, w = texture present
+    float4 cGroundColors[17]; // albedo tint or fallback color
+    float4 cGroundWeights[5];
     float4 cGroundAnchor;
 };
-float2 TerrainUV(float2 pos, int layer)
+Texture2D gGroundTextures[17] : register(t16);
+
+float3 TerrainProjectionWeights(float3 normal)
 {
-    return pos / max(float2(cTileX[layer], cTileY[layer]), float2(0.00001,0.00001));
+    // Fourth-power weights make the dominant projection sharp, while still
+    // blending continuously between axes on oblique slopes. Tiny weights fade
+    // smoothly to zero, avoiding unnecessary texture samples on flat ground.
+    float3 n=abs(normal)*rsqrt(max(dot(normal,normal),1e-12));
+    float3 axis=n*n;
+    axis=max(axis*axis-.0001,0);
+    float total=axis.x+axis.y+axis.z;
+    return total>1e-8 ? axis/total : float3(0,1,0);
+}
+
+float3 GroundColor(float3 pos, float3 localNormal, float4 w0, float4 w1, float4 w2, float4 w3, float4 w4)
+{
+    // Use terrain-local 3D coordinates, not chunk UVs or world coordinates.
+    // The XZ projection is unchanged on flat terrain. On slopes, project
+    // onto ZY and XY to avoid stretching textures vertically.
+    // Derivatives must be calculated before branching for correct mip filtering.
+    float3 dx=ddx(pos),dy=ddy(pos);
+    float3 axis=TerrainProjectionWeights(localNormal);
+    float3 result=0;
+    // The standalone foliage variant may be called without authored weights.
+    if(dot(w0+w1+w2+w3+w4,float4(1,1,1,1))<=0) w0.x=1;
+    // Literal indices support SM5 resource arrays without dynamic indexing.
+#define GROUND_LAYER(I,W) \
+    [branch] if ((W)>0) { \
+        float4 info=cGroundLayers[I]; \
+        float2 tile=max(info.xy,float2(.00001,.00001)); \
+        float3 color=cGroundColors[I].rgb; \
+        [branch] if(info.w>0) { \
+            float3 projected=0; \
+            [branch] if(axis.x>0) projected+=axis.x*gGroundTextures[I].SampleGrad(gTextureSampler,pos.zy/tile,dx.zy/tile,dy.zy/tile).rgb; \
+            [branch] if(axis.y>0) projected+=axis.y*gGroundTextures[I].SampleGrad(gTextureSampler,pos.xz/tile,dx.xz/tile,dy.xz/tile).rgb; \
+            [branch] if(axis.z>0) projected+=axis.z*gGroundTextures[I].SampleGrad(gTextureSampler,pos.xy/tile,dx.xy/tile,dy.xy/tile).rgb; \
+            color*=projected; \
+        } \
+        result+=color*(W); \
+    }
+    GROUND_LAYER(0,w0.x)
+    GROUND_LAYER(1,w0.y)
+    GROUND_LAYER(2,w0.z)
+    GROUND_LAYER(3,w0.w)
+    GROUND_LAYER(4,w1.x)
+    GROUND_LAYER(5,w1.y)
+    GROUND_LAYER(6,w1.z)
+    GROUND_LAYER(7,w1.w)
+    GROUND_LAYER(8,w2.x)
+    GROUND_LAYER(9,w2.y)
+    GROUND_LAYER(10,w2.z)
+    GROUND_LAYER(11,w2.w)
+    GROUND_LAYER(12,w3.x)
+    GROUND_LAYER(13,w3.y)
+    GROUND_LAYER(14,w3.z)
+    GROUND_LAYER(15,w3.w)
+    GROUND_LAYER(16,w4.x)
+#undef GROUND_LAYER
+    return result;
 }
 #endif
 #ifdef CRASHOUT_TERRAIN_FOLIAGE
 SamplerState gFoliageClampSampler : register(s2);
 #endif
 #ifdef CRASHOUT_TERRAIN
-Texture2D gTerrainSplat : register(t7);
+Texture2DArray gTerrainSplat : register(t7);
 #endif
 float4 main(PixelInput input) : SV_TARGET
 {
 #ifdef CRASHOUT_TERRAIN
     // Texel-centred coordinates keep shared edge samples identical.
-    float2 blendUV = (saturate(input.tex)*32.0+0.5)/33.0;
-    float4 weights = gTerrainSplat.Sample(gTextureSampler,blendUV);
-    // Continuous terrain-local coordinates avoid seams even at fractional scales.
-    // Splat sampling above still uses chunk-local UVs.
-    float2 pos = input.localPosition.xz;
-    float3 a = (cTextureFlags & 1u) ? gTextureDiffuse.Sample(gTextureSampler,TerrainUV(pos,0)).rgb : float3(.28,.43,.20);
-    float3 b = (cTextureFlags & 2u) ? gNormalMap.Sample(gTextureSampler,TerrainUV(pos,1)).rgb : float3(.36,.24,.13);
-    float3 c = (cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,TerrainUV(pos,2)).rgb : float3(.44,.45,.43);
-    float3 d = (cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,TerrainUV(pos,3)).rgb : float3(.72,.65,.42);
-    float3 base = a*weights.x+b*weights.y+c*weights.z+d*weights.w;
+    uint splatWidth,splatHeight,splatSlices;
+    gTerrainSplat.GetDimensions(splatWidth,splatHeight,splatSlices);
+    float2 splatSize=max(float2(splatWidth,splatHeight),float2(1,1));
+    float2 blendUV = (saturate(input.tex)*(splatSize-1.0)+0.5)/splatSize;
+    float3 base = GroundColor(input.localPosition,input.localNormal,
+        gTerrainSplat.Sample(gTextureSampler,float3(blendUV,0)),
+        gTerrainSplat.Sample(gTextureSampler,float3(blendUV,1)),
+        gTerrainSplat.Sample(gTextureSampler,float3(blendUV,2)),
+        gTerrainSplat.Sample(gTextureSampler,float3(blendUV,3)),
+        gTerrainSplat.Sample(gTextureSampler,float3(blendUV,4)));
     return float4(CalculateLighting(input.worldPosition,normalize(input.worldNormal),base,.85,0,1),1);
 #else
     float2 materialUV=input.tex / max(cUVTileSize.xy,float2(.001,.001));
@@ -146,18 +204,12 @@ float4 main(PixelInput input) : SV_TARGET
     if(cCustomParameters.y>0)
     {
 #ifdef CRASHOUT_FOLIAGE_INSTANCED
-        float2 pos=input.foliageAnchor.xy;
-        float4 groundWeights=input.foliageWeights;
+        float3 ground=GroundColor(input.foliageAnchor.xyz,input.foliageGroundNormal,input.foliageWeights,input.foliageWeights1,
+            input.foliageWeights2,input.foliageWeights3,input.foliageWeights4);
 #else
-        float2 pos=cGroundAnchor.xy;
-        float4 groundWeights=cGroundWeights;
+        float3 ground=GroundColor(float3(cGroundAnchor.x,0,cGroundAnchor.y),float3(0,1,0),cGroundWeights[0],cGroundWeights[1],
+            cGroundWeights[2],cGroundWeights[3],cGroundWeights[4]);
 #endif
-        float3 a=(cTextureFlags & 2u) ? gNormalMap.Sample(gTextureSampler,TerrainUV(pos,0)).rgb : float3(.28,.43,.20);
-        float3 b=(cTextureFlags & 4u) ? gRoughnessMap.Sample(gTextureSampler,TerrainUV(pos,1)).rgb : float3(.36,.24,.13);
-        float3 c=(cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,TerrainUV(pos,2)).rgb : float3(.44,.45,.43);
-        float3 d=(cTextureFlags & 16u) ? gOcclusionMap.Sample(gTextureSampler,TerrainUV(pos,3)).rgb : float3(.72,.65,.42);
-        float3 ground=dot(groundWeights, float4(1,1,1,1))>0 ?
-            a*groundWeights.x+b*groundWeights.y+c*groundWeights.z+d*groundWeights.w : a;
         albedo.rgb=lerp(albedo.rgb,ground,saturate(cCustomParameters.y));
     }
     return float4(CalculateLighting(input.worldPosition,normalize(input.worldNormal),albedo.rgb,.85,0,1),1);

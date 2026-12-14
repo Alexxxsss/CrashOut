@@ -18,8 +18,13 @@ namespace CrashOut
     // Shared PS b4 layout for terrain surfaces and ground-tinted cards.
     struct TerrainShaderData
     {
-        DirectX::XMFLOAT4 tileX{},tileY{},weights{},anchor{};
+        // xy = tile size, w = texture present. Colors contain the tint or
+        // fallback color when the layer has no albedo texture.
+        std::array<DirectX::XMFLOAT4,TerrainGroundTextureCount> layers{},colors{};
+        std::array<DirectX::XMFLOAT4,TerrainGroundWeightGroups> weights{};
+        DirectX::XMFLOAT4 anchor{};
     };
+    using TerrainGroundViews=std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>,TerrainGroundTextureCount>;
     struct TerrainDraw
     {
         std::shared_ptr<Model> model;
@@ -38,6 +43,7 @@ namespace CrashOut
         Microsoft::WRL::ComPtr<ID3D11Buffer> foliageConstants;
         // Terrain-local conservative bounds of shadow-casting spatial groups.
         std::vector<DirectX::BoundingBox> shadowBounds;
+        std::shared_ptr<const TerrainGroundViews> groundViews;
     };
     class TerrainSystem
     {

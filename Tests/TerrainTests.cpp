@@ -14,37 +14,133 @@ int main()
     {
         // All boundary edges remain unit-length at every LOD; all internal
         // edges have two incident triangles and the winding is consistent.
-        size_t lastTriangles=100000;
-        for(int step:{1,2,4,8})
+        for(int cells:TerrainResolutionOptions)
         {
-            auto topology=BuildTerrainTopology(step);
-            CHECK(topology.indices.size()%3==0);
-            CHECK(topology.indices.size()/3<lastTriangles);
-            lastTriangles=topology.indices.size()/3;
-            std::map<std::pair<uint32_t,uint32_t>,int> edges;
-            for(size_t i=0;i<topology.indices.size();i+=3)
+            size_t lastTriangles=100000;
+            for(int step:{1,2,4,8})
             {
-                auto a=topology.indices[i],b=topology.indices[i+1],c=topology.indices[i+2];
-                auto p=topology.points[a],q=topology.points[b],r=topology.points[c];
-                CHECK((q[1]-p[1])*(r[0]-p[0])-(q[0]-p[0])*(r[1]-p[1])>0);
-                for(auto edge:{std::pair{a,b},std::pair{b,c},std::pair{c,a}})
+                auto topology=BuildTerrainTopology(step,cells);
+                CHECK(topology.indices.size()%3==0);
+                CHECK(topology.indices.size()/3<lastTriangles);
+                lastTriangles=topology.indices.size()/3;
+                std::map<std::pair<uint32_t,uint32_t>,int> edges;
+                for(size_t i=0;i<topology.indices.size();i+=3)
                 {
-                    if(edge.first>edge.second) std::swap(edge.first,edge.second);
-                    ++edges[edge];
+                    auto a=topology.indices[i],b=topology.indices[i+1],c=topology.indices[i+2];
+                    auto p=topology.points[a],q=topology.points[b],r=topology.points[c];
+                    CHECK((q[1]-p[1])*(r[0]-p[0])-(q[0]-p[0])*(r[1]-p[1])>0);
+                    for(auto edge:{std::pair{a,b},std::pair{b,c},std::pair{c,a}})
+                    {
+                        if(edge.first>edge.second) std::swap(edge.first,edge.second);
+                        ++edges[edge];
+                    }
                 }
+                int boundary=0;
+                for(auto& [edge,count]:edges)
+                    if(count==1)
+                    {
+                        auto p=topology.points[edge.first],q=topology.points[edge.second];
+                        CHECK(std::abs(p[0]-q[0])+std::abs(p[1]-q[1])==1);
+                        CHECK((p[0]==q[0]&&(p[0]==0||p[0]==cells)) || (p[1]==q[1]&&(p[1]==0||p[1]==cells)));
+                        ++boundary;
+                    }
+                    else CHECK(count==2);
+                CHECK(boundary==4*cells);
             }
-            int boundary=0;
-            for(auto& [edge,count]:edges)
-                if(count==1)
-                {
-                    auto p=topology.points[edge.first],q=topology.points[edge.second];
-                    CHECK(std::abs(p[0]-q[0])+std::abs(p[1]-q[1])==1);
-                    CHECK((p[0]==q[0]&&(p[0]==0||p[0]==TerrainCells)) || (p[1]==q[1]&&(p[1]==0||p[1]==TerrainCells)));
-                    ++boundary;
-                }
-                else CHECK(count==2);
-            CHECK(boundary==4*TerrainCells);
         }
+        // Triplanar terrain and foliage use the same smooth, terrain-local
+        // normal on the heightfield, including chunk boundaries.
+        TerrainData projection;
+        auto flat=projection.GroundNormal(15.25f,22.75f);
+        CHECK(flat[0]==0 && flat[1]==1 && flat[2]==0);
+        projection.cellSize=2;
+        for(int z=29;z<=35;++z) for(int x=29;x<=35;++x)
+            projection.samples[z*TerrainStride+x].height=6.f*(x-32)+2.f*(z-32);
+        const auto vertexNormal=projection.GroundNormalAt(32,32);
+        const auto groundNormal=projection.GroundNormal(64.5f,65.5f);
+        // dx=3 and dz=1 in terrain units: dominant horizontal normal
+        // component selects a side projection on this steep hillside.
+        const float length=std::sqrt(11.f);
+        CHECK(std::abs(vertexNormal[0]+3/length)<1e-5f);
+        CHECK(std::abs(vertexNormal[1]-1/length)<1e-5f);
+        CHECK(std::abs(vertexNormal[2]+1/length)<1e-5f);
+        for(int i=0;i<3;++i) CHECK(std::abs(groundNormal[i]-vertexNormal[i])<1e-5f);
+        const auto sharedEdge=projection.GroundNormal(64,64);
+        for(int i=0;i<3;++i) CHECK(std::abs(sharedEdge[i]-vertexNormal[i])<1e-5f);
+        auto boundary=projection.GroundNormal(projection.LocalWidth(),projection.LocalDepth());
+        CHECK(std::abs(std::hypot(boundary[0],boundary[1],boundary[2])-1)<1e-5f);
+        // Independent editable lattices retain their world-space footprint
+        // and preserve old, even temporarily hidden, chunk edits.
+        TerrainData resolution;
+        resolution.chunksX=resolution.chunksZ=1;
+        resolution.layers[0]="Assets/Base.png";
+        resolution.layers[1]="Assets/Paint.png";
+        auto& sample=resolution.samples[4*TerrainStride+4];
+        sample.height=8;
+        sample.weights={.25f,.75f,0,0};
+        auto& hidden=resolution.samples[40*TerrainStride+40];
+        hidden.height=3;
+        hidden.weights={0,1,0,0};
+        CHECK(resolution.SetResolutions(64,128));
+        CHECK(resolution.Width()==64 && resolution.TextureWidth()==128);
+        CHECK(resolution.HeightCellSize()==.5f && resolution.TextureCellSize()==.25f);
+        CHECK(resolution.LocalWidth()==32 && resolution.LocalDepth()==32);
+        CHECK(resolution.Height(4,4)==8 && resolution.Height(4.5f,4)==4);
+        CHECK(resolution.GetTexture(16,16).weights[1]==.75f);
+        CHECK(resolution.Get(8,8).weights==TerrainSample{}.weights);
+        CHECK(resolution.InBounds(32,32) && !resolution.InBounds(32.01f,32));
+        CHECK(resolution.samples.at(80*resolution.HeightStride()+80).height==3);
+        CHECK(resolution.textureSamples.at(160*resolution.TextureStride()+160).weights[1]==1);
+        CHECK(!resolution.SetResolutions(63,128));
+        CHECK(resolution.heightResolution==64 && resolution.textureResolution==128);
+
+        resolution.EnableTextureLists();
+        CHECK(resolution.GetTexture(16,16).paintWeights[0]==.75f);
+        TerrainBaseSettings rangeBase;
+        rangeBase.mode=TerrainBaseMode::Height;
+        TerrainBaseRule highRule;
+        highRule.texture.asset="Assets/High.png"; highRule.minHeight=6;
+        rangeBase.rules.push_back(highRule);
+        CHECK(resolution.SetBaseTexture(rangeBase));
+        auto surface=resolution.SurfaceWeightsAt(16,16);
+        CHECK(surface[1]==.25f && surface[TerrainPaintSlot]==.75f);
+        const auto heightsBefore=resolution.samples;
+        TerrainBrush detail;
+        detail.tool=TerrainTool::Texture; detail.layer=0; detail.radius=.1f; detail.strength=2;
+        CHECK(resolution.Paint(4.25f,4.25f,detail,.5f,1));
+        CHECK(resolution.samples==heightsBefore);
+        CHECK(resolution.GetTexture(17,17).paintWeights[0]==1);
+        auto paintBefore=resolution.textureSamples;
+        detail.tool=TerrainTool::Raise; detail.radius=.1f;
+        CHECK(resolution.Paint(4.5f,4,detail,.5f,2));
+        CHECK(resolution.Height(4.5f,4)==5);
+        CHECK(resolution.textureSamples==paintBefore);
+        auto encodedResolution=EncodeTerrain(resolution);
+        auto readResolution=DecodeTerrain(nlohmann::json::parse(encodedResolution.dump()));
+        CHECK(readResolution.heightResolution==64 && readResolution.textureResolution==128);
+        CHECK(readResolution.samples==resolution.samples && readResolution.textureSamples==resolution.textureSamples);
+        CHECK(EncodeTerrain(readResolution)==encodedResolution);
+        auto badResolution=encodedResolution; badResolution["height_resolution"]=512;
+        bool rejectedResolution=false;
+        try{DecodeTerrain(badResolution);}catch(const std::exception&){rejectedResolution=true;}
+        CHECK(rejectedResolution);
+
+        // Switching to matching resolutions merges the grids without mixing up
+        // the height and paint channels; low-resolution conversion retains samples
+        // at coincident vertices, but sub-cell details can be discarded.
+        CHECK(readResolution.SetResolutions(64,64));
+        CHECK(readResolution.textureSamples.empty());
+        CHECK(readResolution.Get(8,8).height==8 && readResolution.Get(8,8).paintWeights[0]==.75f);
+        CHECK(readResolution.SetResolutions(32,32));
+        CHECK(readResolution.Get(4,4).height==8 && readResolution.Get(4,4).paintWeights[0]==.75f);
+        readResolution.chunksX=readResolution.chunksZ=2;
+        CHECK(readResolution.Get(40,40).height==3 && readResolution.Get(40,40).paintWeights[0]==1);
+        CHECK(readResolution.SetResolutions(128,32));
+        CHECK(readResolution.RemovePaintTexture(0));
+        CHECK(readResolution.textureSamples.empty());
+        CHECK(readResolution.Height(4,4)==8);
+        const auto legacyResolution=DecodeTerrain(nlohmann::json::object());
+        CHECK(legacyResolution.heightResolution==32&&legacyResolution.textureResolution==32);
         TerrainData t;
         t.chunksX=8; t.chunksZ=8; t.loadRadius=0;
         CHECK(t.ShouldLoad(0,0,10,10,false));
@@ -216,6 +312,106 @@ int main()
         lists.samples[0].weights={0,1,0,0};
         auto ground=lists.GroundWeights(1,1);
         CHECK(std::abs(ground[1]-.25f)<.001f);
+        // Automatic base coverage and manually painted coverage are independent.
+        TerrainData textures;
+        textures.layers[0]="Assets/OldBase.png";
+        textures.layers[2]="Assets/OldPaint.png";
+        textures.layerTileSizes[2]={2,3};
+        textures.samples[0].weights={.25f,0,.5f,.25f};
+        auto oldGround=textures.SurfaceWeightsAt(0,0);
+        CHECK(oldGround[0]==.25f && oldGround[2]==.5f && oldGround[3]==.25f);
+        textures.EnableTextureLists();
+        CHECK(textures.textureListsEnabled && textures.paintTextures.size()==2);
+        CHECK(textures.baseTexture.single.asset=="Assets/OldBase.png");
+        CHECK(textures.paintTextures[0].asset=="Assets/OldPaint.png");
+        CHECK(textures.paintTextures[1].fallbackColor==3);
+        CHECK(textures.GroundTexture(TerrainPaintSlot).tileSize[0]==2);
+        auto migratedGround=textures.SurfaceWeightsAt(0,0);
+        CHECK(migratedGround[0]==.25f && migratedGround[TerrainPaintSlot]==.5f && migratedGround[TerrainPaintSlot+1]==.25f);
+        textures.EnableTextureLists();
+        CHECK(textures.paintTextures.size()==2); // migration is idempotent
+
+        TerrainData automatic;
+        TerrainBaseSettings base;
+        base.single.asset="Assets/Grass.png";
+        CHECK(automatic.SetBaseTexture(base));
+        CHECK(automatic.SurfaceWeightsAt(0,0)[0]==1);
+        CHECK(automatic.GroundTexture(0).asset=="Assets/Grass.png");
+        TerrainBaseRule low, high, steep;
+        low.texture.asset="Assets/Low.png"; low.maxHeight=4; low.maxSteepness=20;
+        high.texture.asset="Assets/High.material"; high.minHeight=4;
+        steep.texture.asset="Assets/Rock.png"; steep.minSteepness=30;
+        base.rules={low,high,steep};
+        base.mode=TerrainBaseMode::Height;
+        CHECK(automatic.SetBaseTexture(base));
+        automatic.samples[10*TerrainStride+10].height=5;
+        CHECK(automatic.SurfaceWeightsAt(0,0)[1]==1);
+        CHECK(automatic.SurfaceWeightsAt(10,10)[2]==1);
+        // Height-only ignores steepness, while height+steepness requires both.
+        automatic.samples[10*TerrainStride+11].height=10;
+        CHECK(automatic.SurfaceWeightsAt(10,10)[2]==1);
+        base.mode=TerrainBaseMode::HeightAndSteepness;
+        base.rules={steep,low,high};
+        CHECK(automatic.SetBaseTexture(base));
+        CHECK(automatic.SurfaceWeightsAt(10,10)[1]==1);
+        CHECK(automatic.SurfaceWeightsAt(0,0)[2]==1);
+        CHECK(automatic.GroundTexture(0).asset.empty()); // unmatched uses fallback
+        base.rules[1].minHeight=1;
+        CHECK(automatic.SetBaseTexture(base));
+        CHECK(automatic.SurfaceWeightsAt(0,0)[0]==1);
+        base.rules[1].minHeight=-256;
+        CHECK(automatic.SetBaseTexture(base));
+
+        for(int i=0;i<TerrainMaxPaintTextures;++i)
+        {
+            TerrainTexture paintTexture;
+            paintTexture.asset="Assets/Paint"+std::to_string(i)+".png";
+            CHECK(automatic.AddPaintTexture(paintTexture)==i);
+        }
+        CHECK(automatic.AddPaintTexture(automatic.paintTextures[0])==-1);
+        TerrainBrush paintLayer;
+        paintLayer.tool=TerrainTool::Texture; paintLayer.radius=.5f; paintLayer.strength=1;
+        paintLayer.layer=7;
+        CHECK(automatic.Paint(10,10,paintLayer,.5f,1));
+        auto layered=automatic.SurfaceWeightsAt(10,10);
+        CHECK(layered[1]==.5f && layered[TerrainPaintSlot+7]==.5f);
+        CHECK(std::abs(std::accumulate(layered.begin(),layered.end(),0.f)-1)<.001f);
+        paintLayer.layer=1;
+        CHECK(automatic.Paint(10,10,paintLayer,.5f,2));
+        layered=automatic.SurfaceWeightsAt(10,10);
+        CHECK(layered[1]==.25f && layered[TerrainPaintSlot+7]==.25f && layered[TerrainPaintSlot+1]==.5f);
+
+        // A base-mode switch does not rewrite the authored paint weights.
+        base.mode=TerrainBaseMode::Single;
+        CHECK(automatic.SetBaseTexture(base));
+        layered=automatic.SurfaceWeightsAt(10,10);
+        CHECK(layered[0]==.25f && layered[TerrainPaintSlot+1]==.5f && layered[TerrainPaintSlot+7]==.25f);
+        auto loadedTextures=DecodeTerrain(nlohmann::json::parse(EncodeTerrain(automatic).dump()));
+        CHECK(loadedTextures.baseTexture==base && loadedTextures.paintTextures==automatic.paintTextures);
+        CHECK(loadedTextures.samples==automatic.samples);
+        CHECK(loadedTextures.SurfaceWeightsAt(10,10)==layered);
+        CHECK(loadedTextures.RemovePaintTexture(1));
+        auto afterRemove=loadedTextures.SurfaceWeightsAt(10,10);
+        CHECK(afterRemove[0]==.75f && afterRemove[TerrainPaintSlot+6]==.25f);
+        CHECK(afterRemove[TerrainPaintSlot+1]==0 && afterRemove[TerrainPaintSlot+7]==0);
+        paintLayer.layer=-1; paintLayer.strength=2;
+        CHECK(loadedTextures.Paint(10,10,paintLayer,.5f,3)); // erase to base
+        CHECK(loadedTextures.SurfaceWeightsAt(10,10)[0]==1);
+        CHECK(loadedTextures.Get(10,10).height==5);
+        paintLayer.layer=7;
+        CHECK(!loadedTextures.Paint(10,10,paintLayer,.5f,4)); // invalid paint index
+        CHECK(loadedTextures.SurfaceWeights(10.5f,10.5f)[0]==1);
+
+        auto badBase=EncodeTerrain(automatic); badBase["base_texture"]["mode"]=9;
+        bool rejectedMode=false; try{DecodeTerrain(badBase);}catch(const std::exception&){rejectedMode=true;}
+        CHECK(rejectedMode);
+        auto badRule=EncodeTerrain(automatic); badRule["base_texture"]["rules"][0]["max_steepness"]=91;
+        bool rejectedRule=false; try{DecodeTerrain(badRule);}catch(const std::exception&){rejectedRule=true;}
+        CHECK(rejectedRule);
+        auto invalidPaint=EncodeTerrain(automatic);
+        invalidPaint["samples"][0]["paint_weights"]={1,1,0,0,0,0,0,0};
+        bool rejectedPaint=false; try{DecodeTerrain(invalidPaint);}catch(const std::exception&){rejectedPaint=true;}
+        CHECK(rejectedPaint);
         // A terrain-local wind field is deterministic at a given time, coherent
         // across nearby plants, and independent of placement/streaming order.
         TerrainWind wind;

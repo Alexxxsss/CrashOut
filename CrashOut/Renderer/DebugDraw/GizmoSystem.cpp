@@ -199,12 +199,12 @@ void GizmoSystem::RenderColliders(
         auto vertex=[&](int x,int z) {
             VertexPositionColor result;
             XMStoreFloat3(&result.position,XMVector3TransformCoord(
-                XMVectorSet(x*terrain->cellSize,terrain->Get(x,z).height+.015f,z*terrain->cellSize,1),world));
+                XMVectorSet(x*terrain->HeightCellSize(),terrain->Get(x,z).height+.015f,z*terrain->HeightCellSize(),1),world));
             XMStoreFloat4(&result.color,Colors::Cyan);
             return result;
         };
-        // Bounded-cost visual preview: draw every eighth heightfield grid line.
-        constexpr int step=8;
+        // Keep preview density at four lines per chunk regardless of resolution.
+        const int step=terrain->heightResolution/4;
         for(int z=0;z<=terrain->Depth();z+=step)
             for(int x=0;x<=terrain->Width();x+=step)
             {

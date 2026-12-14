@@ -20,9 +20,18 @@ struct PixelInput
     float3 worldPosition : TEXCOORD0;
     float3 worldNormal : TEXCOORD1;
     float3 localPosition : TEXCOORD2;
+#ifdef CRASHOUT_TERRAIN
+    // Interpolate the smooth, terrain-local normal for triplanar projection.
+    float3 localNormal : TEXCOORD9;
+#endif
 #ifdef CRASHOUT_FOLIAGE_INSTANCED
     nointerpolation float4 foliageWeights : TEXCOORD3;
     nointerpolation float4 foliageAnchor : TEXCOORD4;
+    nointerpolation float4 foliageWeights1 : TEXCOORD5;
+    nointerpolation float4 foliageWeights2 : TEXCOORD6;
+    nointerpolation float4 foliageWeights3 : TEXCOORD7;
+    nointerpolation float4 foliageWeights4 : TEXCOORD8;
+    nointerpolation float3 foliageGroundNormal : TEXCOORD10;
 #endif
 };
 

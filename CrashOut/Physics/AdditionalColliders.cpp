@@ -176,7 +176,7 @@ void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,Co
         terrain=registry.GetComponent<TerrainComponent>(entity);
         if(!terrain || t->scale.x<=0 || t->scale.y<=0 || t->scale.z<=0)
         { DestroyAdditionalCollider(entity); return; }
-        key[5]=float(terrain->chunksX); key[6]=float(terrain->chunksZ); key[7]=terrain->cellSize;
+        key[5]=float(terrain->chunksX); key[6]=float(terrain->chunksZ); key[7]=terrain->HeightCellSize(); key[8]=float(terrain->heightResolution);
         friction=c->friction; restitution=c->restitution;
     }
     key[3]=friction; key[4]=restitution;

@@ -10,7 +10,8 @@ struct FoliageInstance
     float4 alignment0Radius;   // xyz: ground alignment row, w: CPU culling radius
     float4 alignment1;
     float4 alignment2;
-    float4 weights;
+    float4 weights[5];
+    float4 groundNormalHeight; // terrain-local normal xyz, unoffset ground height w
 };
 StructuredBuffer<FoliageInstance> gFoliageInstances : register(t8);
 
@@ -74,7 +75,12 @@ PixelInput main(VertexInput input, uint instanceID : SV_InstanceID)
     output.worldNormal = mul(float4(normal,0),cWorldInverseTranspose).xyz;
     output.tex = input.tex;
     output.localPosition = input.position;
-    output.foliageWeights = data.weights;
-    output.foliageAnchor = float4(root.xz,0,0);
+    output.foliageWeights = data.weights[0];
+    output.foliageWeights1 = data.weights[1];
+    output.foliageWeights2 = data.weights[2];
+    output.foliageWeights3 = data.weights[3];
+    output.foliageWeights4 = data.weights[4];
+    output.foliageAnchor = float4(root.x,data.groundNormalHeight.w,root.z,0);
+    output.foliageGroundNormal = data.groundNormalHeight.xyz;
     return output;
 }
