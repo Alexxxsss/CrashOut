@@ -15,7 +15,7 @@ public:
     ~Hierarchy() = default;
     void Init();
     void Update(CrashOut::Scene& scene, Entity& selectedEntity, Inspector& inspector, bool canEdit = true);
-    bool SaveHierarchy(CrashOut::Scene& scene);
+    bool SaveHierarchy(CrashOut::Scene& scene, Entity entity=0);
 
     enum class ClipboardAction { Copy, Paste, Duplicate };
     bool CanClipboardAction(ClipboardAction action, const CrashOut::Scene& scene, Entity selection) const;

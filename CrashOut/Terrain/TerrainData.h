@@ -2,6 +2,7 @@
 #include <array>
 #include <map>
 #include <vector>
+#include <unordered_set>
 #include <string>
 #include <cstdint>
 #include <algorithm>
@@ -81,6 +82,7 @@ namespace CrashOut
         float x = 0, z = 0, yaw = 0, scale = 1;
         int kind = 0; // 0 mesh foliage, 1 texture cards, 2 tree mesh
         int species = -1;
+        bool operator==(const TerrainPlant&) const = default;
     };
     struct TerrainBrushMask
     {
@@ -107,11 +109,75 @@ namespace CrashOut
         bool IsValid() const;
         bool operator==(const TerrainWind&) const = default;
     };
-    struct TerrainData
+    struct TerrainSettings
     {
         int chunksX = 4, chunksZ = 4;
-        float cellSize = 1; // size of a legacy 32-cells-per-chunk grid cell
+        float cellSize = 1;
         int heightResolution = TerrainCells, textureResolution = TerrainCells;
+        bool autoStreaming = true, lodEnabled = true, castShadows = true;
+        int loadRadius = 3;
+        float lodDistance = 48, textureTiling = 8;
+        float foliageDistance = 60, treeDistance = 150;
+        TerrainWind wind;
+        std::array<std::string,4> layers;
+        std::array<std::array<float,2>,4> layerTileSizes{};
+        bool textureListsEnabled = false;
+        TerrainBaseSettings baseTexture;
+        std::vector<TerrainTexture> paintTextures;
+        std::vector<TerrainPlantSpecies> species;
+        std::array<std::string,3> plantAssets;
+        std::array<std::string,3> plantTextures;
+        std::string brushAsset;
+        bool operator==(const TerrainSettings&) const = default;
+    };
+
+    // Independent authoring/cache revisions. Height affects the mesh, automatic
+    // surface coverage, grounded foliage and physics. Texture paint only affects
+    // the blend map and foliage ground tint. Placement edits only affect foliage.
+    enum class TerrainDirty : uint8_t { Geometry=1, Surface=2, Foliage=4, Placement=8 };
+    constexpr TerrainDirty operator|(TerrainDirty a,TerrainDirty b)
+    { return TerrainDirty(uint8_t(a)|uint8_t(b)); }
+    constexpr bool HasDirty(TerrainDirty flags,TerrainDirty flag)
+    { return (uint8_t(flags)&uint8_t(flag))!=0; }
+
+    // Chunk-local texture coordinates, with exclusive right/bottom edges.
+    // The shared terrain lattice can dirty the same border texel in two chunks.
+    struct TerrainSurfaceRegion
+    {
+        int left=0, top=0, right=0, bottom=0;
+        bool Empty() const { return left>=right || top>=bottom; }
+        int Width() const { return right-left; }
+        int Height() const { return bottom-top; }
+        void Include(const TerrainSurfaceRegion& region)
+        {
+            if(region.Empty()) return;
+            if(Empty()) { *this=region; return; }
+            left=(std::min)(left,region.left); top=(std::min)(top,region.top);
+            right=(std::max)(right,region.right); bottom=(std::max)(bottom,region.bottom);
+        }
+        bool operator==(const TerrainSurfaceRegion&) const = default;
+    };
+
+    // World-local bounds of foliage changes since its last cache refresh.
+    // Sculpt/paint edits only require resampling plants inside these bounds.
+    struct TerrainFoliageRegion
+    {
+        float left=0,top=0,right=0,bottom=0;
+        bool valid=false,geometry=false,placements=false;
+        bool Contains(float x,float z) const
+        { return valid && x>=left && x<=right && z>=top && z<=bottom; }
+        void Include(const TerrainFoliageRegion& other)
+        {
+            if(!other.valid) return;
+            if(!valid) { *this=other; return; }
+            left=(std::min)(left,other.left); top=(std::min)(top,other.top);
+            right=(std::max)(right,other.right); bottom=(std::max)(bottom,other.bottom);
+            geometry|=other.geometry; placements|=other.placements;
+        }
+    };
+
+    struct TerrainData : TerrainSettings
+    {
         // Resolution changes resample authored maps while retaining physical dimensions.
         bool SetResolutions(int heightCells,int textureCells);
         bool SeparateTextureMap() const { return heightResolution!=textureResolution; }
@@ -122,23 +188,7 @@ namespace CrashOut
         int TextureStride() const { return textureResolution*TerrainMaxChunks+1; }
         int TextureWidth() const { return chunksX*textureResolution; }
         int TextureDepth() const { return chunksZ*textureResolution; }
-        bool autoStreaming = true, lodEnabled = true, castShadows = true;
-        int loadRadius = 3;
-        float lodDistance = 48, textureTiling = 8;
-        // World-space distance limits, independent of terrain mesh LOD.
-        // Zero disables the corresponding distance limit.
-        float foliageDistance = 60, treeDistance = 150;
-        TerrainWind wind;
-        std::array<std::string,4> layers;
-        // X/Y sizes in terrain-local units (Y maps to terrain Z).
-        // Zero pairs inherit the original repeats-per-chunk setting.
-        std::array<std::array<float,2>,4> layerTileSizes{};
         std::array<float,2> TileSize(int layer) const;
-        // Old scenes/programmatic callers can keep the original four slots
-        // until they opt in. The editor migrates them without losing paint.
-        bool textureListsEnabled = false;
-        TerrainBaseSettings baseTexture;
-        std::vector<TerrainTexture> paintTextures;
         void EnableTextureLists();
         bool SetBaseTexture(const TerrainBaseSettings& settings);
         int AddPaintTexture(const TerrainTexture& texture);
@@ -151,22 +201,38 @@ namespace CrashOut
         bool EditSpecies(int index,const TerrainPlantSpecies& type);
         bool RemoveSpecies(int index);
         void MigrateLegacySpecies();
-        std::array<std::string,3> plantAssets;
-        std::array<std::string,3> plantTextures; // optional diffuse for meshes; card uses plantAssets[1]
-        std::string brushAsset;
         // Combined when both resolutions match; otherwise samples stores only
         // height and textureSamples stores paint on its independent lattice.
         std::map<int,TerrainSample> samples, textureSamples;
         std::map<int,TerrainSample>& PaintSamples() { return SeparateTextureMap()?textureSamples:samples; }
         const std::map<int,TerrainSample>& PaintSamples() const { return SeparateTextureMap()?textureSamples:samples; }
-        std::vector<TerrainPlantSpecies> species;
         std::vector<TerrainPlant> plants;
-        uint64_t revision = 1;
+        uint64_t revision = 1; // asset configuration / broad changes
+        uint64_t geometryRevision = 1, surfaceRevision = 1;
         // Placement-index stamp, not serialized. Paint updates it independently
         // of mesh/surface revisions. Direct edits should call Touch().
         uint64_t placementRevision = 1;
-        std::map<int,uint64_t> chunkVersions; // transient dirty stamps
+        std::map<int,uint64_t> chunkVersions; // geometry, also used by physics
+        std::map<int,uint64_t> surfaceChunkVersions, foliageChunkVersions;
         uint64_t ChunkVersion(int cx,int cz) const;
+        uint64_t SurfaceChunkVersion(int cx,int cz) const;
+        uint64_t FoliageChunkVersion(int cx,int cz) const;
+        void MarkDirtyRegion(float x,float z,float radius,TerrainDirty flags);
+        // Accumulated, not serialized. Clear only when the resident GPU texture
+        // has been brought up to date (new/streamed chunks upload in full).
+        TerrainFoliageRegion FoliageDirtyRegion(int cx,int cz) const;
+        void ClearFoliageDirtyRegion(int cx,int cz);
+        TerrainSurfaceRegion SurfaceDirtyRegion(int cx,int cz) const;
+        void ClearSurfaceDirtyRegion(int cx,int cz);
+        // Base coverage depends on height and rules, not authored paint.
+        bool HasAutomaticBaseRules() const
+        { return textureListsEnabled && baseTexture.mode!=TerrainBaseMode::Single && !baseTexture.rules.empty(); }
+        void BuildSurfaceBaseSlots(int cx,int cz,const TerrainSurfaceRegion& region,
+            std::vector<uint8_t>& slots) const;
+        void BuildSurfaceRegion(int cx,int cz,const TerrainSurfaceRegion& region,
+            std::vector<std::array<float,4>>& weights,const std::vector<uint8_t>* baseSlots=nullptr) const;
+        void TouchSurface() { ++revision; ++surfaceRevision; surfaceDirtyRegions.clear(); foliageDirtyRegions.clear(); }
+        void TouchFoliage() { ++revision; ++placementRevision; foliageDirtyRegions.clear(); }
 
         int Width() const { return chunksX * heightResolution; }
         int Depth() const { return chunksZ * heightResolution; }
@@ -183,8 +249,18 @@ namespace CrashOut
         bool ShouldLoad(int cx,int cz,float eyeX,float eyeZ,bool alreadyLoaded) const;
         int LodStep(int cx,int cz,float eyeX,float eyeZ) const;
         float Influence(float x,float z,float centerX,float centerZ,const TerrainBrush& brush) const;
-        bool Paint(float x,float z,const TerrainBrush& brush,float seconds,uint32_t seed);
+        // An editor stroke may collect changed sparse-grid keys, avoiding a
+        // full terrain scan when it commits a height/texture command.
+        bool Paint(float x,float z,const TerrainBrush& brush,float seconds,uint32_t seed,
+                   std::unordered_set<int>* changedSamples=nullptr);
         void Validate() const;
-        void Touch() { ++revision; }
+        void Touch() { ++revision; ++geometryRevision; ++surfaceRevision; ++placementRevision; surfaceDirtyRegions.clear(); foliageDirtyRegions.clear(); }
+    private:
+        // Inclusive global sample bounds, split into resident chunk-local boxes.
+        void MarkSurfaceSamples(int left,int top,int right,int bottom);
+        int AutomaticBaseSlotAt(int x,int z,float sampleHeight) const;
+        TerrainGroundWeights SurfaceWeightsForSample(const TerrainSample& sample,int x,int z,int baseSlot) const;
+        std::map<int,TerrainSurfaceRegion> surfaceDirtyRegions;
+        std::map<int,TerrainFoliageRegion> foliageDirtyRegions;
     };
 }

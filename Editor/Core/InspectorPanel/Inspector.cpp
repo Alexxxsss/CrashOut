@@ -128,8 +128,20 @@ void Inspector::Init()
 
 }
 
+void Inspector::FinishPendingEdit(CrashOut::Scene& scene)
+{
+    // A selection/window change can hide an active widget before ImGui reports
+    // deactivation. Reconcile only the last edited entity (not the whole scene).
+    if(myEditScene==&scene && myEditEntity && scene.GetRegistry().HasEntity(myEditEntity))
+        myDocument.RecordEntityEdit(scene,myEditEntity);
+    myEditScene=nullptr; myEditEntity=0;
+}
+
 void Inspector::Update(CrashOut::Scene& scene, Entity& selectedEntity, const CrashOut::ScriptRegistry& scriptRegistry, bool canEdit)
 {
+    if(myEditScene!=&scene || myEditEntity!=selectedEntity || !canEdit)
+        FinishPendingEdit(scene);
+    if(canEdit) {myEditScene=&scene; myEditEntity=selectedEntity;}
     // Deleting an inspected asset must invalidate its draft, even if a new asset
     // is later created at the same path.
     std::error_code assetError;
@@ -208,9 +220,9 @@ void Inspector::LoadInspectorComponents(CrashOut::Scene& scene, Entity& selected
     }
 }
 
-bool Inspector::SaveInspector(CrashOut::Scene& scene)
+bool Inspector::SaveInspector(CrashOut::Scene& scene,Entity entity,bool terrain)
 {
-    return myDocument.Save(scene);
+    return terrain?myDocument.RecordTerrainEdit(scene,entity):myDocument.RecordEntityEdit(scene,entity);
 }
 
 void Inspector::DrawAddComponent(
@@ -308,7 +320,7 @@ void Inspector::DrawAddComponent(
         if (!matches) ImGui::TextDisabled("No matching components or scripts.");
 
         ImGui::EndPopup();
-        if (changed) SaveInspector(scene);
+        if (changed) SaveInspector(scene,entity);
     }
 
     // Open the modal outside the previous popup.
@@ -463,7 +475,7 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
         if (remove)
         {
             component->scripts.erase(component->scripts.begin() + i);
-            SaveInspector(scene);
+            SaveInspector(scene,entity);
             ImGui::PopID();
             break;
         }
@@ -536,14 +548,14 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
                 }
             }
 
-            if (finished) SaveInspector(scene);
+            if (finished) SaveInspector(scene,entity);
             if (ImGui::Button("Remove Script"))
             {
                 component->scripts.erase(
                     component->scripts.begin() + i
                 );
 
-                SaveInspector(scene);
+                SaveInspector(scene,entity);
                 ImGui::PopID();
 
                 break;

@@ -30,14 +30,14 @@ namespace
         ImGui::Text("%s: %" PRIu64, label, value);
     }
 
-    void TimingRow(const Frame& frame, Stage stage, const char* name, bool child = false)
+    void TimingRow(const Frame& frame, Stage stage, const char* name, int depth = 0)
     {
         auto& value = Timing(frame, stage);
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        if (child) ImGui::Indent();
+        if (depth) ImGui::Indent(ImGui::GetStyle().IndentSpacing*depth);
         ImGui::TextUnformatted(name);
-        if (child) ImGui::Unindent();
+        if (depth) ImGui::Unindent(ImGui::GetStyle().IndentSpacing*depth);
         ImGui::TableNextColumn();
         ImGui::Text("%.3f", value.milliseconds);
         ImGui::TableNextColumn();
@@ -285,6 +285,15 @@ void ProfilerPanel::Draw()
                 TimingRow(f, Stage::Audio, "Audio update", true);
                 TimingRow(f, Stage::Scene, "Scene rendering");
                 TimingRow(f, Stage::TerrainPrepare, "Terrain / foliage preparation", true);
+                TimingRow(f, Stage::TerrainAssets, "Terrain asset validation / loading", 2);
+                TimingRow(f, Stage::TerrainMeshBuild, "Terrain mesh generation / upload", 2);
+                TimingRow(f, Stage::TerrainSplatCpu, "Splatmap CPU pixel generation", 2);
+                TimingRow(f, Stage::TerrainSplatGpu, "Splatmap D3D11 allocation / upload", 2);
+                TimingRow(f, Stage::TerrainFrameUpload, "Foliage frame constants upload", 2);
+                TimingRow(f, Stage::TerrainFoliageIndex, "Foliage placement indexing", 2);
+                TimingRow(f, Stage::TerrainFoliageCache, "Foliage chunk cache generation", 2);
+                TimingRow(f, Stage::TerrainFoliageVisibility, "Foliage visibility / batching", 2);
+                TimingRow(f, Stage::TerrainFoliageUpload, "Foliage instance buffer upload", 2);
                 TimingRow(f, Stage::Shadows, "Shadow pass", true);
                 TimingRow(f, Stage::Opaque, "Opaque submission", true);
                 TimingRow(f, Stage::Transparent, "Transparent submission", true);
@@ -326,6 +335,12 @@ void ProfilerPanel::Draw()
             Count("Foliage spatial groups tested", f.foliageGroupsTested);
             Count("Foliage spatial groups rejected", f.foliageGroupsRejected);
             Count("Foliage chunk cache rebuilds", f.foliageCacheRebuilds);
+            Count("Foliage partial chunk refreshes", f.foliagePartialRefreshes);
+            Count("Foliage instances resampled", f.foliageInstancesResampled);
+            Count("Foliage refreshes deferred", f.foliageRefreshDeferred);
+            Count("Terrain splatmap allocations", f.terrainSplatAllocations);
+            Count("Terrain splatmap partial/full updates", f.terrainSplatUpdates);
+            Count("Terrain splatmap lattice texels uploaded", f.terrainSplatTexels);
             ImGui::TextWrapped("Model counters exclude skybox, gizmos and ImGui. Shader/material Use calls count bindings, not unique state switches. Culling excludes animated/custom-shader meshes and does not affect shadow submissions.");
             ImGui::Separator();
             ImGui::TextUnformatted("Editor UI");

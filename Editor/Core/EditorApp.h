@@ -77,7 +77,7 @@ private:
     void StartPlay();
     void RequestPlay();
     void DrawPlayOptions();
-    void UndoSceneEdit();
+    void StepSceneEdit(bool redo);
     void PerformSceneClipboard(Hierarchy::ClipboardAction action);
     void HandleAssetRequest(const AssetBrowser::Request& request);
     void ReturnToScene();

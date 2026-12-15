@@ -1,5 +1,5 @@
 #include "GameBuildPanel.h"
-#include "Scene/SceneSerializer.h"
+#include "EditorDocument.h"
 #include "Core/ProjectSettings.h"
 #include "imgui.h"
 
@@ -247,8 +247,9 @@ void GameBuildPanel::RefreshScenes(const fs::path& scenePath)
     }
 }
 
-void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, const fs::path& scenePath, bool unavailable)
+void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, EditorDocument& document, bool unavailable)
 {
+    const auto& scenePath = document.path;
     if (!myOpen) return;
     if (myRefreshOnOpen)
     {
@@ -323,8 +324,9 @@ void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, const fs::pa
             catch (const std::exception& e) { myStatus = e.what(); }
         }
         ImGui::Spacing();
-        ImGui::TextWrapped("Build saves the current editor scene. Use an empty folder.");
-        ImGui::BeginDisabled(myStartScene.empty() || myOutputFolder.empty() || myGameName[0] == '\0');
+        ImGui::TextWrapped("Build uses saved scenes. Use an empty folder.");
+        if (document.IsDirty()) ImGui::TextColored(ImVec4(1.f,.3f,.3f,1.f), "Save the current scene with Ctrl+S before building.");
+        ImGui::BeginDisabled(document.IsDirty() || myStartScene.empty() || myOutputFolder.empty() || myGameName[0] == '\0');
         if (ImGui::Button("Build & Export"))
         {
             try
@@ -334,7 +336,10 @@ void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, const fs::pa
                 if (!myIconPath.empty()) ReadIcon(myIconPath);
                 if (!fs::is_regular_file(SceneFolder / myStartScene))
                     throw std::runtime_error("Start scene no longer exists.");
-                CrashOut::SceneSerializer::Save(scene, scenePath);
+                // Verify the live document too, in case an in-progress edit has
+                // not yet reached its usual inspector/viewport commit boundary.
+                if (!document.RecordEdit(scene) || document.IsDirty())
+                    throw std::runtime_error("Save the current scene with Ctrl+S before building.");
                 myBuilder.StartBuild();
                 myStatus = "Compiling game...";
             }

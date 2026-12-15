@@ -265,8 +265,10 @@ namespace CrashOut
             nextPaint.clear();
         }
         samples.swap(nextHeight); textureSamples.swap(nextPaint);
+        const bool heightChanged=heightResolution!=heightCells;
         heightResolution=heightCells; textureResolution=textureCells;
-        Touch(); return true;
+        if(heightChanged) Touch(); else TouchSurface();
+        return true;
     }
     void TerrainData::EnableTextureLists()
     {
@@ -290,26 +292,26 @@ namespace CrashOut
         }
         layers={}; layerTileSizes={};
         textureListsEnabled=true;
-        Touch();
+        TouchSurface();
     }
     bool TerrainData::SetBaseTexture(const TerrainBaseSettings& settings)
     {
         if(!ValidBaseSettings(settings)) return false;
         EnableTextureLists();
-        baseTexture=settings; Touch(); return true;
+        baseTexture=settings; TouchSurface(); return true;
     }
     int TerrainData::AddPaintTexture(const TerrainTexture& texture)
     {
         if(!ValidTexture(texture)||texture.asset.empty()) return -1;
         EnableTextureLists();
         if(paintTextures.size()>=TerrainMaxPaintTextures) return -1;
-        paintTextures.push_back(texture); Touch(); return int(paintTextures.size()-1);
+        paintTextures.push_back(texture); TouchSurface(); return int(paintTextures.size()-1);
     }
     bool TerrainData::EditPaintTexture(int index,const TerrainTexture& texture)
     {
         if(!textureListsEnabled||index<0||size_t(index)>=paintTextures.size()||
             !ValidTexture(texture)||texture.asset.empty()) return false;
-        paintTextures[index]=texture; Touch(); return true;
+        paintTextures[index]=texture; TouchSurface(); return true;
     }
     bool TerrainData::RemovePaintTexture(int index)
     {
@@ -323,7 +325,7 @@ namespace CrashOut
             if(it->second==TerrainSample{}) it=paint.erase(it); else ++it;
         }
         paintTextures.erase(paintTextures.begin()+index);
-        Touch(); return true;
+        TouchSurface(); return true;
     }
     TerrainTexture TerrainData::GroundTexture(int slot) const
     {
@@ -344,48 +346,61 @@ namespace CrashOut
         }
         return out;
     }
-    TerrainGroundWeights TerrainData::SurfaceWeightsAt(int x,int z) const
+    int TerrainData::AutomaticBaseSlotAt(int x,int z,float sampleHeight) const
     {
-        x=std::clamp(x,0,TextureWidth()); z=std::clamp(z,0,TextureDepth());
-        const auto sample=GetTexture(x,z);
+        if(!HasAutomaticBaseRules()) return 0;
+        const float px=x*TextureCellSize(),pz=z*TextureCellSize();
+        const float height=SeparateTextureMap()?Height(px,pz):sampleHeight;
+        float steepness=0;
+        if(baseTexture.mode==TerrainBaseMode::HeightAndSteepness)
+        {
+            const auto normal=SeparateTextureMap()?GroundNormal(px,pz):GroundNormalAt(x,z);
+            steepness=std::atan2(std::hypot(normal[0],normal[2]),normal[1])*57.29577951308232f;
+        }
+        // First matching rule wins; no match uses the untextured base color.
+        for(size_t i=0;i<baseTexture.rules.size();++i)
+        {
+            const auto& rule=baseTexture.rules[i];
+            if(height>=rule.minHeight && height<=rule.maxHeight &&
+                (baseTexture.mode!=TerrainBaseMode::HeightAndSteepness ||
+                (steepness>=rule.minSteepness && steepness<=rule.maxSteepness)))
+                return int(i)+1;
+        }
+        return 0;
+    }
+    TerrainGroundWeights TerrainData::SurfaceWeightsForSample(const TerrainSample& sample,int x,int z,int baseSlot) const
+    {
         TerrainGroundWeights weights{};
         if(!textureListsEnabled)
         {
-            std::copy(sample.weights.begin(),sample.weights.end(),weights.begin());
+            const float* legacy=sample.weights.data();
+            float* dst=weights.data();
+            dst[0]=legacy[0]; dst[1]=legacy[1]; dst[2]=legacy[2]; dst[3]=legacy[3];
             return weights;
         }
         float painted=0;
-        for(size_t i=0;i<paintTextures.size();++i)
+        const size_t count=paintTextures.size();
+        const float* paint=sample.paintWeights.data();
+        float* dst=weights.data();
+        for(size_t i=0;i<count;++i)
         {
-            weights[TerrainPaintSlot+i]=sample.paintWeights[i];
-            painted+=sample.paintWeights[i];
+            dst[TerrainPaintSlot+i]=paint[i];
+            painted+=paint[i];
         }
         // Normalize tiny floating-point overshoots, preserving the paint/base split.
         if(painted>1)
-            for(size_t i=0;i<paintTextures.size();++i) weights[TerrainPaintSlot+i]/=painted;
-        int base=0;
-        if(baseTexture.mode!=TerrainBaseMode::Single && !baseTexture.rules.empty() && painted<1)
+            for(size_t i=0;i<count;++i) dst[TerrainPaintSlot+i]/=painted;
+        if(painted<1)
         {
-            const float px=x*TextureCellSize(),pz=z*TextureCellSize();
-            const float height=SeparateTextureMap()?Height(px,pz):sample.height;
-            float steepness=0;
-            if(baseTexture.mode==TerrainBaseMode::HeightAndSteepness)
-            {
-                const auto normal=SeparateTextureMap()?GroundNormal(px,pz):GroundNormalAt(x,z);
-                steepness=std::atan2(std::hypot(normal[0],normal[2]),normal[1])*57.29577951308232f;
-            }
-            // First matching rule wins; no match uses the untextured base color.
-            for(size_t i=0;i<baseTexture.rules.size();++i)
-            {
-                const auto& rule=baseTexture.rules[i];
-                if(height>=rule.minHeight && height<=rule.maxHeight &&
-                    (baseTexture.mode!=TerrainBaseMode::HeightAndSteepness ||
-                    (steepness>=rule.minSteepness && steepness<=rule.maxSteepness)))
-                {base=int(i)+1; break;}
-            }
+            const int base=baseSlot>=0?baseSlot:AutomaticBaseSlotAt(x,z,sample.height);
+            dst[base]=std::clamp(1-painted,0.f,1.f);
         }
-        weights[base]=std::clamp(1-painted,0.f,1.f);
         return weights;
+    }
+    TerrainGroundWeights TerrainData::SurfaceWeightsAt(int x,int z) const
+    {
+        x=std::clamp(x,0,TextureWidth()); z=std::clamp(z,0,TextureDepth());
+        return SurfaceWeightsForSample(GetTexture(x,z),x,z,-1);
     }
     TerrainGroundWeights TerrainData::SurfaceWeights(float x,float z) const
     {
@@ -399,7 +414,7 @@ namespace CrashOut
     int TerrainData::AddSpecies(const TerrainPlantSpecies& type)
     {
         if(species.size()>=1024 || !ValidSpecies(type)) return -1;
-        species.push_back(type); Touch(); return int(species.size()-1);
+        species.push_back(type); TouchFoliage(); return int(species.size()-1);
     }
     bool TerrainData::EditSpecies(int index,const TerrainPlantSpecies& type)
     {
@@ -411,7 +426,7 @@ namespace CrashOut
                 float fraction=old.maxScale>old.minScale?std::clamp((p.scale-old.minScale)/(old.maxScale-old.minScale),0.f,1.f):.5f;
                 p.scale=std::lerp(type.minScale,type.maxScale,fraction);
             }
-        species[index]=type; Touch(); return true;
+        species[index]=type; TouchFoliage(); return true;
     }
     bool TerrainData::RemoveSpecies(int index)
     {
@@ -419,7 +434,7 @@ namespace CrashOut
         plants.erase(std::remove_if(plants.begin(),plants.end(),[&](const auto& p){return p.species==index;}),plants.end());
         for(auto& p:plants) if(p.species>index) --p.species;
         species.erase(species.begin()+index);
-        Touch(); return true;
+        TouchFoliage(); return true;
     }
     void TerrainData::MigrateLegacySpecies()
     {
@@ -454,12 +469,153 @@ namespace CrashOut
         float f=std::clamp(1-std::hypot(u,v),0.f,1.f);
         return f*f*(3-2*f)*(b.mask?b.mask->Sample(u*.5f+.5f,v*.5f+.5f):1.f);
     }
-    uint64_t TerrainData::ChunkVersion(int cx,int cz) const
+    namespace
     {
-        auto it=chunkVersions.find(cz*TerrainMaxChunks+cx);
-        return it==chunkVersions.end()?0:it->second;
+        uint64_t DirtyVersion(const std::map<int,uint64_t>& versions,int cx,int cz)
+        {
+            auto it=versions.find(cz*TerrainMaxChunks+cx);
+            return it==versions.end()?0:it->second;
+        }
     }
-    bool TerrainData::Paint(float x,float z,const TerrainBrush& b,float seconds,uint32_t seed)
+    uint64_t TerrainData::ChunkVersion(int cx,int cz) const
+    { return DirtyVersion(chunkVersions,cx,cz); }
+    uint64_t TerrainData::SurfaceChunkVersion(int cx,int cz) const
+    { return DirtyVersion(surfaceChunkVersions,cx,cz); }
+    uint64_t TerrainData::FoliageChunkVersion(int cx,int cz) const
+    { return DirtyVersion(foliageChunkVersions,cx,cz); }
+
+    TerrainFoliageRegion TerrainData::FoliageDirtyRegion(int cx,int cz) const
+    {
+        auto it=foliageDirtyRegions.find(cz*TerrainMaxChunks+cx);
+        return it==foliageDirtyRegions.end()?TerrainFoliageRegion{}:it->second;
+    }
+    void TerrainData::ClearFoliageDirtyRegion(int cx,int cz)
+    {
+        foliageDirtyRegions.erase(cz*TerrainMaxChunks+cx);
+    }
+
+    TerrainSurfaceRegion TerrainData::SurfaceDirtyRegion(int cx,int cz) const
+    {
+        auto it=surfaceDirtyRegions.find(cz*TerrainMaxChunks+cx);
+        return it==surfaceDirtyRegions.end()?TerrainSurfaceRegion{}:it->second;
+    }
+    void TerrainData::ClearSurfaceDirtyRegion(int cx,int cz)
+    {
+        surfaceDirtyRegions.erase(cz*TerrainMaxChunks+cx);
+    }
+    void TerrainData::MarkSurfaceSamples(int left,int top,int right,int bottom)
+    {
+        left=(std::max)(0,left); top=(std::max)(0,top);
+        right=(std::min)(TextureWidth(),right); bottom=(std::min)(TextureDepth(),bottom);
+        if(left>right || top>bottom) return;
+        const int n=textureResolution;
+        // A sample exactly on the first edge also belongs to the previous chunk.
+        const int firstX=(std::max)(0,(left-1)/n), firstZ=(std::max)(0,(top-1)/n);
+        const int lastX=(std::min)(chunksX-1,right/n), lastZ=(std::min)(chunksZ-1,bottom/n);
+        for(int cz=firstZ;cz<=lastZ;++cz) for(int cx=firstX;cx<=lastX;++cx)
+        {
+            TerrainSurfaceRegion region{
+                (std::max)(0,left-cx*n),(std::max)(0,top-cz*n),
+                (std::min)(n+1,right-cx*n+1),(std::min)(n+1,bottom-cz*n+1)};
+            if(region.Empty()) continue;
+            const int key=cz*TerrainMaxChunks+cx;
+            surfaceDirtyRegions[key].Include(region);
+            ++surfaceChunkVersions[key];
+        }
+    }
+    void TerrainData::BuildSurfaceBaseSlots(int cx,int cz,const TerrainSurfaceRegion& region,
+        std::vector<uint8_t>& slots) const
+    {
+        if(!HasAutomaticBaseRules()) {slots.clear(); return;}
+        const int n=textureResolution+1;
+        const size_t area=size_t(n)*n;
+        auto rect=region;
+        // A newly allocated cache must have valid base slots over the whole chunk.
+        if(slots.size()!=area) {slots.resize(area); rect={0,0,n,n};}
+        auto* dst=slots.data();
+        const int offsetX=cx*textureResolution,offsetZ=cz*textureResolution;
+        const bool separate=SeparateTextureMap();
+        for(int z=rect.top;z<rect.bottom;++z) for(int x=rect.left;x<rect.right;++x)
+        {
+            const int gx=offsetX+x,gz=offsetZ+z;
+            const float height=separate?0.f:Get(gx,gz).height;
+            dst[size_t(z)*n+x]=uint8_t(AutomaticBaseSlotAt(gx,gz,height));
+        }
+    }
+
+    void TerrainData::BuildSurfaceRegion(int cx,int cz,const TerrainSurfaceRegion& region,
+        std::vector<std::array<float,4>>& weights,const std::vector<uint8_t>* baseSlots) const
+    {
+        if(region.Empty()) {weights.clear(); return;}
+        // Tightly packed rows, with one complete rectangle per RGBA array slice.
+        const size_t width=region.Width(), area=width*region.Height();
+        weights.resize(area*TerrainGroundWeightGroups);
+        auto* dst=weights.data();
+        const int n=textureResolution+1;
+        const auto* slots=HasAutomaticBaseRules() && baseSlots && baseSlots->size()==size_t(n)*n?
+            baseSlots->data():nullptr;
+        const int offsetX=cx*textureResolution,offsetZ=cz*textureResolution,stride=TextureStride();
+        const auto& grid=PaintSamples();
+        const auto end=grid.end();
+        const TerrainSample empty{};
+        // Ordered sparse rows: one tree search per row, rather than one per texel.
+        // Never iterate over missing samples or recalculate height/slope for a
+        // texture-only change when the renderer has a valid base slot cache.
+        for(int z=region.top;z<region.bottom;++z)
+        {
+            const int gz=offsetZ+z,row=gz*stride;
+            int key=row+offsetX+region.left;
+            auto sample=grid.lower_bound(key);
+            const size_t pixelRow=size_t(z-region.top)*width;
+            for(int x=region.left;x<region.right;++x,++key)
+            {
+                const TerrainSample* current=&empty;
+                if(sample!=end && sample->first==key) {current=&sample->second; ++sample;}
+                const int base=slots?slots[size_t(z)*n+x]:-1;
+                const auto w=SurfaceWeightsForSample(*current,offsetX+x,gz,base);
+                const auto* src=w.data();
+                const size_t pixel=pixelRow+(x-region.left);
+                for(int group=0;group<TerrainGroundWeightGroups;++group)
+                {
+                    const float* v=src+group*4;
+                    dst[size_t(group)*area+pixel]={v[0],v[1],v[2],v[3]};
+                }
+            }
+        }
+    }
+
+    void TerrainData::MarkDirtyRegion(float x,float z,float radius,TerrainDirty flags)
+    {
+        const float size=ChunkSize();
+        // Keep shared border samples, smooth normals and interpolated foliage
+        // weights valid in neighboring chunks.
+        const float halo=HasDirty(flags,TerrainDirty::Geometry)?
+            2*HeightCellSize()+TextureCellSize():
+            (HasDirty(flags,TerrainDirty::Surface)?2*TextureCellSize():0.f);
+        const float reach=radius+halo;
+        if(HasDirty(flags,TerrainDirty::Surface))
+        {
+            const float spacing=TextureCellSize();
+            MarkSurfaceSamples(int(std::floor((x-reach)/spacing)),int(std::floor((z-reach)/spacing)),
+                int(std::ceil((x+reach)/spacing)),int(std::ceil((z+reach)/spacing)));
+        }
+        const int left=(std::max)(0,int(std::ceil((x-reach)/size))-1);
+        const int right=(std::min)(chunksX-1,int(std::floor((x+reach)/size)));
+        const int top=(std::max)(0,int(std::ceil((z-reach)/size))-1);
+        const int bottom=(std::min)(chunksZ-1,int(std::floor((z+reach)/size)));
+        for(int cz=top;cz<=bottom;++cz) for(int cx=left;cx<=right;++cx)
+        {
+            const int key=cz*TerrainMaxChunks+cx;
+            if(HasDirty(flags,TerrainDirty::Geometry)) ++chunkVersions[key];
+            if(HasDirty(flags,TerrainDirty::Foliage))
+            {
+                ++foliageChunkVersions[key];
+                foliageDirtyRegions[key].Include({x-reach,z-reach,x+reach,z+reach,true,
+                    HasDirty(flags,TerrainDirty::Geometry),HasDirty(flags,TerrainDirty::Placement)});
+            }
+        }
+    }
+    bool TerrainData::Paint(float x,float z,const TerrainBrush& b,float seconds,uint32_t seed,std::unordered_set<int>* changedSamples)
     {
         if (!InBounds(x,z) || !std::isfinite(b.radius) || b.radius<=0 || b.radius>4096 || !std::isfinite(b.strength) || b.strength<=0 || b.strength>1000 || !std::isfinite(seconds) || seconds<=0 || seconds>1 || !std::isfinite(b.flattenHeight) || !std::isfinite(b.spacing)) return false;
         if(b.tool==TerrainTool::Texture && textureListsEnabled &&
@@ -524,11 +680,13 @@ namespace CrashOut
             int left=(std::max)(0,int(std::floor((x-b.radius)/spacing))), right=(std::min)(width,int(std::ceil((x+b.radius)/spacing)));
             int top=(std::max)(0,int(std::floor((z-b.radius)/spacing))), bottom=(std::min)(depth,int(std::ceil((z+b.radius)/spacing)));
             std::vector<std::pair<int,TerrainSample>> updates;
+            int changedLeft=width, changedTop=depth, changedRight=-1, changedBottom=-1;
             for (int j=top;j<=bottom;++j) for (int i=left;i<=right;++i)
             {
                 float f=Influence(i*spacing,j*spacing,x,z,b);
                 if (f<=0) continue;
-                auto s=get(i,j); float a=std::clamp(f*b.strength*seconds,0.f,1.f);
+                const auto before=get(i,j);
+                auto s=before; float a=std::clamp(f*b.strength*seconds,0.f,1.f);
                 switch(b.tool)
                 {
                 case TerrainTool::Raise: s.height+=f*b.strength*seconds; break;
@@ -546,24 +704,37 @@ namespace CrashOut
                 default: break;
                 }
                 s.height=std::clamp(s.height,-256.f,256.f);
-                auto before=get(i,j);
-                if (before!=s) updates.emplace_back(j*stride+i,s);
+                if(before!=s)
+                {
+                    updates.emplace_back(j*stride+i,s);
+                    if(painting)
+                    {
+                        changedLeft=(std::min)(changedLeft,i); changedTop=(std::min)(changedTop,j);
+                        changedRight=(std::max)(changedRight,i); changedBottom=(std::max)(changedBottom,j);
+                    }
+                }
             }
             for (auto& [key,value]:updates)
+            {
+                if(changedSamples) changedSamples->insert(key);
                 if (value==TerrainSample{}) target.erase(key); else target[key]=value;
+            }
             changed=!updates.empty();
+            if(changed && painting) MarkSurfaceSamples(changedLeft,changedTop,changedRight,changedBottom);
         }
-        if (changed && b.tool>=TerrainTool::FoliageMesh) ++placementRevision;
-        if (changed && b.tool<TerrainTool::FoliageMesh)
+        if(changed)
         {
-            // Height normals can reach two height cells away; foliage and
-            // the blend map can also interpolate a neighboring texture cell.
-            float size=ChunkSize(), halo=b.tool==TerrainTool::Texture?
-                2*TextureCellSize():2*HeightCellSize()+TextureCellSize();
-            for(int cz=0;cz<chunksZ;++cz) for(int cx=0;cx<chunksX;++cx)
-                if(x+b.radius+halo>=cx*size && x-b.radius-halo<=(cx+1)*size &&
-                   z+b.radius+halo>=cz*size && z-b.radius-halo<=(cz+1)*size)
-                    ++chunkVersions[cz*TerrainMaxChunks+cx];
+            if(b.tool>=TerrainTool::FoliageMesh)
+            {
+                ++placementRevision;
+                MarkDirtyRegion(x,z,b.radius,TerrainDirty::Foliage|TerrainDirty::Placement);
+            }
+            else if(b.tool==TerrainTool::Texture)
+                // Surface rectangles track only samples that actually changed.
+                // Foliage uses interpolation, so keep its conservative halo.
+                MarkDirtyRegion(x,z,b.radius+2*TextureCellSize(),TerrainDirty::Foliage);
+            else
+                MarkDirtyRegion(x,z,b.radius,TerrainDirty::Geometry|TerrainDirty::Surface|TerrainDirty::Foliage);
         }
         return changed;
     }

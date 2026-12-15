@@ -1,6 +1,8 @@
 #pragma once
 #include <windows.h>
 #include <memory>
+#include <functional>
+#include <utility>
 #include <Input/InputSystem.h>
 
 namespace CommonUtilities
@@ -18,6 +20,7 @@ public:
 
     bool StartUpWindow(int width, int height, const wchar_t* title);
     bool UpdateOpenWindow(); // Returns false when WM_QUIT is received
+    void SetCloseCallback(std::function<bool()> callback) { myCloseCallback = std::move(callback); }
 
     HWND GetHwnd() const { return myHwnd; }
     int GetWidth() const { return myWidth; }
@@ -45,6 +48,7 @@ private:
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
+    std::function<bool()> myCloseCallback;
     std::unique_ptr<CommonUtilities::InputHandler> myInputHandler;
     HWND myHwnd = nullptr;
     int myWidth = 800;

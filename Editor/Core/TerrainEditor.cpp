@@ -310,14 +310,20 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
         paint.brush.species=-1; foliage=FoliageDialog{}; textures=TextureDialog{};
     }
     bool changed=false, rebuild=false;
-    auto setting=[&](bool edited){ if(edited){changed=true;rebuild=true;} };
+    auto setting=[&](bool edited)
+    {
+        if(edited) rebuild=true;
+        // A live drag can update preview geometry many times but constitutes
+        // one undoable settings change when released.
+        changed|=ImGui::IsItemDeactivatedAfterEdit() || (edited && !ImGui::IsItemActive());
+    };
     try
     {
         auto brushControls = [&]()
         {
             ImGui::Checkbox("Paint in Scene view",&paint.enabled);
             if(paint.enabled)
-                ImGui::TextWrapped("Hold left mouse to paint. Release to save; Esc cancels the stroke.");
+                ImGui::TextWrapped("Hold left mouse to paint. Release to finish the stroke; Esc cancels it. Ctrl+S saves.");
             else
                 ImGui::TextDisabled("Enable painting to use the brush.");
             ImGui::DragFloat("Radius",&paint.brush.radius,.25f,.25f,256,"%.2f",ImGuiSliderFlags_AlwaysClamp);
@@ -437,8 +443,14 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
                 paint.brush.tool=TerrainTool::Texture;
                 if(!t.textureListsEnabled)
                 {
-                    t.EnableTextureLists(); changed=true;
+                    // Automatic conversion on every draw would immediately
+                    // reapply an undone migration and destroy the redo branch.
+                    paint.enabled=false;
+                    ImGui::TextWrapped("Enable texture layers to edit legacy terrain paint.");
+                    if(ImGui::Button("Enable texture layers")) {t.EnableTextureLists(); changed=true;}
                 }
+                if(t.textureListsEnabled)
+                {
                 if(ImGui::Button("Base texture settings",ImVec2(-1,0)))
                 {
                     textures.baseDraft=t.baseTexture;
@@ -569,13 +581,15 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
                 ImGui::BeginDisabled(!canPaint);
                 brushControls();
                 ImGui::EndDisabled();
+                }
                 ImGui::EndTabItem();
             }
             if(ImGui::BeginTabItem("Foliage"))
             {
                 if(std::any_of(t.plantAssets.begin(),t.plantAssets.end(),[](const auto& a){return !a.empty();}))
                 {
-                    t.MigrateLegacySpecies(); changed=true; rebuild=true;
+                    if(ImGui::Button("Convert legacy foliage entries"))
+                    {t.MigrateLegacySpecies(); t.TouchFoliage(); changed=true;}
                 }
                 if(foliage.selected>=int(t.species.size())) foliage.selected=-1;
                 bool erase=paint.foliageTool==TerrainTool::Erase;
@@ -691,5 +705,5 @@ void DrawTerrainComponent(Entity entity,Scene& scene,Inspector& inspector)
     }
     catch(const std::exception& e){ ImGui::TextWrapped("Terrain error: %s",e.what()); }
     if(rebuild) t.Touch();
-    if(changed) inspector.SaveInspector(scene);
+    if(changed) inspector.SaveInspector(scene,entity,true);
 }

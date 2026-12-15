@@ -1,5 +1,6 @@
 #include "TerrainSystem.h"
 #include "FoliageVisibility.h"
+#include "TerrainFoliageSampling.h"
 #include "Core/Profiler.h"
 #include "Ecs/Components.h"
 #include "Ecs/TransformSystem.h"
@@ -27,8 +28,15 @@ namespace CrashOut
     struct TerrainChunk
     {
         int step=0;
-        uint64_t stamp=0, revision=0;
+        uint64_t meshStamp=0, meshRevision=0, surfaceStamp=0, surfaceRevision=0;
         std::shared_ptr<Model> mesh;
+        // Keep the texture and its SRV alive across paint stamps.
+        int splatSize=0;
+        // Automatic base coverage has distinct dependencies from the authored
+        // blend weights. A texture brush must not resample the heightfield.
+        std::vector<uint8_t> baseSlots;
+        uint64_t baseGeometryStamp=0,baseGeometryRevision=0;
+        ComPtr<ID3D11Texture2D> splatTexture;
         ComPtr<ID3D11ShaderResourceView> splat;
     };
     // Eleven float4 rows, shared with TerrainFoliageInstancedVS.hlsl.
@@ -74,6 +82,7 @@ namespace CrashOut
         uint64_t revision=0, placementRevision=0;
         size_t placementCount=0;
         std::map<int,TerrainChunk> chunks;
+        std::vector<std::array<float,4>> splatScratch; // reused between chunk uploads
         std::map<int,std::vector<size_t>> placementIndex;
         std::map<int,FoliageChunk> foliageChunks;
         std::shared_ptr<Material> surface;
@@ -154,29 +163,66 @@ namespace CrashOut
             }
             return MakeModel(r,vertices,topology.indices);
         }
-        ComPtr<ID3D11ShaderResourceView> BuildSplat(Renderer& r,const TerrainData& t,int cx,int cz)
+        void UpdateSplat(Renderer& r,TerrainData& t,TerrainChunk& chunk,int cx,int cz,
+            std::vector<std::array<float,4>>& weights,Profiler::Frame* profile)
         {
             const int N=t.textureResolution+1;
-            // One RGBA array slice per group of four layer weights. All
-            // chunks evaluate the same lattice, including shared edge samples.
-            std::vector<std::array<float,4>> weights(size_t(N)*N*TerrainGroundWeightGroups);
-            for(int z=0;z<N;++z) for(int x=0;x<N;++x)
+            const bool allocate=!chunk.splatTexture || !chunk.splat || chunk.splatSize!=N;
+            auto region=t.SurfaceDirtyRegion(cx,cz);
+            // New/streamed chunks and changes to base rules or resolution
+            // need every pixel. A missing rectangle is a safe full-update fallback.
+            if(allocate || chunk.surfaceRevision!=t.surfaceRevision || region.Empty() ||
+                region.left<0 || region.top<0 || region.right>N || region.bottom>N)
+                region={0,0,N,N};
+            const auto geometryStamp=t.ChunkVersion(cx,cz);
             {
-                const auto w=t.SurfaceWeightsAt(cx*t.textureResolution+x,cz*t.textureResolution+z);
-                for(int group=0;group<TerrainGroundWeightGroups;++group)
-                    std::copy_n(w.begin()+group*4,4,weights[size_t(group)*N*N+z*N+x].begin());
+                Profiler::Scope scope(Profiler::Stage::TerrainSplatCpu);
+                if(t.HasAutomaticBaseRules())
+                {
+                    if(allocate || chunk.surfaceRevision!=t.surfaceRevision ||
+                       chunk.baseGeometryStamp!=geometryStamp || chunk.baseGeometryRevision!=t.geometryRevision ||
+                       chunk.baseSlots.size()!=size_t(N)*N)
+                        t.BuildSurfaceBaseSlots(cx,cz,region,chunk.baseSlots);
+                }
+                else chunk.baseSlots.clear();
+                t.BuildSurfaceRegion(cx,cz,region,weights,&chunk.baseSlots);
             }
-            D3D11_TEXTURE2D_DESC desc{};
-            desc.Width=N; desc.Height=N; desc.MipLevels=1; desc.ArraySize=TerrainGroundWeightGroups;
-            desc.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
-            desc.SampleDesc.Count=1; desc.Usage=D3D11_USAGE_IMMUTABLE; desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-            std::array<D3D11_SUBRESOURCE_DATA,TerrainGroundWeightGroups> data{};
-            for(int group=0;group<TerrainGroundWeightGroups;++group)
-                data[group]={weights.data()+size_t(group)*N*N,UINT(N*sizeof(weights[0])),0};
-            ComPtr<ID3D11Texture2D> texture; ComPtr<ID3D11ShaderResourceView> srv;
-            DX::Check(r.GetDevice()->CreateTexture2D(&desc,data.data(),texture.GetAddressOf()));
-            DX::Check(r.GetDevice()->CreateShaderResourceView(texture.Get(),nullptr,srv.GetAddressOf()));
-            return srv;
+            Profiler::Scope upload(Profiler::Stage::TerrainSplatGpu);
+            const size_t area=size_t(region.Width())*region.Height();
+            const UINT pitch=UINT(region.Width()*sizeof(weights[0]));
+            if(allocate)
+            {
+                D3D11_TEXTURE2D_DESC desc{};
+                desc.Width=N; desc.Height=N; desc.MipLevels=1; desc.ArraySize=TerrainGroundWeightGroups;
+                desc.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
+                desc.SampleDesc.Count=1; desc.Usage=D3D11_USAGE_DEFAULT; desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+                std::array<D3D11_SUBRESOURCE_DATA,TerrainGroundWeightGroups> data{};
+                for(int group=0;group<TerrainGroundWeightGroups;++group)
+                    data[group]={weights.data()+size_t(group)*area,pitch,0};
+                ComPtr<ID3D11Texture2D> texture; ComPtr<ID3D11ShaderResourceView> srv;
+                DX::Check(r.GetDevice()->CreateTexture2D(&desc,data.data(),texture.GetAddressOf()));
+                DX::Check(r.GetDevice()->CreateShaderResourceView(texture.Get(),nullptr,srv.GetAddressOf()));
+                chunk.splatTexture=std::move(texture);
+                chunk.splat=std::move(srv);
+                chunk.splatSize=N;
+                if(profile) ++profile->terrainSplatAllocations;
+            }
+            else
+            {
+                // Update only the dirty rectangle in each array slice. The
+                // source rows are packed to the rectangle width, not the chunk.
+                const D3D11_BOX box{UINT(region.left),UINT(region.top),0,UINT(region.right),UINT(region.bottom),1};
+                for(int group=0;group<TerrainGroundWeightGroups;++group)
+                    r.GetContext()->UpdateSubresource(chunk.splatTexture.Get(),D3D11CalcSubresource(0,group,1),
+                        &box,weights.data()+size_t(group)*area,pitch,0);
+                if(profile) ++profile->terrainSplatUpdates;
+            }
+            if(profile) profile->terrainSplatTexels+=area; // lattice samples, all weight groups
+            chunk.surfaceStamp=t.SurfaceChunkVersion(cx,cz);
+            chunk.surfaceRevision=t.surfaceRevision;
+            chunk.baseGeometryStamp=geometryStamp;
+            chunk.baseGeometryRevision=t.geometryRevision;
+            t.ClearSurfaceDirtyRegion(cx,cz);
         }
         std::shared_ptr<Model> BuildCards(Renderer& r,bool crossed)
         {
@@ -306,8 +352,11 @@ namespace CrashOut
         void UpdatePlacementIndex(TerrainRenderCache& c,const TerrainComponent& t)
         {
             if(c.placementRevision==t.placementRevision && c.placementCount==t.plants.size()) return;
+            // Indices can shift after an erase, so rebuild the index, but cached
+            // instances in untouched chunks remain valid. Direct untracked
+            // placement changes conservatively invalidate all foliage.
+            if(c.placementRevision==t.placementRevision) c.foliageChunks.clear();
             c.placementIndex.clear();
-            c.foliageChunks.clear();
             const float size=t.ChunkSize();
             for(size_t i=0;i<t.plants.size();++i)
             {
@@ -320,34 +369,23 @@ namespace CrashOut
             c.placementRevision=t.placementRevision;
         }
 
-        FoliageChunk BuildFoliageChunk(TerrainRenderCache& c,const TerrainComponent& t,
-            ResourceManager& resources,int cx,int cz,uint64_t stamp)
+        void RefreshFoliageGround(FoliageInstance& instance,const TerrainPlantSpecies& type,
+            TerrainFoliageSampler& sampler,bool geometry)
         {
-            FoliageChunk result; result.stamp=stamp;
-            const auto found=c.placementIndex.find(cz*TerrainMaxChunks+cx);
-            if(found==c.placementIndex.end()) return result;
-            constexpr int subdivisions=8;
-            const float chunkSize=t.ChunkSize(), groupSize=chunkSize/subdivisions;
-            for(size_t index:found->second)
+            const float x=instance.rootYaw.x,z=instance.rootYaw.z;
+            if(geometry)
             {
-                const auto& p=t.plants[index];
-                if(p.species<0 || size_t(p.species)>=t.species.size()) continue;
-                auto& plant=LoadPlant(c,t,p.species,resources);
-                if(!plant.model || !plant.material) continue;
-                const auto& type=t.species[p.species];
-
-                FoliageInstance instance{};
-                const float groundHeight=t.Height(p.x,p.z);
-                instance.rootYaw={p.x,groundHeight+type.yOffset,p.z,type.randomRotation?p.yaw:0.f};
+                const float groundHeight=sampler.Height(x,z);
+                instance.rootYaw.y=groundHeight+type.yOffset;
                 instance.groundNormalHeight.w=groundHeight;
-                instance.scaleWindBillboard={p.scale*type.width,p.scale*type.height,
-                    type.windInfluence,(type.kind==1 && type.billboard)?1.f:0.f};
+                const float radius=instance.alignment0Radius.w;
                 auto alignment=XMMatrixIdentity();
                 if(type.kind==0 && type.alignToGround)
                 {
-                    const float h=t.HeightCellSize();
-                    auto normal=XMVector3Normalize(XMVectorSet(t.Height(p.x-h,p.z)-t.Height(p.x+h,p.z),2*h,
-                        t.Height(p.x,p.z-h)-t.Height(p.x,p.z+h),0));
+                    // Same centered difference as the original mesh foliage alignment.
+                    const float h=sampler.HeightSpacing();
+                    auto normal=XMVector3Normalize(XMVectorSet(sampler.Height(x-h,z)-sampler.Height(x+h,z),2*h,
+                        sampler.Height(x,z-h)-sampler.Height(x,z+h),0));
                     auto axis=XMVector3Cross(XMVectorSet(0,1,0,0),normal);
                     if(XMVectorGetX(XMVector3LengthSq(axis))>1e-8f)
                         alignment=XMMatrixRotationAxis(axis,std::acos(std::clamp(XMVectorGetY(normal),-1.f,1.f)));
@@ -355,33 +393,105 @@ namespace CrashOut
                 XMStoreFloat4(&instance.alignment0Radius,alignment.r[0]);
                 XMStoreFloat4(&instance.alignment1,alignment.r[1]);
                 XMStoreFloat4(&instance.alignment2,alignment.r[2]);
-                // Maximum possible wind, including all live slider settings.
-                // Rotation/alignment preserve radius and wind shear stretches
-                // by at most 1 + |bend|. This avoids animated-edge popping.
-                const float radius=plant.modelRadius*p.scale*(std::max)(type.width,type.height)*
-                    (1.f+1.34f*type.windInfluence)+.01f;
                 instance.alignment0Radius.w=radius;
                 if(type.kind==1 && type.groundBlend>0)
                 {
-                    instance.weights=t.SurfaceWeights(p.x,p.z);
-                    const auto n=t.GroundNormal(p.x,p.z);
+                    const auto n=sampler.GroundNormal(x,z);
                     instance.groundNormalHeight={n[0],n[1],n[2],groundHeight};
                 }
+            }
+            if(type.kind==1 && type.groundBlend>0)
+                instance.weights=sampler.SurfaceWeights(x,z);
+        }
+
+        void RebuildFoliageBounds(FoliageGroup& group)
+        {
+            if(group.instances.empty()) return;
+            const float limit=(std::numeric_limits<float>::max)();
+            XMFLOAT3 lo{limit,limit,limit},hi{-limit,-limit,-limit};
+            for(const auto& instance:group.instances)
+            {
+                const auto& p=instance.rootYaw;
+                const float r=instance.alignment0Radius.w;
+                lo.x=(std::min)(lo.x,p.x-r); lo.y=(std::min)(lo.y,p.y-r); lo.z=(std::min)(lo.z,p.z-r);
+                hi.x=(std::max)(hi.x,p.x+r); hi.y=(std::max)(hi.y,p.y+r); hi.z=(std::max)(hi.z,p.z+r);
+            }
+            group.bounds.Center={(lo.x+hi.x)*.5f,(lo.y+hi.y)*.5f,(lo.z+hi.z)*.5f};
+            // Recompute extents from the center to avoid inward rounding.
+            const auto& center=group.bounds.Center;
+            group.bounds.Extents={(std::max)(hi.x-center.x,center.x-lo.x),
+                (std::max)(hi.y-center.y,center.y-lo.y),(std::max)(hi.z-center.z,center.z-lo.z)};
+        }
+
+        FoliageChunk BuildFoliageChunk(TerrainRenderCache& c,const TerrainComponent& t,
+            ResourceManager& resources,int cx,int cz,uint64_t stamp,const TerrainChunk& surfaceChunk,
+            Profiler::Frame* profile)
+        {
+            FoliageChunk result; result.stamp=stamp;
+            const auto found=c.placementIndex.find(cz*TerrainMaxChunks+cx);
+            if(found==c.placementIndex.end()) return result;
+            constexpr int subdivisions=8;
+            const float chunkSize=t.ChunkSize(), groupSize=chunkSize/subdivisions;
+            TerrainFoliageSampler sampler(t,cx,cz,&surfaceChunk.baseSlots);
+            const size_t speciesCount=t.species.size();
+            // The maps own the cached objects; use stable pointers to avoid
+            // thousands of debug STL lookups when plants share a species/cell.
+            std::vector<TerrainRenderCache::PlantAsset*> assets(speciesCount,nullptr);
+            std::vector<FoliageGroup*> groups(subdivisions*subdivisions*speciesCount,nullptr);
+            for(size_t index:found->second)
+            {
+                const auto& p=t.plants[index];
+                if(p.species<0 || size_t(p.species)>=speciesCount) continue;
+                auto*& plant=assets[p.species];
+                if(!plant) plant=&LoadPlant(c,t,p.species,resources);
+                if(!plant->model || !plant->material) continue;
+                const auto& type=t.species[p.species];
+
+                FoliageInstance instance{};
+                instance.rootYaw={p.x,0.f,p.z,type.randomRotation?p.yaw:0.f};
+                instance.scaleWindBillboard={p.scale*type.width,p.scale*type.height,
+                    type.windInfluence,(type.kind==1 && type.billboard)?1.f:0.f};
+                // Maximum possible wind, including all live slider settings.
+                instance.alignment0Radius.w=plant->modelRadius*p.scale*(std::max)(type.width,type.height)*
+                    (1.f+1.34f*type.windInfluence)+.01f;
+                RefreshFoliageGround(instance,type,sampler,true);
                 const int gx=std::clamp(int((p.x-cx*chunkSize)/groupSize),0,subdivisions-1);
                 const int gz=std::clamp(int((p.z-cz*chunkSize)/groupSize),0,subdivisions-1);
-                auto& group=result.groups[{gz*subdivisions+gx,p.species}];
-                const BoundingBox bound({instance.rootYaw.x,instance.rootYaw.y,instance.rootYaw.z},
-                    {radius,radius,radius});
-                if(group.instances.empty()) group.bounds=bound;
-                else
-                {
-                    BoundingBox merged;
-                    BoundingBox::CreateMerged(merged,group.bounds,bound);
-                    group.bounds=merged;
-                }
-                group.instances.push_back(instance);
+                const int cell=gz*subdivisions+gx;
+                auto*& group=groups[size_t(cell)*speciesCount+p.species];
+                if(!group) group=&result.groups[{cell,p.species}];
+                group->instances.push_back(instance);
+                if(profile) ++profile->foliageInstancesResampled;
             }
+            for(auto& [key,group]:result.groups) RebuildFoliageBounds(group);
             return result;
+        }
+
+        void RefreshFoliageChunk(FoliageChunk& cached,const TerrainComponent& t,int cx,int cz,
+            const TerrainChunk& surfaceChunk,const TerrainFoliageRegion& dirty,uint64_t stamp,
+            Profiler::Frame* profile)
+        {
+            TerrainFoliageSampler sampler(t,cx,cz,&surfaceChunk.baseSlots);
+            for(auto& [key,group]:cached.groups)
+            {
+                const auto& type=t.species[key.second];
+                if(!dirty.geometry && (type.kind!=1 || type.groundBlend<=0)) continue;
+                const auto& center=group.bounds.Center;
+                const auto& extent=group.bounds.Extents;
+                if(center.x+extent.x<dirty.left || center.x-extent.x>dirty.right ||
+                   center.z+extent.z<dirty.top || center.z-extent.z>dirty.bottom) continue;
+                bool changed=false;
+                for(auto& instance:group.instances)
+                {
+                    if(!dirty.Contains(instance.rootYaw.x,instance.rootYaw.z)) continue;
+                    RefreshFoliageGround(instance,type,sampler,dirty.geometry);
+                    changed=true;
+                    if(profile) ++profile->foliageInstancesResampled;
+                }
+                if(changed && dirty.geometry) RebuildFoliageBounds(group);
+            }
+            cached.stamp=stamp;
+            if(profile) ++profile->foliagePartialRefreshes;
         }
 
         // Test a spatial group once. Entirely accepted groups append contiguous
@@ -465,7 +575,8 @@ namespace CrashOut
             {
                 if(c.revision!=t.revision)
                 {
-                    t.Validate(); c.chunks.clear(); LoadAssets(c,t,resources);
+                    Profiler::Scope scope(Profiler::Stage::TerrainAssets);
+                    t.Validate(); LoadAssets(c,t,resources);
                 }
                 // Tile sizes are terrain-local and continuous across chunk boundaries.
                 const auto& tileData=c.groundData;
@@ -481,7 +592,10 @@ namespace CrashOut
                     XMVectorGetX(XMVector3LengthSq(worldView.r[0]))+
                     XMVectorGetX(XMVector3LengthSq(worldView.r[1]))+
                     XMVectorGetX(XMVector3LengthSq(worldView.r[2])));
-                UpdatePlacementIndex(c,t);
+                {
+                    Profiler::Scope scope(Profiler::Stage::TerrainFoliageIndex);
+                    UpdatePlacementIndex(c,t);
+                }
                 // GPU animation parameters are independent of cached placement
                 // data. Wrap the common period of the three wave frequencies.
                 constexpr double pi=3.14159265358979323846;
@@ -489,7 +603,10 @@ namespace CrashOut
                 const double phase=std::fmod(seconds*t.wind.speed,2*pi/.06);
                 FoliageFrameData frame{{local.x,local.y,local.z,float(phase)},
                     {float(std::cos(angle)),float(std::sin(angle)),t.wind.enabled?t.wind.strength:0.f,t.wind.gust}};
-                renderer.GetContext()->UpdateSubresource(c.foliageConstants.Get(),0,nullptr,&frame,0,0);
+                {
+                    Profiler::Scope scope(Profiler::Stage::TerrainFrameUpload);
+                    renderer.GetContext()->UpdateSubresource(c.foliageConstants.Get(),0,nullptr,&frame,0,0);
+                }
                 for(auto it=c.chunks.begin();it!=c.chunks.end();)
                 {
                     int cx=it->first%TerrainMaxChunks,cz=it->first/TerrainMaxChunks;
@@ -525,16 +642,21 @@ namespace CrashOut
                         ++loads;
                     }
                     auto& chunk=c.chunks[key]; int step=t.LodStep(cx,cz,local.x,local.z);
-                    auto stamp=t.ChunkVersion(cx,cz);
+                    const auto meshStamp=t.ChunkVersion(cx,cz);
+                    const auto surfaceStamp=t.SurfaceChunkVersion(cx,cz);
+                    const auto foliageStamp=t.FoliageChunkVersion(cx,cz);
                     if(chunk.mesh && chunk.step!=step && t.lodEnabled && lodChanges>=4) step=chunk.step;
                     if(chunk.mesh && chunk.step!=step) ++lodChanges;
-                    if(!chunk.mesh || chunk.step!=step || chunk.stamp!=stamp || chunk.revision!=t.revision)
+                    if(!chunk.mesh || chunk.step!=step || chunk.meshStamp!=meshStamp ||
+                       chunk.meshRevision!=t.geometryRevision)
                     {
-                        auto mesh=BuildMesh(renderer,t,cx,cz,step);
-                        if(!chunk.splat || chunk.stamp!=stamp || chunk.revision!=t.revision) chunk.splat=BuildSplat(renderer,t,cx,cz);
-                        chunk.mesh=std::move(mesh);
-                        chunk.step=step; chunk.stamp=stamp; chunk.revision=t.revision;
+                        Profiler::Scope scope(Profiler::Stage::TerrainMeshBuild);
+                        chunk.mesh=BuildMesh(renderer,t,cx,cz,step);
+                        chunk.step=step; chunk.meshStamp=meshStamp; chunk.meshRevision=t.geometryRevision;
                     }
+                    if(!chunk.splat || chunk.splatSize!=t.textureResolution+1 ||
+                       chunk.surfaceStamp!=surfaceStamp || chunk.surfaceRevision!=t.surfaceRevision)
+                        UpdateSplat(renderer,t,chunk,cx,cz,c.splatScratch,profile);
                     TerrainDraw surface{chunk.mesh,c.surface,matrix,chunk.splat,t.castShadows,c.terrainConstants,tileData,{}};
                     surface.groundViews=c.groundViews;
                     BoundingBox surfaceBounds;
@@ -543,22 +665,46 @@ namespace CrashOut
                     draws.push_back(std::move(surface)); // shadow coverage also examines resident terrain
 
                     auto cached=c.foliageChunks.find(key);
-                    if(cached==c.foliageChunks.end() || cached->second.stamp!=stamp)
+                    const bool missing=cached==c.foliageChunks.end();
+                    if(missing || cached->second.stamp!=foliageStamp)
                     {
-                        if(profile) ++profile->foliageCacheRebuilds;
-                        auto rebuilt=BuildFoliageChunk(c,t,resources,cx,cz,stamp);
-                        cached=c.foliageChunks.insert_or_assign(key,std::move(rebuilt)).first;
+                        const auto dirty=t.FoliageDirtyRegion(cx,cz);
+                        // Only texture ground tint may be deferred. Sculpting
+                        // keeps affected plants grounded live; new placements
+                        // must also become visible immediately.
+                        const bool defer=!missing && t.runtime.deferFoliageTint &&
+                            dirty.valid && !dirty.geometry && !dirty.placements;
+                        if(defer)
+                        {
+                            if(profile) ++profile->foliageRefreshDeferred;
+                        }
+                        else
+                        {
+                            Profiler::Scope scope(Profiler::Stage::TerrainFoliageCache);
+                            if(!missing && dirty.valid && !dirty.placements)
+                                RefreshFoliageChunk(cached->second,t,cx,cz,chunk,dirty,foliageStamp,profile);
+                            else
+                            {
+                                if(profile) ++profile->foliageCacheRebuilds;
+                                auto rebuilt=BuildFoliageChunk(c,t,resources,cx,cz,foliageStamp,chunk,profile);
+                                cached=c.foliageChunks.insert_or_assign(key,std::move(rebuilt)).first;
+                            }
+                            t.ClearFoliageDirtyRegion(cx,cz);
+                        }
                     }
-                    for(const auto& [groupKey,group]:cached->second.groups)
                     {
-                        const int species=groupKey.second;
-                        activeSpecies.insert(species);
-                        auto asset=c.plantAssets.find(species);
-                        if(asset==c.plantAssets.end()) continue;
-                        const auto& type=t.species[species];
-                        CullFoliageGroup(group,asset->second,worldView,worldViewStretch,frustum,
-                            type.kind==2?t.treeDistance:t.foliageDistance,
-                            t.castShadows&&type.kind!=1&&type.castShadows,profile);
+                        Profiler::Scope scope(Profiler::Stage::TerrainFoliageVisibility);
+                        for(const auto& [groupKey,group]:cached->second.groups)
+                        {
+                            const int species=groupKey.second;
+                            activeSpecies.insert(species);
+                            auto asset=c.plantAssets.find(species);
+                            if(asset==c.plantAssets.end()) continue;
+                            const auto& type=t.species[species];
+                            CullFoliageGroup(group,asset->second,worldView,worldViewStretch,frustum,
+                                type.kind==2?t.treeDistance:t.foliageDistance,
+                                t.castShadows&&type.kind!=1&&type.castShadows,profile);
+                        }
                     }
                 }
                 for(auto it=c.plantAssets.begin();it!=c.plantAssets.end();)
@@ -568,7 +714,10 @@ namespace CrashOut
                     auto appendBatch=[&](FoliageStream& stream,bool isShadow)
                     {
                         if(stream.visible.empty()) return;
-                        UploadInstances(renderer,stream);
+                        {
+                            Profiler::Scope scope(Profiler::Stage::TerrainFoliageUpload);
+                            UploadInstances(renderer,stream);
+                        }
                         TerrainDraw batch{asset.model,asset.material,matrix,{},isShadow,c.terrainConstants,tileData,
                             t.species[it->first].kind==1?c.cardSampler:ComPtr<ID3D11SamplerState>{}};
                         if(t.species[it->first].kind==1) batch.groundViews=c.groundViews;

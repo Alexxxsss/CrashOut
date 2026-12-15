@@ -253,7 +253,7 @@ void DrawAutoComponent(Entity entity, CrashOut::Scene& scene, Inspector& inspect
 
 	if (result.finished)
 	{
-		inspector.SaveInspector(scene);
+		inspector.SaveInspector(scene,entity);
 	}
 }
 
@@ -293,7 +293,7 @@ static void DrawTransform(Entity entity, CrashOut::Scene& scene, Inspector& insp
     storage->SetFloat(qw, t->rotation.w);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Local X (pitch), Y (yaw), Z (roll) in degrees");
     auto scale = PropertyDrawer::DrawField("Scale", t->scale);
-    if (position.finished || finished || scale.finished) inspector.SaveInspector(scene);
+    if (position.finished || finished || scale.finished) inspector.SaveInspector(scene,entity);
 }
 
 static void DrawAudioSource(Entity entity, CrashOut::Scene& scene, Inspector& inspector)
@@ -344,7 +344,7 @@ static void DrawAudioSource(Entity entity, CrashOut::Scene& scene, Inspector& in
     }
     else
         slider("Stereo Pan", a->pan, -1.0f, 1.0f, "%.2f");
-    if (finished) inspector.SaveInspector(scene);
+    if (finished) inspector.SaveInspector(scene,entity);
 }
 
 static void DrawAnimator(Entity entity,CrashOut::Scene& scene,Inspector& inspector)
@@ -394,7 +394,7 @@ static void DrawAnimator(Entity entity,CrashOut::Scene& scene,Inspector& inspect
         ImGui::TextWrapped("Animation asset error: %s",e.what());
         std::cerr<<e.what()<<std::endl;
     }
-    if(changed) inspector.SaveInspector(scene);
+    if(changed) inspector.SaveInspector(scene,entity);
 }
 
 using DrawFunction = void(*)(Entity, CrashOut::Scene&, Inspector&);
@@ -486,7 +486,7 @@ static void DrawPostProcess(Entity entity, CrashOut::Scene& scene, Inspector& in
             source ? (name ? name->name.c_str() : "Entity") : "Defaults",
             static_cast<unsigned>(source));
     }
-    if (DrawPostProcessSettings(*p)) inspector.SaveInspector(scene);
+    if (DrawPostProcessSettings(*p)) inspector.SaveInspector(scene,entity);
 }
 
 template<typename T>
@@ -548,7 +548,7 @@ static void DrawNewCollider(Entity entity,CrashOut::Scene& scene,Inspector& insp
     }
     field("Friction",c->friction,0.f,10.f);
     field("Restitution",c->restitution,0.f,1.f);
-    if(changed) inspector.SaveInspector(scene);
+    if(changed) inspector.SaveInspector(scene,entity);
 }
 
 static const std::unordered_map<std::type_index, DrawFunction> componentDrawers =
@@ -641,10 +641,11 @@ void Component::Update(Entity& entityId, CrashOut::Scene& scene, Inspector& aIns
         const bool removable = myComponentType != typeid(NameComponent) &&
             myComponentType != typeid(TransformComponent) &&
             myComponentType != typeid(RelationshipComponent);
-        if (ImGui::MenuItem("Remove Component", nullptr, false, removable))
+        if (ImGui::MenuItem("Remove Component", nullptr, false, removable) &&
+            aInspector.SaveInspector(scene,entityId,myComponentType==typeid(TerrainComponent)))
         {
             removed = registry.RemoveComponent(entityId, myComponentType);
-            if (removed) aInspector.SaveInspector(scene);
+            if (removed) aInspector.SaveInspector(scene,entityId);
         }
         ImGui::EndPopup();
     }

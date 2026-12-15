@@ -32,12 +32,17 @@ namespace
             ImGui::CalcTextSize(label).x;
     }
 
+    float ToolbarSaveIndicatorSpace()
+    {
+        return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x * 2.f;
+    }
+
     // Keep controls on the same row when there is room, but let a narrow
     // docked toolbar wrap instead of clipping the later controls.
     void ToolbarInline(float nextWidth)
     {
         ImGui::SameLine();
-        if (ImGui::GetContentRegionAvail().x<nextWidth)
+        if (ImGui::GetContentRegionAvail().x<nextWidth+ToolbarSaveIndicatorSpace())
             ImGui::NewLine();
     }
 
@@ -47,7 +52,7 @@ namespace
         const float statWidth=ImGui::CalcTextSize("Stat").x+
             ImGui::GetStyle().FramePadding.x*2.f;
         ImGui::SameLine(0,gap);
-        if (ImGui::GetContentRegionAvail().x<statWidth+gap+1.f)
+        if (ImGui::GetContentRegionAvail().x<statWidth+gap+1.f+ToolbarSaveIndicatorSpace())
         {
             ImGui::NewLine();
             return;
@@ -158,6 +163,18 @@ int EditorApp::Init()
 
 
 	inputHandler = editorWindow.GetInputHandler();
+    editorWindow.SetCloseCallback([this]()
+    {
+        if (!scene) return true;
+        sceneView.Finish(*scene, document);
+        document.RecordEdit(*scene);
+        if (!document.IsDirty()) return true;
+        // Closing must not silently save or discard a modified scene.
+        return MessageBoxW(editorWindow.GetHwnd(),
+            L"The current scene or prefab has unsaved changes.\n\n"
+            L"Close without saving? Choose No to return and press Ctrl+S.",
+            L"Unsaved changes", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+    });
 
 
 	return 0;
@@ -224,11 +241,13 @@ void EditorApp::DrawPlayOptions()
         ImGui::SetTooltip("Maximize the game preview inside the editor while playing. Uncheck to restore the normal layout.");
 }
 
-void EditorApp::UndoSceneEdit()
+void EditorApp::StepSceneEdit(bool redo)
 {
     if (!CanEditAssets()) return;
     sceneView.Finish(*scene, document);
-    if (document.Undo(scene, resources))
+    inspector.FinishPendingEdit(*scene);
+    document.RecordSettings(*scene);
+    if (redo?document.Redo(*scene):document.Undo(*scene))
     {
         if (!scene->GetRegistry().HasEntity(selectedEntity))
             selectedEntity = document.IsPrefab() ? document.prefabRoot : 0;
@@ -268,7 +287,7 @@ void EditorApp::HandleAssetRequest(const AssetBrowser::Request& request)
         {
             selectedEntity=scene->CreateEntity("New Entity");
             if (document.IsPrefab()) scene->SetParent(selectedEntity,document.prefabRoot,false);
-            document.Save(*scene);
+            document.RecordStructure(*scene);
             return;
         }
         if (request.action==AssetBrowser::Action::CreateScene || request.action==AssetBrowser::Action::CreatePrefab)
@@ -290,7 +309,7 @@ void EditorApp::HandleAssetRequest(const AssetBrowser::Request& request)
             if (document.IsPrefab()) return;
             selectedEntity = CrashOut::SceneSerializer::InstantiatePrefab(
                 *scene, request.path, resources);
-            document.Save(*scene);
+            document.RecordStructure(*scene);
             return;
         }
         if (request.path == document.path) return;
@@ -433,17 +452,14 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
         else if (runtime.IsPlaying()) scriptBuildStatus = "Stop Play before building and reloading scripts.";
     }
 
+    bool menuUndo=false, menuRedo=false;
     // Main menu bar reserves the top of the viewport; the dockspace begins underneath.
     if (ImGui::BeginMainMenuBar())
     {
         const bool canEdit = CanEditAssets();
         if (ImGui::BeginMenu("File"))
         {
-            if (ImGui::MenuItem(document.IsPrefab() ? "Save Prefab" : "Save Scene", "Ctrl+S", false, canEdit))
-            {
-                sceneView.Finish(*scene, document);
-                document.Save(*scene);
-            }
+            ImGui::TextDisabled("Ctrl+S to save");
             if (document.IsPrefab() && ImGui::MenuItem("Save & Back to Scene", nullptr, false, canEdit))
                 ReturnToScene();
             ImGui::EndMenu();
@@ -451,8 +467,8 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
         if (ImGui::BeginMenu("Edit"))
         {
             using ClipboardAction = Hierarchy::ClipboardAction;
-            if (ImGui::MenuItem("Undo Scene Edit", "Ctrl+Z", false, canEdit && document.CanUndo()))
-                UndoSceneEdit();
+            menuUndo=ImGui::MenuItem("Undo Scene Edit", "Ctrl+Z", false, canEdit && document.CanUndo());
+            menuRedo=ImGui::MenuItem("Redo Scene Edit", "Ctrl+Y", false, canEdit && document.CanRedo());
             ImGui::Separator();
             if (ImGui::MenuItem("Copy", "Ctrl+C", false, canEdit && hierarchy.CanClipboardAction(ClipboardAction::Copy, *scene, selectedEntity)))
                 PerformSceneClipboard(ClipboardAction::Copy);
@@ -496,7 +512,13 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 	ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
 	// Toolbar.
-	ImGui::Begin("Toolbar");
+    const bool toolbarVisible = ImGui::Begin("Toolbar");
+    const auto toolbarStart = ImGui::GetCursorScreenPos();
+    const float toolbarWidth = ImGui::GetContentRegionAvail().x;
+    const float saveRadius = ImGui::GetFrameHeight() * .34f;
+    const ImVec2 saveCenter(toolbarStart.x + toolbarWidth - saveRadius -
+        ImGui::GetStyle().ItemSpacing.x * 2.f,
+        toolbarStart.y + ImGui::GetScrollY() + ImGui::GetFrameHeight() * .5f);
 
     // Play / Stop. A checked build option queues Play until reload succeeds.
     if (playAfterScriptBuild)
@@ -555,15 +577,13 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s: %s", document.IsPrefab() ? "Prefab Mode" : "Scene",
         EditorPathText(document.path.filename()).c_str());
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!CanEditAssets());
-    if (ImGui::Button("Save")) document.Save(*scene);
     if (document.IsPrefab())
     {
         ImGui::SameLine();
+        ImGui::BeginDisabled(!CanEditAssets());
         if (ImGui::Button("Save & Back to Scene")) ReturnToScene();
+        ImGui::EndDisabled();
     }
-    ImGui::EndDisabled();
     if (!document.status.empty())
         ImGui::TextWrapped("%s", document.status.c_str());
 
@@ -592,7 +612,7 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
                 {
                     scene->GetRegistry().AddComponent<PostProcessComponent>(camera);
                     source = camera;
-                    document.Save(*scene);
+                    document.RecordEntityEdit(*scene,camera);
                 }
                 selectedEntity = lens->postFx && source ? source : camera;
                 assetBrowser.ClearSelection();
@@ -604,9 +624,20 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
         ImGui::TextWrapped("Post FX renderer error (restart editor after fixing): %s",
             postProcess.GetError().c_str());
 
+    // The right edge is fixed regardless of how the toolbar controls wrap.
+    if (toolbarVisible && toolbarWidth >= ToolbarSaveIndicatorSpace())
+    {
+        const bool unsaved = document.IsDirty() || sceneView.HasPendingChanges();
+        const ImU32 color = unsaved ? IM_COL32(232, 55, 55, 255) : IM_COL32(50, 200, 80, 255);
+        ImGui::GetWindowDrawList()->AddCircleFilled(saveCenter, saveRadius, color, 24);
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(
+                ImVec2(saveCenter.x - saveRadius, saveCenter.y - saveRadius),
+                ImVec2(saveCenter.x + saveRadius, saveCenter.y + saveRadius)))
+            ImGui::SetTooltip("%s", unsaved ? "Unsaved changes - Ctrl+S to save" : "All changes saved");
+    }
 	ImGui::End();
 
-    gameBuildPanel.Draw(editorWindow.GetHwnd(), *scene, document.path,
+    gameBuildPanel.Draw(editorWindow.GetHwnd(), *scene, document,
         document.IsPrefab() || runtime.IsPlaying() || scriptBuildManager.IsBuilding());
 
     if (auto request = assetBrowser.Draw(document.path, CanEditAssets(), document.IsPrefab(), previousScenePath))
@@ -616,11 +647,6 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
         resources.LoadAnimationGraph(EditorPathText(path.lexically_relative(EditorProjectRoot())));
     });
 
-    if (CanEditAssets() && !animationGraph.IsFocused() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
-    {
-        sceneView.Finish(*scene, document);
-        document.Save(*scene);
-    }
 
 	if (runtime.IsPlaying())
 	{
@@ -654,7 +680,10 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 
         if (selectedEntity != 0) assetBrowser.ClearSelection();
         if (!assetBrowser.SelectedAsset().empty())
+        {
+            inspector.FinishPendingEdit(*scene);
             inspector.DrawAsset(assetBrowser.SelectedAsset(), !CanEditAssets());
+        }
         else inspector.Update(*scene,selectedEntity,scriptModule.GetRegistry(),CanEditAssets());
 	}
 	else
@@ -849,7 +878,8 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
                         selectedEntity=entity;
                     }
                     assetBrowser.ClearSelection();
-                    document.Save(*scene);
+                    if(ext==L".material") document.RecordEntityEdit(*scene,selectedEntity);
+                    else document.RecordStructure(*scene);
                 }
                 catch(const std::exception& e) { document.status=e.what(); }
             }
@@ -900,17 +930,26 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
     if (stopFromFullscreen) runtime.Stop();
 
     // Execute only once, after both the hierarchy and the viewport are finished
-    // drawing. Undo can replace the scene, so no activeScene reference is used after this.
+    // drawing. Undo/redo apply only the affected commands in the live scene.
+    if (CanEditAssets() && !animationGraph.IsFocused() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
+    {
+        sceneView.Finish(*scene, document);
+        document.Save(*scene);
+    }
+
     const auto& input = ImGui::GetIO();
     const bool sceneShortcuts = CanEditAssets() && !animationGraph.IsFocused() && !input.AppFocusLost &&
         !input.WantTextInput && !ImGui::IsAnyItemActive() &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
         !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle);
-    if (sceneShortcuts)
+    if (menuUndo || (sceneShortcuts && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)))
+        StepSceneEdit(false);
+    else if (menuRedo || (sceneShortcuts && (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y) ||
+        ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z))))
+        StepSceneEdit(true);
+    else if (sceneShortcuts)
     {
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z))
-            UndoSceneEdit();
-        else if ((sceneFocused && sceneEditable) || hierarchy.IsFocused())
+        if ((sceneFocused && sceneEditable) || hierarchy.IsFocused())
         {
             using ClipboardAction = Hierarchy::ClipboardAction;
             if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D))

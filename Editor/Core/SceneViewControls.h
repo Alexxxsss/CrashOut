@@ -15,6 +15,7 @@ class SceneViewControls
 {
 public:
     void DrawToolbar();
+    bool HasPendingChanges() const { return changed || paintChanged; }
     std::optional<std::pair<Entity,size_t>> PickMaterialTarget(CrashOut::Scene& scene, Camera& camera,
         ImVec2 min, ImVec2 max, ImVec2 mouse) const;
     void Update(CrashOut::Scene& scene, Camera& camera, EditorDocument& document,
@@ -49,7 +50,8 @@ private:
     bool changed = false;
     Entity paintEntity=0;
     bool paintChanged=false;
-    std::optional<CrashOut::TerrainData> terrainBefore;
+    CrashOut::TerrainTool paintTool=CrashOut::TerrainTool::Raise;
+    std::unordered_set<int> paintSampleKeys;
     uint32_t paintSeed=1;
     std::optional<DirectX::XMFLOAT2> lastPaintPoint;
 };

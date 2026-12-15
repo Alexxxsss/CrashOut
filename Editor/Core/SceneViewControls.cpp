@@ -295,15 +295,17 @@ void SceneViewControls::Finish(CrashOut::Scene& scene, EditorDocument& document,
 {
     if(paintEntity)
     {
-        if(auto* t=scene.GetRegistry().GetComponent<TerrainComponent>(paintEntity))
+        if(auto* terrain=scene.GetRegistry().GetComponent<TerrainComponent>(paintEntity))
+            terrain->runtime.deferFoliageTint=false;
+        if(scene.GetRegistry().HasComponent<TerrainComponent>(paintEntity) && paintChanged)
         {
-            if(cancel && terrainBefore)
-            {
-                static_cast<CrashOut::TerrainData&>(*t)=*terrainBefore; t->runtime.cache.reset();
-            }
-            else if(paintChanged) document.Save(scene);
+            using EditorHistory::TerrainEditScope;
+            const auto scope=paintTool==CrashOut::TerrainTool::Texture?TerrainEditScope::Textures:
+                paintTool>=CrashOut::TerrainTool::FoliageMesh?TerrainEditScope::Foliage:TerrainEditScope::Heights;
+            if(cancel) document.CancelTerrainEdit(scene,paintEntity,scope,&paintSampleKeys);
+            else document.RecordTerrainEdit(scene,paintEntity,scope,&paintSampleKeys);
         }
-        paintEntity=0; paintChanged=false; terrainBefore.reset(); lastPaintPoint.reset();
+        paintEntity=0; paintChanged=false; paintSampleKeys.clear(); lastPaintPoint.reset();
     }
     if (dragEntity)
     {
@@ -315,7 +317,7 @@ void SceneViewControls::Finish(CrashOut::Scene& scene, EditorDocument& document,
                 t->rotation=startRotation;
                 t->scale=startScale;
             }
-            else if (changed) document.Save(scene);
+            else if (changed) document.RecordEntityEdit(scene,dragEntity);
         }
     }
     dragEntity=0; dragAxis=-1; changed=false;
@@ -356,11 +358,11 @@ void SceneViewControls::DrawObjectMenus(CrashOut::Scene& scene, EditorDocument& 
         ImGui::SetItemDefaultFocus();
         ImGui::SameLine();
         ImGui::BeginDisabled(!allowed);
-        if (ImGui::Button("Delete") && allowed)
+        if (ImGui::Button("Delete") && allowed && document.PrepareDelete(scene,deleteEntity))
         {
             scene.DestroyEntity(deleteEntity);
             if (!scene.GetRegistry().HasEntity(selection)) selection=0;
-            document.Save(scene);
+            document.RecordStructure(scene);
             deleteEntity=0;
             ImGui::CloseCurrentPopup();
         }
@@ -385,7 +387,7 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
     if (blocked || io.AppFocusLost) return;
     auto& paint=GetTerrainPaintSettings();
     auto* selectedTerrain=registry.GetComponent<TerrainComponent>(selection);
-    if(paintEntity && (!paint.enabled || selection!=paintEntity || !selectedTerrain || !ImGui::IsMouseDown(ImGuiMouseButton_Left))) Finish(scene,document);
+    if(paintEntity && (!paint.enabled || selection!=paintEntity || !selectedTerrain || paint.brush.tool!=paintTool || !ImGui::IsMouseDown(ImGuiMouseButton_Left))) Finish(scene,document);
     if(paintEntity && ImGui::IsKeyPressed(ImGuiKey_Escape,false)) { Finish(scene,document,true); return; }
 
     if (hovered && !dragEntity)
@@ -475,7 +477,8 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
                     XMFLOAT3 point; XMStoreFloat3(&point,XMVectorMultiplyAdd(direction,XMVectorReplicate(distance),origin));
                     if(ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                     {
-                        ImGui::SetWindowFocus(); paintEntity=selection; terrainBefore=static_cast<const CrashOut::TerrainData&>(*selectedTerrain);
+                        ImGui::SetWindowFocus(); paintEntity=selection; paintTool=paint.brush.tool; paintSampleKeys.clear();
+                        selectedTerrain->runtime.deferFoliageTint=paintTool==CrashOut::TerrainTool::Texture;
                     }
                     // Synchronize the shared mask to the active component (e.g. after changing selection).
                     RefreshTerrainBrush(selectedTerrain->brushAsset);
@@ -488,7 +491,7 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
                         {
                             float a=float(i)/stamps;
                             paintChanged|=selectedTerrain->Paint(std::lerp(start.x,current.x,a),std::lerp(start.y,current.y,a),
-                                paint.brush,(std::min)(io.DeltaTime,.05f)/stamps,paintSeed++);
+                                paint.brush,(std::min)(io.DeltaTime,.05f)/stamps,paintSeed++,&paintSampleKeys);
                         }
                         lastPaintPoint=current; stamped=true;
                     }

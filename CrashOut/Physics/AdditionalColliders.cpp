@@ -191,7 +191,7 @@ void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,Co
     {
         const auto& old=found->second;
         if(old.kind==kind && old.key==key && old.model==model &&
-            (!terrain || (old.terrainRevision==terrain->revision && old.terrainVersions==terrain->chunkVersions)) &&
+            (!terrain || (old.terrainRevision==terrain->geometryRevision && old.terrainVersions==terrain->chunkVersions)) &&
             (old.geometryFailed || (b3Body_IsValid(old.bodyId) && b3Shape_IsValid(old.shapeId))))
         {
             if(!old.geometryFailed) SyncStatic(old.bodyId,*t);
@@ -213,7 +213,7 @@ void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,Co
         if(terrain)
         {
             state.height=Geometry::TerrainHeightField(*terrain,t->scale);
-            state.terrainRevision=terrain->revision;
+            state.terrainRevision=terrain->geometryRevision;
             state.terrainVersions=terrain->chunkVersions;
             if(!state.height) { state.geometryFailed=true; return; }
         }

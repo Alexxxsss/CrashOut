@@ -1,5 +1,6 @@
 #include "TestSupport.h"
 #include "Terrain/TerrainData.h"
+#include "Terrain/TerrainFoliageSampling.h"
 #include "Terrain/TerrainSerialization.h"
 #include "Renderer/ShadowCoverage.h"
 #include <limits>
@@ -221,7 +222,7 @@ int main()
         CHECK(restored.plants.size()==t.plants.size() && restored.species==t.species);
         CHECK(restored.Get(32,32).weights==t.Get(32,32).weights);
         CHECK(restored.Get(32,32).height==t.Get(32,32).height);
-        CHECK(restored.chunkVersions.empty());
+        CHECK(restored.chunkVersions.empty() && restored.surfaceChunkVersions.empty() && restored.foliageChunkVersions.empty());
         CHECK(restored.placementRevision==1); // cache stamps are transient
         CHECK(EncodeTerrain(restored)==encoded);
         CHECK(DecodeTerrain(nlohmann::json::object()).textureTiling==8);
@@ -245,6 +246,192 @@ int main()
         CHECK(haloTerrain.Paint(30,8,edgeBrush,.5f,1));
         CHECK(haloTerrain.ChunkVersion(1,0)>edgeStamp);
         CHECK(haloTerrain.placementRevision==edgePlacement);
+        TerrainData dirtyTerrain;
+        CHECK(dirtyTerrain.SetResolutions(32,64));
+        TerrainBrush dirtyBrush; dirtyBrush.tool=TerrainTool::Texture; dirtyBrush.radius=1; dirtyBrush.layer=2;
+        std::unordered_set<int> changedKeys;
+        const auto geometryRevision=dirtyTerrain.geometryRevision;
+        CHECK(dirtyTerrain.Paint(32,8,dirtyBrush,.5f,1,&changedKeys));
+        CHECK(!changedKeys.empty());
+        CHECK(dirtyTerrain.geometryRevision==geometryRevision && dirtyTerrain.chunkVersions.empty());
+        CHECK(dirtyTerrain.SurfaceChunkVersion(0,0)>0 && dirtyTerrain.SurfaceChunkVersion(1,0)>0);
+        CHECK(dirtyTerrain.FoliageChunkVersion(0,0)>0 && dirtyTerrain.FoliageChunkVersion(1,0)>0);
+        CHECK(dirtyTerrain.SurfaceChunkVersion(3,3)==0);
+        const auto surfaceRevision=dirtyTerrain.surfaceRevision;
+        CHECK(dirtyTerrain.SetResolutions(32,128));
+        CHECK(dirtyTerrain.geometryRevision==geometryRevision && dirtyTerrain.surfaceRevision>surfaceRevision);
+        dirtyBrush.tool=TerrainTool::Raise;
+        CHECK(dirtyTerrain.Paint(10,10,dirtyBrush,.5f,2));
+        CHECK(dirtyTerrain.ChunkVersion(0,0)>0);
+        // A single changed sample on a shared corner dirties exactly one
+        // texel in each of the four adjacent persistent texture arrays.
+        TerrainData regions;
+        CHECK(regions.SetResolutions(32,128));
+        TerrainBrush regionBrush; regionBrush.tool=TerrainTool::Texture;
+        regionBrush.layer=2; regionBrush.radius=.125f;
+        CHECK(regions.Paint(32,32,regionBrush,.5f,1));
+        CHECK((regions.SurfaceDirtyRegion(0,0)==TerrainSurfaceRegion{128,128,129,129}));
+        CHECK((regions.SurfaceDirtyRegion(1,0)==TerrainSurfaceRegion{0,128,1,129}));
+        CHECK((regions.SurfaceDirtyRegion(0,1)==TerrainSurfaceRegion{128,0,129,1}));
+        CHECK((regions.SurfaceDirtyRegion(1,1)==TerrainSurfaceRegion{0,0,1,1}));
+        CHECK(regions.SurfaceDirtyRegion(2,2).Empty());
+        CHECK(regions.chunkVersions.empty());
+        const auto cornerStamp=regions.SurfaceChunkVersion(1,1);
+        regions.ClearSurfaceDirtyRegion(1,1);
+        CHECK(regions.SurfaceDirtyRegion(1,1).Empty());
+        CHECK(regions.SurfaceChunkVersion(1,1)==cornerStamp);
+        CHECK(!regions.SurfaceDirtyRegion(0,0).Empty());
+        CHECK(DecodeTerrain(EncodeTerrain(regions)).SurfaceDirtyRegion(0,0).Empty());
+
+        // Simulate incremental GPU uploads over several stamps with a
+        // different height/texture resolution and automatic slope rules.
+        TerrainData partial;
+        CHECK(partial.SetResolutions(16,128));
+        partial.EnableTextureLists();
+        CHECK(partial.AddPaintTexture({"Assets/paint.png","Paint"})==0);
+        TerrainBaseSettings rules;
+        rules.mode=TerrainBaseMode::HeightAndSteepness;
+        TerrainBaseRule rule;
+        rule.minSteepness=0; rule.maxSteepness=6; rule.minHeight=-1; rule.maxHeight=1;
+        rule.texture.asset="Assets/flat.png";
+        rules.rules.push_back(rule);
+        CHECK(partial.SetBaseTexture(rules));
+        constexpr int side=129;
+        constexpr size_t fullArea=size_t(side)*side;
+        const TerrainSurfaceRegion full{0,0,side,side};
+        std::vector<std::array<float,4>> simulated, packed, expected;
+        std::vector<uint8_t> baseSlots;
+        partial.BuildSurfaceBaseSlots(0,0,full,baseSlots);
+        CHECK(baseSlots.size()==fullArea);
+        const auto initialBaseSlots=baseSlots;
+        partial.BuildSurfaceRegion(0,0,full,simulated,&baseSlots);
+        partial.BuildSurfaceRegion(0,0,full,expected);
+        CHECK(simulated==expected);
+        const auto checkExactPixels=[&]()
+        {
+            // Compare against direct per-sample evaluation, not only the bulk path.
+            for(int z=0;z<side;++z) for(int x=0;x<side;++x)
+            {
+                const auto weights=partial.SurfaceWeightsAt(x,z);
+                for(int group=0;group<TerrainGroundWeightGroups;++group)
+                    for(int i=0;i<4;++i)
+                        CHECK(simulated[size_t(group)*fullArea+z*side+x][i]==weights[group*4+i]);
+            }
+        };
+        checkExactPixels();
+        auto upload=[&](bool rebuildBase=false)
+        {
+            const auto rect=partial.SurfaceDirtyRegion(0,0);
+            CHECK(!rect.Empty());
+            CHECK(rect.left>=0 && rect.top>=0 && rect.right<=side && rect.bottom<=side);
+            CHECK(rect.Width()*rect.Height()<int(fullArea));
+            if(rebuildBase) partial.BuildSurfaceBaseSlots(0,0,rect,baseSlots);
+            partial.BuildSurfaceRegion(0,0,rect,packed,&baseSlots);
+            const size_t area=size_t(rect.Width())*rect.Height();
+            CHECK(packed.size()==area*TerrainGroundWeightGroups);
+            for(int group=0;group<TerrainGroundWeightGroups;++group)
+                for(int y=0;y<rect.Height();++y)
+                    std::copy_n(packed.begin()+size_t(group)*area+y*rect.Width(),rect.Width(),
+                        simulated.begin()+size_t(group)*fullArea+(rect.top+y)*side+rect.left);
+            partial.ClearSurfaceDirtyRegion(0,0);
+            partial.BuildSurfaceRegion(0,0,full,expected);
+            CHECK(simulated==expected);
+            checkExactPixels();
+        };
+        regionBrush.layer=0; regionBrush.radius=.6f;
+        CHECK(partial.Paint(5,5,regionBrush,.5f,2));
+        const auto first=partial.SurfaceDirtyRegion(0,0);
+        CHECK(first.Width()<8 && first.Height()<8);
+        CHECK(partial.Paint(8,7,regionBrush,.5f,3));
+        const auto combined=partial.SurfaceDirtyRegion(0,0);
+        CHECK(combined.left==first.left && combined.top==first.top);
+        CHECK(combined.right>first.right && combined.bottom>first.bottom);
+        upload();
+        CHECK(baseSlots==initialBaseSlots);
+        CHECK(partial.Paint(8,7,regionBrush,.5f,4));
+        CHECK(partial.SurfaceDirtyRegion(0,0).Width()<8);
+        upload();
+        regionBrush.tool=TerrainTool::Raise; regionBrush.radius=3;
+        regionBrush.strength=10;
+        CHECK(partial.Paint(8,8,regionBrush,.5f,5));
+        upload(true); // height changes refresh cached automatic surface rules, including their halo
+        CHECK(baseSlots!=initialBaseSlots);
+        regionBrush.tool=TerrainTool::Texture; regionBrush.radius=.5f;
+        CHECK(partial.Paint(12,12,regionBrush,.5f,6));
+        CHECK(!partial.SurfaceDirtyRegion(0,0).Empty());
+        const auto global=partial.surfaceRevision;
+        partial.TouchSurface();
+        CHECK(partial.surfaceRevision>global && partial.SurfaceDirtyRegion(0,0).Empty());
+        // A sculpt stroke changes only the local foliage cache region. Its
+        // halo covers interpolated heights, normals and automatic texture tint.
+        TerrainData foliageTerrain;
+        foliageTerrain.chunksX=2; foliageTerrain.chunksZ=2; foliageTerrain.cellSize=1.3f;
+        CHECK(foliageTerrain.SetResolutions(16,64));
+        foliageTerrain.EnableTextureLists();
+        CHECK(foliageTerrain.AddPaintTexture({"Assets/paint.png","Paint"})==0);
+        CHECK(foliageTerrain.SetBaseTexture(rules));
+        const int hStride=foliageTerrain.HeightStride();
+        for(int z=0;z<=foliageTerrain.Depth();++z) for(int x=0;x<=foliageTerrain.Width();++x)
+            if((x+z)%3==0) foliageTerrain.samples[z*hStride+x].height=float((x*z)%9)*.3f;
+        const float chunkSize=foliageTerrain.ChunkSize();
+        TerrainBrush localBrush; localBrush.tool=TerrainTool::Texture;
+        localBrush.radius=2; localBrush.layer=0;
+        CHECK(foliageTerrain.Paint(chunkSize,chunkSize*.5f,localBrush,.5f,1));
+        const auto textureDirty=foliageTerrain.FoliageDirtyRegion(0,0);
+        CHECK(textureDirty.valid && !textureDirty.geometry && !textureDirty.placements);
+        CHECK(textureDirty.Contains(chunkSize,chunkSize*.5f));
+        CHECK(foliageTerrain.FoliageDirtyRegion(1,0).valid);
+        CHECK(!foliageTerrain.FoliageDirtyRegion(0,1).valid);
+        foliageTerrain.ClearFoliageDirtyRegion(0,0);
+        CHECK(!foliageTerrain.FoliageDirtyRegion(0,0).valid);
+        CHECK(!DecodeTerrain(EncodeTerrain(foliageTerrain)).FoliageDirtyRegion(1,0).valid);
+        auto checkFoliageSamples=[&]()
+        {
+            for(int cz=0;cz<foliageTerrain.chunksZ;++cz) for(int cx=0;cx<foliageTerrain.chunksX;++cx)
+            {
+                const int side=foliageTerrain.textureResolution+1;
+                std::vector<uint8_t> slots;
+                foliageTerrain.BuildSurfaceBaseSlots(cx,cz,{0,0,side,side},slots);
+                TerrainFoliageSampler sampler(foliageTerrain,cx,cz,&slots);
+                for(int j=0;j<=16;++j) for(int i=0;i<=16;++i)
+                {
+                    const float x=chunkSize*(cx+i/16.f),z=chunkSize*(cz+j/16.f);
+                    CHECK(std::abs(sampler.Height(x,z)-foliageTerrain.Height(x,z))<1e-5f);
+                    const auto h=foliageTerrain.HeightCellSize();
+                    CHECK(std::abs(sampler.Height(x+h,z)-foliageTerrain.Height(x+h,z))<1e-5f);
+                    CHECK(std::abs(sampler.Height(x-h,z)-foliageTerrain.Height(x-h,z))<1e-5f);
+                    const auto actualNormal=sampler.GroundNormal(x,z),expectedNormal=foliageTerrain.GroundNormal(x,z);
+                    for(int k=0;k<3;++k) CHECK(std::abs(actualNormal[k]-expectedNormal[k])<1e-5f);
+                    const auto actualWeights=sampler.SurfaceWeights(x,z),expectedWeights=foliageTerrain.SurfaceWeights(x,z);
+                    for(size_t k=0;k<actualWeights.size();++k) CHECK(std::abs(actualWeights[k]-expectedWeights[k])<1e-5f);
+                }
+            }
+        };
+        checkFoliageSamples();
+        // Compare all samples outside the dirty bounds to their prior values.
+        const auto beforeSculpt=foliageTerrain;
+        localBrush.tool=TerrainTool::Raise; localBrush.radius=3;
+        CHECK(foliageTerrain.Paint(chunkSize-1,chunkSize*.5f,localBrush,.5f,2));
+        CHECK(foliageTerrain.FoliageDirtyRegion(0,0).geometry);
+        CHECK(foliageTerrain.FoliageDirtyRegion(1,0).geometry);
+        for(int z=0;z<80;++z) for(int x=0;x<80;++x)
+        {
+            const float px=x*chunkSize/40,pz=z*chunkSize/40;
+            const auto dirty=foliageTerrain.FoliageDirtyRegion(int(px/chunkSize),int(pz/chunkSize));
+            if(dirty.Contains(px,pz)) continue;
+            CHECK(foliageTerrain.Height(px,pz)==beforeSculpt.Height(px,pz));
+            CHECK(foliageTerrain.GroundNormal(px,pz)==beforeSculpt.GroundNormal(px,pz));
+            CHECK(foliageTerrain.SurfaceWeights(px,pz)==beforeSculpt.SurfaceWeights(px,pz));
+        }
+        checkFoliageSamples();
+        // Placement edits need a layout rebuild, not just ground resampling.
+        foliageTerrain.plants.push_back({2,2,0,1,0,-1});
+        localBrush.tool=TerrainTool::Erase; localBrush.radius=2;
+        CHECK(foliageTerrain.Paint(2,2,localBrush,.5f,3));
+        CHECK(foliageTerrain.FoliageDirtyRegion(0,0).placements);
+        CHECK(foliageTerrain.FoliageDirtyRegion(0,0).geometry); // two pending edits coalesce
+        foliageTerrain.Touch();
+        CHECK(!foliageTerrain.FoliageDirtyRegion(0,0).valid);
         // Streaming never mutates the sparse authored data.
         auto count=t.samples.size(); t.autoStreaming=true;
         CHECK(!t.ShouldLoad(0,0,10000,10000,true));

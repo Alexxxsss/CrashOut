@@ -7,11 +7,12 @@
 #include <vector>
 
 namespace CrashOut { class Scene; }
+class EditorDocument;
 
 class GameBuildPanel
 {
 public:
-    void Draw(HWND owner, const CrashOut::Scene& scene, const std::filesystem::path& scenePath, bool unavailable);
+    void Draw(HWND owner, const CrashOut::Scene& scene, EditorDocument& document, bool unavailable);
     void Update();
     void Open() { myOpen = true; myRefreshOnOpen = true; }
     bool IsBuilding() const { return myBuilder.IsBuilding(); }

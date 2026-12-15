@@ -144,7 +144,7 @@ void ProjectSettingsPanel::DrawScene(HWND owner, Renderer& renderer, CrashOut::S
                 scene.skyboxPath=path;
                 mySkybox=std::move(candidate);
                 myLoadedSkybox=path;
-                document.Save(scene);
+                document.RecordSettings(scene);
                 mySceneStatus=document.status;
             }
             catch (const std::exception& e) { mySceneStatus=e.what(); }
@@ -166,13 +166,13 @@ void ProjectSettingsPanel::DrawScene(HWND owner, Renderer& renderer, CrashOut::S
         }
         ImGui::SameLine();
         if (ImGui::Button("Clear Skybox")) assign("");
-        if (ImGui::Checkbox("Show skybox in Scene view",&scene.previewSkybox)) document.Save(scene);
+        if (ImGui::Checkbox("Show skybox in Scene view",&scene.previewSkybox)) document.RecordSettings(scene);
         ImGui::TextWrapped("Set a camera's Background to Skybox to show it in game.");
         ImGui::SeparatorText("Ambient Lighting");
         ImGui::ColorEdit3("Ambient Color",&scene.ambientColor.x);
-        if (ImGui::IsItemDeactivatedAfterEdit()) document.Save(scene);
+        if (ImGui::IsItemDeactivatedAfterEdit()) document.RecordSettings(scene);
         ImGui::DragFloat("Ambient Intensity",&scene.ambientIntensity,0.01f,0,10,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-        if (ImGui::IsItemDeactivatedAfterEdit()) document.Save(scene);
+        if (ImGui::IsItemDeactivatedAfterEdit()) document.RecordSettings(scene);
         ImGui::EndDisabled();
         if (document.IsPrefab()) ImGui::TextDisabled("Environment belongs to the scene, not the prefab.");
         if (!mySceneStatus.empty()) ImGui::TextWrapped("%s",mySceneStatus.c_str());

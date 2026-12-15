@@ -27,7 +27,8 @@ public:
     void Init();
 	void Update(CrashOut::Scene& scene, Entity& selectedEntity, const CrashOut::ScriptRegistry& scriptRegistry, bool canEdit = true);
 	void LoadInspectorComponents(CrashOut::Scene& scene, Entity& selectedEntity);
-	bool SaveInspector(CrashOut::Scene& scene);
+	bool SaveInspector(CrashOut::Scene& scene, Entity entity, bool terrain=false);
+    void FinishPendingEdit(CrashOut::Scene& scene);
     void RequestAddComponent(Entity entity) { myAddComponentEntity = entity; }
 	bool ConsumeBuildRequest()
 	{
@@ -38,6 +39,8 @@ public:
 		return requested;
 	}
 private:
+    const CrashOut::Scene* myEditScene=nullptr;
+    Entity myEditEntity=0;
     std::filesystem::path myInspectedAsset;
     MaterialAsset myMaterialDraft;
     std::string myAssetStatus;

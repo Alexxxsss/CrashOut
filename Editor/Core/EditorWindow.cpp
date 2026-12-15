@@ -72,6 +72,11 @@ LRESULT EditorWindow::HandleMessage(
         return 0;
     }
 
+    case WM_CLOSE:
+        if (!myCloseCallback || myCloseCallback())
+            DestroyWindow(hwnd);
+        return 0;
+
     case WM_DESTROY:
         std::cout << "Window is closing..."
             << std::endl;

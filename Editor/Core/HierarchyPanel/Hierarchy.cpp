@@ -89,7 +89,7 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity& selectedEntity, Inspector
                 scene.SetParent(myPendingChild, myPendingParent, true))
             {
                 selectedEntity = myPendingChild;
-                SaveHierarchy(scene);
+                SaveHierarchy(scene,myPendingChild);
             }
             else myDocument.status = "Cannot reparent entity (invalid hierarchy or physics constraint).";
         }
@@ -99,7 +99,8 @@ void Hierarchy::Update(CrashOut::Scene& scene, Entity& selectedEntity, Inspector
     ImGui::End();
 }
 
-bool Hierarchy::SaveHierarchy(CrashOut::Scene& scene) { return myDocument.Save(scene); }
+bool Hierarchy::SaveHierarchy(CrashOut::Scene& scene,Entity entity)
+{ return entity?myDocument.RecordEntityEdit(scene,entity):myDocument.RecordStructure(scene); }
 
 void Hierarchy::AcceptReparentDrop(Entity parent)
 {
@@ -274,7 +275,7 @@ void Hierarchy::ExecuteAction(CrashOut::Scene& scene, Entity& selectedEntity, In
                 if (!scene.SetParent(entity, root, true))
                     throw std::runtime_error("Could not unparent entity.");
                 selectedEntity = entity;
-                SaveHierarchy(scene);
+                SaveHierarchy(scene,entity);
             }
             break;
         case Action::Copy:
@@ -338,7 +339,7 @@ void Hierarchy::DrawDialogs(CrashOut::Scene& scene, Entity& selectedEntity, Insp
         if ((ImGui::Button("Rename") || enter) && canEdit && myRenameBuffer[0] && name)
         {
             name->name = myRenameBuffer;
-            SaveHierarchy(scene);
+            SaveHierarchy(scene,myRenameEntity);
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndDisabled();
@@ -355,7 +356,7 @@ void Hierarchy::DrawDialogs(CrashOut::Scene& scene, Entity& selectedEntity, Insp
         ImGui::SetItemDefaultFocus();
         ImGui::SameLine();
         ImGui::BeginDisabled(!allowed);
-        if (ImGui::Button("Delete") && allowed)
+        if (ImGui::Button("Delete") && allowed && myDocument.PrepareDelete(scene,myDeleteEntity))
         {
             scene.DestroyEntity(myDeleteEntity);
             if (!registry.HasEntity(selectedEntity)) selectedEntity = 0;
