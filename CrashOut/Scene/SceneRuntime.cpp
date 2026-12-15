@@ -2,6 +2,7 @@
 #include "SceneRuntime.h"
 #include "SceneSerializer.h"
 #include "Animation/AnimationSystem.h"
+#include "Particles/ParticleSystem.h"
 
 #include <algorithm>
 
@@ -37,6 +38,7 @@ namespace CrashOut
             );
 
             UpdateAnimations(myScene->GetRegistry(),0);
+            UpdateParticles(myScene->GetRegistry(),0);
             myAudioSystem.Update(*myScene, resources);
         }
         catch (...)
@@ -123,6 +125,7 @@ namespace CrashOut
         }
 
         UpdateAnimations(registry,deltaTime);
+        UpdateParticles(registry,deltaTime);
         myAudioSystem.Update(*myScene, *myResources);
     }
 }

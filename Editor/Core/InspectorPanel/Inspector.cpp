@@ -276,6 +276,7 @@ void Inspector::DrawAddComponent(
         add.operator()<AnimatorComponent>("Animator");
         add.operator()<MaterialComponent>("Material");
         add.operator()<AudioSourceComponent>("Audio Source");
+        add.operator()<ParticleSystemComponent>("Particle System");
         add.operator()<CameraComponent>("Camera");
         add.operator()<PostProcessComponent>("Post Processing");
         const bool canAddPrimary=scene.GetParent(entity)==0 && PrimaryColliderCount(registry,entity)==0;

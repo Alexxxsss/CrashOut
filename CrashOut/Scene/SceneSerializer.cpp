@@ -12,6 +12,7 @@
 #include <system_error>
 #include "Scripting/ScriptComponent.h"
 #include "Terrain/TerrainSerialization.h"
+#include "Particles/ParticleTexturePath.h"
 #include <unordered_map>
 
 namespace CrashOut
@@ -121,6 +122,92 @@ namespace CrashOut
             uint64_t id = j.get<uint64_t>();
             Require(id > 0 && id <= (std::numeric_limits<Entity>::max)(), "Invalid entity ID");
             return static_cast<Entity>(id);
+        }
+
+        void ValidateParticles(const ParticleSettings& p)
+        {
+            Require(p.IsValid(), "Invalid particle system settings");
+            (void)ParticleTexturePath(p.texturePath);
+        }
+
+        Json EncodeParticles(const ParticleSettings& p)
+        {
+            ValidateParticles(p);
+            auto vec = [](ParticleVec3 v) { return Json::array({v.x, v.y, v.z}); };
+            auto color = [](ParticleColor c) { return Json::array({c.r, c.g, c.b, c.a}); };
+            const char* mode = p.emissionMode == ParticleEmissionMode::Burst ? "burst" :
+                p.emissionMode == ParticleEmissionMode::Pulsed ? "pulsed" : "continuous";
+            return {{"enabled", p.enabled}, {"play_on_awake", p.playOnAwake},
+                {"emission_mode", mode}, {"loop", p.loop}, {"duration", p.duration},
+                {"max_particles", p.maxParticles}, {"emission_rate", p.emissionRate},
+                {"burst_count", p.burstCount}, {"burst_size", p.burstSize},
+                {"burst_delay", p.burstDelay}, {"pulse_interval", p.pulseInterval},
+                {"pulse_loop", p.pulseLoop}, {"pulse_count", p.pulseCount},
+                {"lifetime", p.lifetime},
+                {"start_velocity", vec(p.startVelocity)}, {"velocity_spread", p.velocitySpread},
+                {"acceleration", vec(p.acceleration)}, {"start_size", p.startSize},
+                {"end_size", p.endSize}, {"start_color", color(p.startColor)},
+                {"end_color", color(p.endColor)}, {"random_rotation", p.randomRotation},
+                {"additive", p.additive}, {"texture_path", p.texturePath}};
+        }
+
+        ParticleSystemComponent DecodeParticles(const Json& j)
+        {
+            Require(j.is_object(), "Expected particle settings object");
+            ParticleSystemComponent p;
+            auto number = [&](const char* key, float& value) {
+                if (j.contains(key)) value = Number(j.at(key));
+            };
+            auto integer = [&](const char* key, int& value) {
+                if (!j.contains(key)) return;
+                const auto& n = j.at(key);
+                Require(n.is_number_integer() && n >= 0 && n <= ParticleSettings::MaxCapacity,
+                    "Invalid particle count");
+                value = n.get<int>();
+            };
+            auto vec = [&](const char* key, ParticleVec3& v) {
+                if (!j.contains(key)) return;
+                const auto x = Read3(j.at(key));
+                v = {x.x, x.y, x.z};
+            };
+            auto color = [&](const char* key, ParticleColor& c) {
+                if (!j.contains(key)) return;
+                const auto& x = j.at(key);
+                Require(x.is_array() && x.size() == 4, "Expected RGBA particle color");
+                c = {Number(x[0]), Number(x[1]), Number(x[2]), Number(x[3])};
+            };
+            p.enabled = j.value("enabled", p.enabled);
+            p.playOnAwake = j.value("play_on_awake", p.playOnAwake);
+            // Old particle components are continuous, including old rate=0
+            // start-burst effects, so no existing scene changes its behavior.
+            const auto mode = j.value("emission_mode", std::string("continuous"));
+            if (mode == "continuous") p.emissionMode = ParticleEmissionMode::Continuous;
+            else if (mode == "burst") p.emissionMode = ParticleEmissionMode::Burst;
+            else if (mode == "pulsed") p.emissionMode = ParticleEmissionMode::Pulsed;
+            else throw std::runtime_error("Invalid particle emission mode");
+            p.loop = j.value("loop", p.loop);
+            number("duration", p.duration);
+            integer("max_particles", p.maxParticles);
+            number("emission_rate", p.emissionRate);
+            integer("burst_count", p.burstCount);
+            integer("burst_size", p.burstSize);
+            number("burst_delay", p.burstDelay);
+            number("pulse_interval", p.pulseInterval);
+            p.pulseLoop = j.value("pulse_loop", p.pulseLoop);
+            integer("pulse_count", p.pulseCount);
+            number("lifetime", p.lifetime);
+            vec("start_velocity", p.startVelocity);
+            number("velocity_spread", p.velocitySpread);
+            vec("acceleration", p.acceleration);
+            number("start_size", p.startSize);
+            number("end_size", p.endSize);
+            color("start_color", p.startColor);
+            color("end_color", p.endColor);
+            p.randomRotation = j.value("random_rotation", p.randomRotation);
+            p.additive = j.value("additive", p.additive);
+            p.texturePath = j.value("texture_path", p.texturePath);
+            ValidateParticles(p);
+            return p;
         }
 
         void ValidateAudioSource(const AudioSourceComponent& a)
@@ -406,6 +493,8 @@ namespace CrashOut
                         {"intensity", Number(l->intensity)}, {"range", Number(l->range)},
                         {"inner_angle", Number(l->innerAngleDegrees)}, {"outer_angle", Number(l->outerAngleDegrees)},
                         {"enabled", l->enabled}};
+                if (auto* p = registry.GetComponent<ParticleSystemComponent>(id))
+                    c["ParticleSystem"] = EncodeParticles(*p);
                 if (auto* a = registry.GetComponent<AudioSourceComponent>(id))
                 {
                     ValidateAudioSource(*a);
@@ -643,6 +732,10 @@ namespace CrashOut
                         l.innerAngleDegrees = Number(d.at("inner_angle"));
                         l.outerAngleDegrees = Number(d.at("outer_angle"));
                         l.enabled = d.at("enabled").get<bool>();
+                    }
+                    else if (key == "ParticleSystem")
+                    {
+                        registry.AddComponent<ParticleSystemComponent>(id, DecodeParticles(d));
                     }
                     else if (key == "AudioSource")
                     {
@@ -896,6 +989,7 @@ namespace CrashOut
                 copy.operator() < MeshColliderComponent > ();
                 copy.operator() < TerrainColliderComponent > ();
                 copy.operator() < AudioSourceComponent > ();
+                copy.operator() < ParticleSystemComponent > ();
                 copy.operator() < ScriptComponent > ();
 
                 if (auto* camera =

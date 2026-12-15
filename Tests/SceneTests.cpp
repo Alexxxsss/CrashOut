@@ -1,5 +1,6 @@
 #include "TestSupport.h"
 #include "Scene/SceneSerializer.h"
+#include "Particles/ParticleSystem.h"
 #include "Renderer/Renderer.h"
 #include "Renderer/Camera.h"
 #include "Renderer/MaterialAsset.h"
@@ -190,7 +191,35 @@ int main()
         audio.pan = -0.25f;
         audio.maxDistance = 35.0f;
         audio.Play(); // Transient commands must not be serialized.
+        auto& particles = registry.AddComponent<ParticleSystemComponent>(childId);
+        particles.maxParticles = 128;
+        particles.burstCount = 5; // Legacy continuous start-burst setting.
+        particles.emissionRate = 0;
+        particles.emissionMode = CrashOut::ParticleEmissionMode::Pulsed;
+        particles.burstSize = 5;
+        particles.pulseInterval = .375f;
+        particles.pulseLoop = false;
+        particles.pulseCount = 3;
+        particles.startColor = {.2f, .4f, .8f, .7f};
+        particles.endColor = {.3f, .1f, .5f, 0};
+        particles.velocitySpread = 0;
+        particles.additive = true;
+        particles.loop = false;
+        particles.texturePath = "Assets/Textures/Particle.png"; // Loaded lazily only when drawn.
+        const CrashOut::ParticleSettings particleSettings = particles;
         CHECK(edit.SetParent(childId, id, false));
+        const auto beforePreview = CrashOut::SceneSerializer::Snapshot(edit);
+        CrashOut::UpdateParticlePreviews(registry, 0, true);
+        CHECK(particles.GetAliveCount() == 0 && !particles.IsPreviewEnabled());
+        particles.SetPreviewEnabled(true);
+        CrashOut::UpdateParticlePreviews(registry, 0, true);
+        CHECK(particles.GetAliveCount() == 5 && particles.IsPlaying());
+        CHECK(particles.runtime.particles.front().position.y == 4);
+        CHECK(CrashOut::SceneSerializer::Snapshot(edit) == beforePreview);
+        CrashOut::UpdateParticlePreviews(registry, 0, false);
+        CHECK(particles.GetAliveCount() == 0 && !particles.IsPlaying() && particles.IsPreviewEnabled());
+        CrashOut::UpdateParticlePreviews(registry, 0, true);
+        CHECK(particles.GetAliveCount() == 5);
         CHECK(edit.GetEntities().size() == 3);
         CHECK(edit.GetPrimaryCamera() == cameraId);
         Camera camera;
@@ -239,6 +268,12 @@ int main()
         CHECK(clonedAudio->volume == audio.volume && clonedAudio->pitch == audio.pitch);
         CHECK(clonedAudio->pan == audio.pan && clonedAudio->maxDistance == audio.maxDistance);
         CHECK(!clonedAudio->IsPlaying() && !clonedAudio->IsPaused());
+        auto* clonedParticles = rr.GetComponent<ParticleSystemComponent>(childId);
+        CHECK(clonedParticles && static_cast<const CrashOut::ParticleSettings&>(*clonedParticles) == particleSettings);
+        CHECK(clonedParticles->GetAliveCount() == 0 && !clonedParticles->IsPlaying() &&
+            !clonedParticles->IsPreviewEnabled());
+        CrashOut::UpdateParticles(rr, 0);
+        CHECK(clonedParticles->GetAliveCount() == 5 && clonedParticles->IsPlaying());
         CHECK(b3Body_GetShapeCount(body) == 2);
         CHECK(!registry.GetComponent<BoxColliderComponent>(id)->isInitialized);
         for (int i = 0; i < 30; ++i)
@@ -275,6 +310,9 @@ int main()
         CHECK(restored && restored->isSensor);
         CHECK(restored->halfExtents.y == 2.0f && restored->localOffset.x == 2.0f);
         CHECK(loaded->GetRegistry().GetComponent<AudioSourceComponent>(childId)->assetPath == audio.assetPath);
+        auto* loadedParticles = loaded->GetRegistry().GetComponent<ParticleSystemComponent>(childId);
+        CHECK(loadedParticles && static_cast<const CrashOut::ParticleSettings&>(*loadedParticles) == particleSettings);
+        CHECK(loadedParticles->GetAliveCount() == 0 && !loadedParticles->IsPreviewEnabled());
         CHECK(loaded->CreateEntity("New") == 45);
         const auto prefabPath = std::filesystem::current_path() / "CrashOutChildColliderPrefab.json";
         CrashOut::SceneSerializer::SavePrefab(edit, childId, prefabPath);
@@ -282,6 +320,9 @@ int main()
         CHECK(loaded->GetParent(instance) == id);
         CHECK(loaded->GetRegistry().GetComponent<StandaloneBoxColliderComponent>(instance)->isSensor);
         CHECK(loaded->GetRegistry().GetComponent<AudioSourceComponent>(instance)->loop);
+        auto* prefabParticles = loaded->GetRegistry().GetComponent<ParticleSystemComponent>(instance);
+        CHECK(prefabParticles && static_cast<const CrashOut::ParticleSettings&>(*prefabParticles) == particleSettings);
+        CHECK(prefabParticles->GetAliveCount() == 0 && !prefabParticles->IsPreviewEnabled());
         // A clipboard is a snapshot, not an entity reference. It survives deletion,
         // remaps child IDs and never duplicates live physics handles or primary camera status.
         const auto snapshot = CrashOut::SceneSerializer::CopySubtree(edit, id);
@@ -302,6 +343,9 @@ int main()
         CHECK(pastedChildren.size() == 1 && pastedChildren.front() != childId);
         CHECK(lr.GetComponent<StandaloneBoxColliderComponent>(pastedChildren.front())->isSensor);
         CHECK(lr.GetComponent<AudioSourceComponent>(pastedChildren.front())->maxDistance == 35.0f);
+        auto* pastedParticles = lr.GetComponent<ParticleSystemComponent>(pastedChildren.front());
+        CHECK(pastedParticles && static_cast<const CrashOut::ParticleSettings&>(*pastedParticles) == particleSettings);
+        CHECK(pastedParticles->GetAliveCount() == 0 && !pastedParticles->IsPreviewEnabled());
         const auto count = loaded->GetEntities().size();
         bool rejected = false;
         try { CrashOut::SceneSerializer::PasteSubtree(*loaded, snapshot, resources, cameraId); }
@@ -354,6 +398,13 @@ int main()
         for (auto& entity : legacy.at("entities"))
         {
             auto& components = entity.at("components");
+            if (components.contains("ParticleSystem"))
+            {
+                auto& emitter = components["ParticleSystem"];
+                for (const char* key : {"emission_mode", "burst_size", "burst_delay",
+                        "pulse_interval", "pulse_loop", "pulse_count"})
+                    emitter.erase(key);
+            }
             if (components.contains("Camera"))
             {
                 components["Camera"].erase("background_mode");
@@ -368,6 +419,12 @@ int main()
         CHECK(legacyScene->GetRegistry().GetComponent<CameraComponent>(cameraId)->backgroundMode == CameraBackground::Color);
         CHECK(!legacyScene->GetRegistry().GetComponent<CameraComponent>(cameraId)->postFx);
         CHECK(!legacyScene->GetRegistry().HasComponent<PostProcessComponent>(cameraId));
+        auto* legacyParticles = legacyScene->GetRegistry().GetComponent<ParticleSystemComponent>(childId);
+        CHECK(legacyParticles && legacyParticles->emissionMode == CrashOut::ParticleEmissionMode::Continuous);
+        CHECK(legacyParticles->burstCount == 5 && legacyParticles->emissionRate == 0 && !legacyParticles->loop);
+        CHECK(!legacyParticles->IsPreviewEnabled());
+        CrashOut::UpdateParticles(legacyScene->GetRegistry(), 0);
+        CHECK(legacyParticles->GetAliveCount() == 5);
         std::filesystem::remove(legacyPath);
 
         // Settings persist independently of scenes, and absent settings use defaults.

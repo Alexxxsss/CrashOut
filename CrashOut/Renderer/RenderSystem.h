@@ -2,6 +2,7 @@
 
 #include <d3d11.h>
 #include "Terrain/TerrainSystem.h"
+#include "ParticleRenderer.h"
 #include <wrl/client.h>
 class Registry;
 class ResourceManager;
@@ -28,6 +29,7 @@ public:
     );
 private:
     CrashOut::TerrainSystem myTerrainSystem;
+    CrashOut::ParticleRenderer myParticleRenderer;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> myCutoutRaster, myCutoutRasterSource;
     Microsoft::WRL::ComPtr<ID3D11BlendState> myTransparentBlend;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> myTransparentDepth;

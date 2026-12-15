@@ -55,7 +55,7 @@ static std::optional<std::string> OpenFileDialog(AssetKind kind, const std::stri
         : kind == AssetKind::AnimationGraph ? L"Animation Graphs\0*.animgraph\0"
 		: kind == AssetKind::Material ? L"Materials\0*.material\0"
         : kind == AssetKind::Audio ? L"WAV Audio\0*.wav\0"
-		: L"Textures\0*.png;*.jpg;*.jpeg;*.bmp\0";
+		: L"Textures\0*.png;*.jpg;*.jpeg;*.bmp;*.dds;*.tif;*.tiff;*.gif\0";
 
 	dialog.nFilterIndex = 1;
 
@@ -347,6 +347,146 @@ static void DrawAudioSource(Entity entity, CrashOut::Scene& scene, Inspector& in
     if (finished) inspector.SaveInspector(scene,entity);
 }
 
+static void DrawParticleSystem(Entity entity, CrashOut::Scene& scene, Inspector& inspector)
+{
+    auto* p = scene.GetRegistry().GetComponent<ParticleSystemComponent>(entity);
+    if (!p) return;
+    using Mode = CrashOut::ParticleEmissionMode;
+    int mode = static_cast<int>(p->emissionMode);
+    bool restart = ImGui::Combo("Emission Mode", &mode, "Continuous\0Burst\0Pulsed\0");
+    if (restart) p->emissionMode = static_cast<Mode>(mode);
+    bool finished = restart;
+
+    // Editor-only preview is opt-in. This checkbox is not a scene property,
+    // so toggling it does not create an undo command or make the scene dirty.
+    bool preview = p->IsPreviewEnabled();
+    if (ImGui::Checkbox("Live Preview", &preview)) p->SetPreviewEnabled(preview);
+    ImGui::BeginDisabled(!preview || !p->enabled);
+    if (ImGui::Button("Restart Preview")) p->Play();
+    ImGui::EndDisabled();
+    if (preview)
+    {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu live", p->GetAliveCount());
+    }
+    finished |= ImGui::Checkbox("Enabled", &p->enabled);
+    finished |= ImGui::Checkbox("Play On Awake", &p->playOnAwake);
+
+    auto drag = [&](const char* label, float& v, float speed, float lo, float hi) {
+        const bool changed = ImGui::DragFloat(label, &v, speed, lo, hi, "%.2f",
+            ImGuiSliderFlags_AlwaysClamp);
+        const bool editFinished = ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive());
+        finished |= editFinished;
+        return editFinished;
+    };
+    auto dragInt = [&](const char* label, int& v, int lo, int hi) {
+        const bool changed = ImGui::DragInt(label, &v, 1, lo, hi, "%d",
+            ImGuiSliderFlags_AlwaysClamp);
+        const bool editFinished = ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive());
+        finished |= editFinished;
+        return editFinished;
+    };
+    auto vec = [&](const char* label, CrashOut::ParticleVec3& v) {
+        float values[] = {v.x, v.y, v.z};
+        const bool changed = ImGui::DragFloat3(label, values, .1f, -10000, 10000,
+            "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        if (changed) v = {values[0], values[1], values[2]};
+        const bool editFinished = ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive());
+        finished |= editFinished;
+        return editFinished;
+    };
+    auto color = [&](const char* label, CrashOut::ParticleColor& c) {
+        float rgba[] = {c.r, c.g, c.b, c.a};
+        const bool changed = ImGui::ColorEdit4(label, rgba);
+        if (changed) c = {rgba[0], rgba[1], rgba[2], rgba[3]};
+        const bool editFinished = ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive());
+        finished |= editFinished;
+        return editFinished;
+    };
+
+    ImGui::SeparatorText("Emission");
+    dragInt("Max Particles", p->maxParticles, 1, CrashOut::ParticleSettings::MaxCapacity);
+
+    // Keep each mode's parameters even when hidden, so switching modes
+    // doesn't destroy the previous authored settings.
+    switch (p->emissionMode)
+    {
+    case Mode::Continuous:
+    {
+        const bool changed = ImGui::Checkbox("Loop", &p->loop);
+        restart |= changed;
+        finished |= changed;
+        if (!p->loop) restart |= drag("Duration (s)", p->duration, .05f, .01f, 3600);
+        drag("Rate (per second)", p->emissionRate, 1.0f, 0, 100000);
+        restart |= dragInt("Start Burst", p->burstCount, 0, CrashOut::ParticleSettings::MaxCapacity);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Optional extra particles emitted when Continuous mode starts.");
+        break;
+    }
+    case Mode::Burst:
+        restart |= dragInt("Particles per Burst", p->burstSize, 1, CrashOut::ParticleSettings::MaxCapacity);
+        restart |= drag("Start Delay (s)", p->burstDelay, .05f, 0, 3600);
+        break;
+    case Mode::Pulsed:
+    {
+        restart |= dragInt("Particles per Burst", p->burstSize, 1, CrashOut::ParticleSettings::MaxCapacity);
+        restart |= drag("Start Delay (s)", p->burstDelay, .05f, 0, 3600);
+        restart |= drag("Burst Interval (s)", p->pulseInterval, .05f, .01f, 3600);
+        const bool changed = ImGui::Checkbox("Repeat Forever", &p->pulseLoop);
+        restart |= changed;
+        finished |= changed;
+        if (!p->pulseLoop)
+            restart |= dragInt("Number of Bursts", p->pulseCount, 1, CrashOut::ParticleSettings::MaxCapacity);
+        break;
+    }
+    }
+    restart |= drag("Lifetime (s)", p->lifetime, .05f, .01f, 3600);
+
+    ImGui::SeparatorText("Motion");
+    restart |= vec("Start Velocity (Local)", p->startVelocity);
+    restart |= drag("Velocity Spread", p->velocitySpread, .05f, 0, 10000);
+    vec("Acceleration (World)", p->acceleration);
+
+    ImGui::SeparatorText("Appearance");
+    drag("Start Size", p->startSize, .01f, 0, 10000);
+    drag("End Size", p->endSize, .01f, 0, 10000);
+    color("Start Color", p->startColor);
+    color("End Color", p->endColor);
+    const bool rotationChanged = ImGui::Checkbox("Random Rotation", &p->randomRotation);
+    restart |= rotationChanged;
+    finished |= rotationChanged;
+    int blend = p->additive ? 1 : 0;
+    if (ImGui::Combo("Blend", &blend, "Alpha\0Additive\0"))
+    {
+        p->additive = blend == 1;
+        finished = true;
+    }
+
+    ImGui::TextUnformatted("Texture");
+    std::optional<std::string> path;
+    const auto label = (p->texturePath.empty() ? std::string("Default soft particle / select texture...") :
+        p->texturePath) + "###ParticleTexture";
+    try
+    {
+        if (ImGui::Button(label.c_str(), ImVec2(-1, 0)))
+            path = OpenFileDialog(AssetKind::Texture, p->texturePath);
+        if (auto dropped = AcceptAsset({L".png", L".jpg", L".jpeg", L".bmp", L".dds", L".tif", L".tiff", L".gif"}))
+            path = dropped;
+        if (!p->texturePath.empty() && ImGui::SmallButton("Clear Texture"))
+            path = std::string{};
+        if (path && *path != p->texturePath)
+        {
+            p->texturePath = *path;
+            finished = true;
+        }
+    }
+    catch (const std::exception& e) { ImGui::TextWrapped("Texture error: %s", e.what()); }
+
+    // Birth-time settings take effect for fresh particles. Restart once
+    // when an edit completes, not on every frame of a slider drag.
+    if (restart && preview && p->enabled) p->Play();
+    if (finished) inspector.SaveInspector(scene, entity);
+}
+
 static void DrawAnimator(Entity entity,CrashOut::Scene& scene,Inspector& inspector)
 {
     auto* a=scene.GetRegistry().GetComponent<AnimatorComponent>(entity);
@@ -558,6 +698,7 @@ static const std::unordered_map<std::type_index, DrawFunction> componentDrawers 
 	{ typeid(TransformComponent), DrawTransform },
 
 	{ typeid(AudioSourceComponent), DrawAudioSource },
+    { typeid(ParticleSystemComponent), DrawParticleSystem },
 
 	{ typeid(CameraComponent), DrawAutoComponent<CameraComponent> },
     { typeid(PostProcessComponent), DrawPostProcess },
@@ -594,6 +735,7 @@ Component::Component(std::type_index type) : myComponentType(type), myComponentN
     else if (type == typeid(AnimatorComponent)) myComponentName = "Animator";
     else if (type == typeid(MaterialComponent)) myComponentName = "Material";
     else if (type == typeid(AudioSourceComponent)) myComponentName = "Audio Source";
+    else if (type == typeid(ParticleSystemComponent)) myComponentName = "Particle System";
     else if (type == typeid(CameraComponent)) myComponentName = "Camera";
     else if (type == typeid(PostProcessComponent)) myComponentName = "Post Processing";
     else if (type == typeid(BoxColliderComponent)) myComponentName = "Box Collider (Physics)";

@@ -42,6 +42,7 @@ namespace EditorHistory
         { return std::tuple(V3(a.direction),V3(a.color),a.intensity,a.range,a.innerAngleDegrees,a.outerAngleDegrees,a.enabled); }
         auto Fields(const AudioSourceComponent& a)
         { return std::tie(a.assetPath,a.playOnAwake,a.loop,a.spatial3D,a.volume,a.pitch,a.pan,a.maxDistance); }
+        const ParticleSettings& Fields(const ParticleSystemComponent& a) { return a; }
         template<class T> bool Same(const T& a,const T& b) { return Fields(a)==Fields(b); }
         bool Same(const MaterialComponent& a,const MaterialComponent& b)
         {
@@ -106,6 +107,12 @@ namespace EditorHistory
                 {
                     registry.RemoveComponent<T>(id); // release any existing physics handles
                     registry.AddComponent<T>(id,AuthoringCopy(*target));
+                }
+                else if constexpr(std::is_same_v<T,ParticleSystemComponent>)
+                {
+                    const bool preview = old->IsPreviewEnabled();
+                    *old=AuthoringCopy(*target);
+                    old->SetPreviewEnabled(preview);
                 }
                 else *old=AuthoringCopy(*target);
             }

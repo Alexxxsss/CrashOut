@@ -119,3 +119,16 @@ add_executable(CrashOutFoliageVisibilityTests FoliageVisibilityTests.cpp)
 target_include_directories(CrashOutFoliageVisibilityTests PRIVATE "${PROJECT_SOURCE_DIR}/CrashOut")
 add_test(NAME Renderer.FoliageVisibility COMMAND CrashOutFoliageVisibilityTests)
 set_tests_properties(Renderer.FoliageVisibility PROPERTIES TIMEOUT 30)
+
+# CPU-only particle simulation and D3D11 shader compilation.
+add_executable(CrashOutParticleTests ParticleTests.cpp
+    "${PROJECT_SOURCE_DIR}/CrashOut/Particles/ParticleSimulation.cpp")
+target_include_directories(CrashOutParticleTests PRIVATE "${PROJECT_SOURCE_DIR}/CrashOut")
+add_test(NAME Particles.Simulation COMMAND CrashOutParticleTests)
+set_tests_properties(Particles.Simulation PROPERTIES TIMEOUT 30)
+
+add_executable(CrashOutParticleShaderTests ParticleShaderTests.cpp)
+target_compile_definitions(CrashOutParticleShaderTests PRIVATE CRASHOUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(CrashOutParticleShaderTests PRIVATE d3dcompiler)
+add_test(NAME Renderer.ParticleShaders COMMAND CrashOutParticleShaderTests)
+set_tests_properties(Renderer.ParticleShaders PROPERTIES TIMEOUT 30)

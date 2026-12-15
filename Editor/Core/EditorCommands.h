@@ -19,7 +19,8 @@ namespace EditorHistory
         std::optional<SphereColliderComponent>, std::optional<MeshColliderComponent>,
         std::optional<TerrainColliderComponent>, std::optional<DirectionalLightComponent>,
         std::optional<PointLightComponent>, std::optional<SpotLightComponent>,
-        std::optional<AudioSourceComponent>, std::optional<CrashOut::ScriptComponent>>;
+        std::optional<AudioSourceComponent>, std::optional<ParticleSystemComponent>,
+        std::optional<CrashOut::ScriptComponent>>;
 
     struct EntityState
     {

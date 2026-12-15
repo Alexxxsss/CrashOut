@@ -1,5 +1,5 @@
 {
-  "albedo": "Assets/Models/pine-tree/textures/Tree_Diffuse_RGBA.png",
+  "albedo": "Assets/Models/pine-tree/textures/Tree_Diffuse_Fixed.png",
   "alpha_cutoff": 0.44999998807907104,
   "color": [
     1.0,

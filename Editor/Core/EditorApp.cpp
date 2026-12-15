@@ -11,6 +11,7 @@
 #include "HierarchyPanel/Hierarchy.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
+#include "Particles/ParticleSystem.h"
 #include "Resources/ResourceManager.h"
 #include "Core/AssetPath.h"
 #include "Renderer/SceneRenderTarget.h"
@@ -208,6 +209,9 @@ void EditorApp::StartPlay()
     try
     {
         sceneView.Finish(*scene, document);
+        // Discard edit-scene particles, but retain per-emitter preview checkboxes
+        // so preview resumes on return to Edit mode.
+        CrashOut::UpdateParticlePreviews(scene->GetRegistry(), 0, false);
         runtime.Start(*scene, resources, scriptModule.GetRegistry(), inputHandler);
     }
     catch (const std::exception& e)
@@ -890,6 +894,12 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
                 imageMin, imageMax, ImGui::IsItemHovered());
         else
             sceneView.Finish(*scene, document);
+
+        // Advance the edit-scene preview once per visible viewport frame,
+        // after inspector/gizmo edits and never alongside a runtime tick.
+        if (!runtime.IsPlaying())
+            CrashOut::UpdateParticlePreviews(activeScene.GetRegistry(),
+                ImGui::GetIO().DeltaTime, true);
 
         {
             Scope timing(Stage::Scene);

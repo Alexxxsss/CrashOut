@@ -165,8 +165,9 @@ void RenderSystem::Render(
         context->OMSetDepthStencilState(myTransparentDepth.Get(),0);
         for (const auto& item:transparent) draw(item);
     }
+    const bool drewParticles = myParticleRenderer.Render(aRegistry, aCamera, context, resources);
     context->RSSetState(oldRaster.Get());
     context->OMSetBlendState(oldBlend.Get(),factors,mask);
     context->OMSetDepthStencilState(oldDepth.Get(),reference);
-    if (boundShader != &aShader) aShader.Use();
+    if (drewParticles || boundShader != &aShader) aShader.Use();
 }

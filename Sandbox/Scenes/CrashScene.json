@@ -196780,6 +196780,30 @@
             {
               "asset_path": "Assets/Textures/Mumin.material",
               "part": 4
+            },
+            {
+              "asset_path": "Assets/Textures/Wood.material",
+              "part": 14
+            },
+            {
+              "asset_path": "Assets/Textures/Wood.material",
+              "part": 15
+            },
+            {
+              "asset_path": "Assets/Textures/Wood.material",
+              "part": 16
+            },
+            {
+              "asset_path": "Assets/Textures/Wood.material",
+              "part": 17
+            },
+            {
+              "asset_path": "Assets/Textures/Wood.material",
+              "part": 18
+            },
+            {
+              "asset_path": "Assets/Textures/Wood.material",
+              "part": 19
             }
           ],
           "texture_path": ""
@@ -196814,6 +196838,75 @@
       },
       "entity_id": 29,
       "name": "Hus",
+      "parent_id": 0
+    },
+    {
+      "components": {
+        "ParticleSystem": {
+          "acceleration": [
+            0.0,
+            -0.5,
+            0.0
+          ],
+          "additive": false,
+          "burst_count": 0,
+          "burst_delay": 0.0,
+          "burst_size": 32,
+          "duration": 1.0,
+          "emission_mode": "continuous",
+          "emission_rate": 40.0,
+          "enabled": true,
+          "end_color": [
+            1.0,
+            1.0,
+            1.0,
+            0.0
+          ],
+          "end_size": 1.399999976158142,
+          "lifetime": 2.0,
+          "loop": true,
+          "max_particles": 1024,
+          "play_on_awake": true,
+          "pulse_count": 4,
+          "pulse_interval": 0.5,
+          "pulse_loop": true,
+          "random_rotation": true,
+          "start_color": [
+            0.563725471496582,
+            0.563725471496582,
+            0.563725471496582,
+            1.0
+          ],
+          "start_size": 0.699999988079071,
+          "start_velocity": [
+            0.0,
+            2.0,
+            0.0
+          ],
+          "texture_path": "",
+          "velocity_spread": 1.0
+        },
+        "Transform": {
+          "position": [
+            25.908552169799805,
+            23.04553985595703,
+            31.952045440673828
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "entity_id": 30,
+      "name": "Smoke",
       "parent_id": 0
     }
   ],
