@@ -29,7 +29,8 @@ public:
     MaterialAsset settings;
     std::array<std::shared_ptr<Texture>, 6> textures;
     std::shared_ptr<Shader> customShader;
-    bool IsTransparent() const { return settings.transparent; }
+    bool IsAlphaCutout() const { return settings.alphaCutoff > 0.0f; }
+    bool IsTransparent() const { return settings.transparent && !IsAlphaCutout(); }
     ID3D11DeviceContext* GetContext() const;
 
 

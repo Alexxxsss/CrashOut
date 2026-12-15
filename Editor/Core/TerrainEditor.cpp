@@ -263,6 +263,8 @@ namespace
         }
         else
         {
+            ImGui::SliderFloat("Alpha cutoff",&type.alphaCutoff,0.f,1.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("0 = disabled. Try 0.45 for a diffuse texture with alpha. Cuts out shadows and renders both sides. The diffuse texture must be assigned.");
             ImGui::Checkbox("Cast shadows",&type.castShadows);
             if(type.kind==0) ImGui::Checkbox("Align to ground slope",&type.alignToGround);
         }

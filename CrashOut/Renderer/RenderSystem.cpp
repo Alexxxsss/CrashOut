@@ -52,6 +52,20 @@ void RenderSystem::Render(
     aShadowSystem.BindForLighting();          // PS b2/t1/s1: sun shadows.
 
     auto* context = aDefaultMaterial.GetContext();
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState> oldRaster;
+    context->RSGetState(oldRaster.GetAddressOf());
+    if (!myCutoutRaster || myCutoutRasterSource.Get()!=oldRaster.Get())
+    {
+        D3D11_RASTERIZER_DESC desc{};
+        desc.FillMode=D3D11_FILL_SOLID;
+        desc.DepthClipEnable=TRUE;
+        if(oldRaster) oldRaster->GetDesc(&desc);
+        desc.CullMode=D3D11_CULL_NONE;
+        Microsoft::WRL::ComPtr<ID3D11Device> device;
+        context->GetDevice(device.GetAddressOf());
+        DX::Check(device->CreateRasterizerState(&desc,myCutoutRaster.ReleaseAndGetAddressOf()));
+        myCutoutRasterSource=oldRaster;
+    }
     struct DrawItem { Entity entity; MeshComponent* mesh; Material* material; size_t part; XMFLOAT4X4 world; float z; };
     std::vector<DrawItem> opaque, transparent;
     std::size_t culled = 0, skipped = 0;
@@ -109,6 +123,7 @@ void RenderSystem::Render(
         if (boundMaterial != item.material)
         {
             item.material->Use(eye);
+            context->RSSetState(item.material->IsAlphaCutout()?myCutoutRaster.Get():oldRaster.Get());
             boundMaterial = item.material;
         }
         item.mesh->model->RenderPart(item.part,CrashOut::GetAnimationPose(aRegistry,item.entity,*item.mesh));
@@ -122,7 +137,7 @@ void RenderSystem::Render(
     context->OMSetBlendState(nullptr,nullptr,0xffffffff);
     {
         CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Opaque);
-        CrashOut::TerrainSystem::Draw(terrain,aShader,viewProjection,eye);
+        CrashOut::TerrainSystem::Draw(terrain,aShader,viewProjection,eye,oldRaster.Get(),myCutoutRaster.Get());
         for (const auto& item:opaque) draw(item);
     }
     if (!transparent.empty())
@@ -150,6 +165,7 @@ void RenderSystem::Render(
         context->OMSetDepthStencilState(myTransparentDepth.Get(),0);
         for (const auto& item:transparent) draw(item);
     }
+    context->RSSetState(oldRaster.Get());
     context->OMSetBlendState(oldBlend.Get(),factors,mask);
     context->OMSetDepthStencilState(oldDepth.Get(),reference);
     if (boundShader != &aShader) aShader.Use();

@@ -22,7 +22,7 @@ void MaterialAsset::Validate() const
     }
     auto unit = [](float v) { return std::isfinite(v) && v >= 0 && v <= 1; };
     if (!unit(color.x) || !unit(color.y) || !unit(color.z) || !unit(color.w) ||
-        !unit(roughness) || !unit(metallic) || !std::isfinite(normalStrength) || normalStrength < 0 || normalStrength > 4)
+        !unit(roughness) || !unit(metallic) || !unit(alphaCutoff) || !std::isfinite(normalStrength) || normalStrength < 0 || normalStrength > 4)
         throw std::runtime_error("Invalid material parameters.");
     for(float v:{tileSize.x,tileSize.y})
         if(!std::isfinite(v)||v<.001f||v>1024.f) throw std::runtime_error("Invalid material tile size.");
@@ -46,6 +46,7 @@ MaterialAsset MaterialAsset::Load(const fs::path& path)
     a.emissionIntensity=j.value("emission_intensity",a.emissionIntensity);
     a.normalStrength=j.value("normal_strength",a.normalStrength);
     a.roughness=j.value("roughness",a.roughness); a.metallic=j.value("metallic",a.metallic);
+    a.alphaCutoff=j.value("alpha_cutoff",a.alphaCutoff);
     a.transparent=j.value("transparent",false); a.unlit=j.value("unlit",false);
     auto vec = [&](const char* key, auto& v) {
         const size_t n=v.size();
@@ -70,7 +71,7 @@ void MaterialAsset::Save(const fs::path& path) const
     Json j={{"version",1},{"albedo",albedo},{"normal",normal},{"roughness_map",roughnessMap},
         {"metallic_map",metallicMap},{"occlusion",occlusion},{"emissive_map",emissiveMap},
         {"vertex_shader",vertexShader},{"pixel_shader",pixelShader},{"normal_strength",normalStrength},
-        {"roughness",roughness},{"metallic",metallic},{"transparent",transparent},{"unlit",unlit},
+        {"roughness",roughness},{"metallic",metallic},{"alpha_cutoff",alphaCutoff},{"transparent",transparent},{"unlit",unlit},
         {"color",{color.x,color.y,color.z,color.w}},{"emission",{emission.x,emission.y,emission.z}},{"emission_intensity",emissionIntensity},
         {"tile_size",{tileSize.x,tileSize.y}},
         {"custom_parameters",{customParameters.x,customParameters.y,customParameters.z,customParameters.w}}};

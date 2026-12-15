@@ -43,11 +43,12 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> myDepthView;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> myShaderResource;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> myDepthVS;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> myCutoutPS;
     Microsoft::WRL::ComPtr<ID3D11InputLayout> myInputLayout;
     Microsoft::WRL::ComPtr<ID3D11Buffer> myDepthObjectBuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> myShadowPixelBuffer;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> myComparisonSampler;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState> myShadowRasterizer;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState> myShadowRasterizer, myCutoutShadowRasterizer;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> myShadowDepthState;
 
     D3D11_VIEWPORT myViewport = {};

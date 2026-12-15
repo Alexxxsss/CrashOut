@@ -336,6 +336,8 @@ namespace CrashOut
                     material->customShader=resources.LoadShader(AssetPath(L"Shaders/TerrainFoliageInstancedVS.hlsl"),
                         AssetPath(L"Shaders/Pixel.hlsl"));
                     if(!type.diffuse.empty()) material->SetTexture(texture(type.diffuse));
+                    // A mesh with no diffuse override has no alpha texture on this path.
+                    material->settings.alphaCutoff=type.diffuse.empty()?0.f:type.alphaCutoff;
                     out.model=resources.LoadModel(resources.ResolveAssetPath(std::filesystem::u8path(type.asset)).string());
                 }
                 if(!out.model) throw std::runtime_error("Missing foliage model");
@@ -739,8 +741,10 @@ namespace CrashOut
         return draws;
     }
 
-    void TerrainSystem::Draw(const std::vector<TerrainDraw>& draws,Shader& standard,FXMMATRIX vp,const XMFLOAT3& eye)
+    void TerrainSystem::Draw(const std::vector<TerrainDraw>& draws,Shader& standard,FXMMATRIX vp,const XMFLOAT3& eye,
+        ID3D11RasterizerState* normalRaster,ID3D11RasterizerState* cutoutRaster)
     {
+        auto* currentRaster=normalRaster;
         for(auto& d:draws)
         {
             if(!d.mainPass) continue;
@@ -749,6 +753,12 @@ namespace CrashOut
             shader.Use(); shader.UpdateObjectBuffer(world,world*vp);
             d.material->Use(eye);
             auto* srv=d.splat.Get(); auto* context=d.material->GetContext();
+            auto* nextRaster=d.material->IsAlphaCutout()?cutoutRaster:normalRaster;
+            if(nextRaster!=currentRaster)
+            {
+                context->RSSetState(nextRaster);
+                currentRaster=nextRaster;
+            }
             context->PSSetShaderResources(7,1,&srv);
             if(d.groundViews)
             {

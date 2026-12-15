@@ -126,6 +126,9 @@ void ShadowSystem::Init(Renderer& renderer, UINT resolution)
     DX::Check(device->CreateRasterizerState(
         &raster, myShadowRasterizer.ReleaseAndGetAddressOf()),
         "Create depth-bias rasterizer");
+    raster.CullMode = D3D11_CULL_NONE;
+    DX::Check(device->CreateRasterizerState(&raster,myCutoutShadowRasterizer.ReleaseAndGetAddressOf()),
+        "Create two-sided shadow rasterizer");
 
     D3D11_DEPTH_STENCIL_DESC depth = {};
     depth.DepthEnable = TRUE;
@@ -178,18 +181,28 @@ void ShadowSystem::Init(Renderer& renderer, UINT resolution)
         nullptr, myDepthVS.ReleaseAndGetAddressOf()),
         "Create shadow depth vertex shader");
 
-    // Model's vertex structure still has position at byte offset 0.
-    D3D11_INPUT_ELEMENT_DESC positionLayout = {};
-    positionLayout.SemanticName = "POSITION";
-    positionLayout.Format = DXGI_FORMAT_R32G32B32_FLOAT;
-    positionLayout.InputSlot = 0;
-    positionLayout.AlignedByteOffset = 0;
-    positionLayout.InputSlotClass = D3D11_INPUT_PER_VERTEX_DATA;
-    DX::Check(device->CreateInputLayout(
-        &positionLayout, 1,
-        compiled->GetBufferPointer(), compiled->GetBufferSize(),
-        myInputLayout.ReleaseAndGetAddressOf()),
+    // Match Model's position (byte 0) and UV (byte 12) layout.
+    D3D11_INPUT_ELEMENT_DESC layout[] = {
+        {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
+        {"TEXTURE",0,DXGI_FORMAT_R32G32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0}
+    };
+    DX::Check(device->CreateInputLayout(layout,2,
+        compiled->GetBufferPointer(),compiled->GetBufferSize(),myInputLayout.ReleaseAndGetAddressOf()),
         "Create shadow vertex layout");
+
+    compiled.Reset(); errors.Reset();
+    const auto cutoutPath=CrashOut::AssetPath(L"Shaders/ShadowCutout.hlsl");
+    hr=D3DCompileFromFile(cutoutPath.c_str(),nullptr,D3D_COMPILE_STANDARD_FILE_INCLUDE,
+        "main","ps_5_0",flags,0,compiled.GetAddressOf(),errors.GetAddressOf());
+    if(FAILED(hr))
+    {
+        const std::string detail=errors
+            ? std::string(static_cast<const char*>(errors->GetBufferPointer()),errors->GetBufferSize())
+            : "No compiler output";
+        throw std::runtime_error("Failed to compile Shaders/ShadowCutout.hlsl: "+detail);
+    }
+    DX::Check(device->CreatePixelShader(compiled->GetBufferPointer(),compiled->GetBufferSize(),
+        nullptr,myCutoutPS.ReleaseAndGetAddressOf()),"Create masked shadow pixel shader");
 }
 
 void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::TerrainDraw>& terrain,const Camera* camera)
@@ -333,7 +346,7 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
         context->OMGetDepthStencilState(
             previousDepthState.GetAddressOf(), &previousStencilRef);
 
-        // Depth-only pass: no color RTV, and no pixel shader is necessary.
+        // Depth-only pass: no color RTV; only cutout casters need a pixel shader.
         context->OMSetRenderTargets(0, nullptr, myDepthView.Get());
         context->ClearDepthStencilView(
             myDepthView.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
@@ -345,6 +358,23 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
         context->VSSetConstantBuffers(
             0, 1, myDepthObjectBuffer.GetAddressOf());
         context->PSSetShader(nullptr, nullptr, 0);
+
+        bool cutoutBound=false;
+        Material* boundCutoutMaterial=nullptr;
+        auto bindShadowMaterial = [&](Material* material,bool forcePixel=false)
+        {
+            const bool cutout=material && material->IsAlphaCutout();
+            if(cutout!=cutoutBound)
+                context->RSSetState(cutout?myCutoutShadowRasterizer.Get():myShadowRasterizer.Get());
+            if(cutout!=cutoutBound || forcePixel)
+                context->PSSetShader(cutout?myCutoutPS.Get():nullptr,nullptr,0);
+            if(cutout && material!=boundCutoutMaterial)
+            {
+                material->Use();
+                boundCutoutMaterial=material;
+            }
+            cutoutBound=cutout;
+        };
 
         if(meshPool) for (const auto& [entity, mesh] : meshPool->data)
         {
@@ -365,8 +395,10 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
             const auto* pose=CrashOut::GetAnimationPose(registry,entity,mesh);
             for(size_t part=0;part<mesh.model->GetParts().size();++part)
             {
-                const auto* resolved=mesh.model->ResolveMaterial(part,material);
-                if(!resolved || !resolved->IsTransparent()) mesh.model->RenderPart(part,pose);
+                auto* resolved=mesh.model->ResolveMaterial(part,material);
+                if(resolved && resolved->IsTransparent()) continue;
+                bindShadowMaterial(resolved);
+                mesh.model->RenderPart(part,pose);
             }
         }
 
@@ -382,7 +414,7 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
                 const auto world=XMLoadFloat4x4(&item.world);
                 shader.Use();
                 shader.UpdateObjectBuffer(world,world*myLightViewProjection);
-                context->PSSetShader(nullptr,nullptr,0);
+                bindShadowMaterial(item.material.get(),true);
                 context->VSSetShaderResources(8,1,item.instances.GetAddressOf());
                 context->VSSetConstantBuffers(5,1,item.foliageConstants.GetAddressOf());
                 item.model->RenderInstanced(item.instanceCount);
@@ -397,12 +429,14 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
                 context->VSSetConstantBuffers(0,1,myDepthObjectBuffer.GetAddressOf());
                 continue;
             }
+            bindShadowMaterial(item.material.get());
             ShadowObjectConstants object{};
             object.worldLightViewProjection=XMMatrixTranspose(XMLoadFloat4x4(&item.world)*myLightViewProjection);
             context->UpdateSubresource(myDepthObjectBuffer.Get(),0,nullptr,&object,0,0);
             item.model->Render();
         }
 
+        context->PSSetShader(nullptr,nullptr,0);
         // Restore the viewport, screen framebuffer, depth state, and rasterizer.
         // The ordinary shader is bound again by RenderSystem immediately after.
         context->OMSetRenderTargets(

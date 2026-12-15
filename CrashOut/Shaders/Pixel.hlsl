@@ -179,7 +179,7 @@ SamplerState gFoliageClampSampler : register(s2);
 #ifdef CRASHOUT_TERRAIN
 Texture2DArray gTerrainSplat : register(t7);
 #endif
-float4 main(PixelInput input) : SV_TARGET
+float4 main(PixelInput input, bool frontFace : SV_IsFrontFace) : SV_TARGET
 {
 #ifdef CRASHOUT_TERRAIN
     // Texel-centred coordinates keep shared edge samples identical.
@@ -241,6 +241,12 @@ float4 main(PixelInput input) : SV_TARGET
     float metallic = saturate(cSurface.z * ((cTextureFlags & 8u) ? gMetallicMap.Sample(gTextureSampler,materialUV).r : 1));
     float ao = (cTextureFlags & 16u) ? gOcclusionMap.Sample(gTextureSampler,materialUV).r : 1;
     float3 emission = cEmission.rgb * ((cTextureFlags & 32u) ? gEmissiveMap.Sample(gTextureSampler,materialUV).rgb : float3(1,1,1));
+    // Masked foliage draws in the opaque pass, with depth writes and two-sided normals.
+    if (cSurface.w > 0.0f)
+    {
+        clip(albedo.a - cSurface.w);
+        if (!frontFace) normal = -normal;
+    }
     float3 lit = cUnlit ? albedo.rgb : CalculateLighting(input.worldPosition,normal,albedo.rgb,roughness,metallic,ao);
     return float4(lit+emission,cTransparent ? albedo.a : 1);
 #endif

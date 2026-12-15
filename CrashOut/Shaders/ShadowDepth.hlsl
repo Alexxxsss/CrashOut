@@ -1,5 +1,4 @@
-// Depth-only vertex shader. The rasterizer writes SV_POSITION.z into
-// our shadow map's D32_FLOAT depth buffer; no pixel shader is needed.
+// Shadow vertex shader. Opaque casters need no PS; masked casters also use UVs.
 cbuffer ShadowObjectBuffer : register(b0)
 {
     matrix cWorldLightViewProjection;
@@ -8,9 +7,18 @@ cbuffer ShadowObjectBuffer : register(b0)
 struct DepthVertexInput
 {
     float3 position : POSITION;
+    float2 tex : TEXTURE;
+};
+struct DepthPixelInput
+{
+    float4 position : SV_POSITION;
+    float2 tex : TEXTURE;
 };
 
-float4 main(DepthVertexInput input) : SV_POSITION
+DepthPixelInput main(DepthVertexInput input)
 {
-    return mul(float4(input.position, 1.0f), cWorldLightViewProjection);
+    DepthPixelInput output;
+    output.position = mul(float4(input.position, 1.0f), cWorldLightViewProjection);
+    output.tex = input.tex;
+    return output;
 }

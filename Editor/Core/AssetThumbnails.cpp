@@ -120,7 +120,7 @@ namespace
             const float r2=nx*nx+ny*ny;
             if (r2>=1) continue;
             const float nz=std::sqrt(1-r2);
-            float r=m.color.x,g=m.color.y,b=m.color.z;
+            float r=m.color.x,g=m.color.y,b=m.color.z,a=m.color.w;
             if (!albedo.pixels.empty())
             {
                 const float u=.5f+std::atan2(nx,nz)/(2*pi);
@@ -128,14 +128,16 @@ namespace
                 const auto t=albedo.pixels[std::min(albedo.height-1,UINT(v*albedo.height))*albedo.width+
                     std::min(albedo.width-1,UINT(u*albedo.width))];
                 r*=float(t&255)/255; g*=float((t>>8)&255)/255; b*=float((t>>16)&255)/255;
+                a*=float((t>>24)&255)/255;
             }
+            if(m.alphaCutoff>0.f && a<m.alphaCutoff) continue;
             const float diffuse=.26f+.74f*std::max(0.f,-nx*.38f+ny*.55f+nz*.74f);
             const float spec=std::pow(std::max(0.f,-nx*.20f+ny*.30f+nz*.93f),6+70*(1-m.roughness))*
                 (.12f+.45f*m.metallic)*(1-.65f*m.roughness);
             const float light=m.unlit?1.f:diffuse, shine=m.unlit?0.f:spec;
             image.pixels[y*Size+x]=Pixel(r*light+shine+m.emission.x*m.emissionIntensity,
                 g*light+shine+m.emission.y*m.emissionIntensity,b*light+shine+m.emission.z*m.emissionIntensity,
-                m.transparent?m.color.w:1.f);
+                m.transparent && m.alphaCutoff<=0.f?a:1.f);
         }
         return image;
     }

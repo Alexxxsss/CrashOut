@@ -53,7 +53,8 @@ namespace CrashOut
             const DirectX::XMFLOAT3& eye, DirectX::FXMMATRIX view,
             const DirectX::BoundingFrustum& frustum);
         static void Draw(const std::vector<TerrainDraw>& draws, Shader& standard,
-            DirectX::FXMMATRIX viewProjection, const DirectX::XMFLOAT3& eye);
+            DirectX::FXMMATRIX viewProjection, const DirectX::XMFLOAT3& eye,
+            ID3D11RasterizerState* normalRaster,ID3D11RasterizerState* cutoutRaster);
         static bool Raycast(const TerrainComponent& terrain, DirectX::FXMVECTOR localOrigin,
             DirectX::FXMVECTOR unitLocalDirection, float& distance);
         static size_t LoadedChunks(const TerrainComponent& terrain);

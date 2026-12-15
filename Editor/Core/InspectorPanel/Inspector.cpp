@@ -736,7 +736,11 @@ void Inspector::DrawAsset(const std::filesystem::path& path,bool disabled)
             auto& m=myMaterialDraft;
             ImGui::SeparatorText("Surface");
             ImGui::ColorEdit4("Base Color / Alpha",&m.color.x);
+            ImGui::SliderFloat("Alpha cutoff",&m.alphaCutoff,0.f,1.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("0 = disabled. Try 0.45 for foliage with alpha. Cutout writes depth, casts masked shadows and renders both sides. Custom pixel shaders must use cSurface.w to clip.");
+            ImGui::BeginDisabled(m.alphaCutoff>0.f);
             ImGui::Checkbox("Transparent",&m.transparent);
+            ImGui::EndDisabled();
             ImGui::Checkbox("Unlit",&m.unlit);
             ImGui::SliderFloat("Roughness",&m.roughness,0,1);
             ImGui::SliderFloat("Metallic",&m.metallic,0,1);

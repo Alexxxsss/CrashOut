@@ -28,6 +28,7 @@ public:
     );
 private:
     CrashOut::TerrainSystem myTerrainSystem;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState> myCutoutRaster, myCutoutRasterSource;
     Microsoft::WRL::ComPtr<ID3D11BlendState> myTransparentBlend;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> myTransparentDepth;
 };

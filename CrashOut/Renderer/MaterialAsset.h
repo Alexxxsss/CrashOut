@@ -13,6 +13,8 @@ struct MaterialAsset
     DirectX::XMFLOAT2 tileSize{1,1}; // UV units per texture repeat
     DirectX::XMFLOAT4 customParameters{0,0,0,0};
     float normalStrength = 1, roughness = 0.65f, metallic = 0;
+    // 0 = disabled; positive values use depth-writing alpha cutout instead of blending.
+    float alphaCutoff = 0.0f;
     bool transparent = false;
     bool unlit = false;
     float emissionIntensity = 1.0f;

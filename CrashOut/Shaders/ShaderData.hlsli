@@ -84,7 +84,7 @@ cbuffer MaterialBuffer : register(b3)
 {
     float4 cBaseColor;
     float4 cEmission;
-    float4 cSurface; // normal strength, roughness, metallic, reserved
+    float4 cSurface; // normal strength, roughness, metallic, alpha cutoff (0 = disabled)
     float4 cCameraPosition;
     float4 cCustomParameters;
     uint cTextureFlags; // albedo, normal, roughness, metallic, AO, emission

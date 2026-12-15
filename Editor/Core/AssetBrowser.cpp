@@ -709,6 +709,7 @@ void AssetBrowser::DrawDialogs(bool canEdit,bool openDialog,std::optional<Reques
 {
     float4 cBaseColor, cEmission, cSurface, cCameraPosition, cCustomParameters;
     uint cTextureFlags, cTransparent, cUnlit, cPadding;
+    float4 cUVTileSize;
 };
 Texture2D gTextureDiffuse : register(t0);
 SamplerState gTextureSampler : register(s0);
@@ -722,7 +723,8 @@ struct PixelInput
 float4 main(PixelInput input) : SV_TARGET
 {
     float4 color = cBaseColor;
-    if (cTextureFlags & 1u) color *= gTextureDiffuse.Sample(gTextureSampler,input.tex);
+    if (cTextureFlags & 1u) color *= gTextureDiffuse.Sample(gTextureSampler,input.tex / max(cUVTileSize.xy,float2(.001,.001)));
+    if (cSurface.w > 0.0f) clip(color.a - cSurface.w);
     return float4(color.rgb + cEmission.rgb, cTransparent ? color.a : 1);
 }
 )HLSL";
