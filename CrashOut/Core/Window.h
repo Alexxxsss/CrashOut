@@ -27,6 +27,9 @@ public:
         return myInputHandler.get();
     }
 
+    using MessageObserver = void(*)(HWND, UINT, WPARAM, LPARAM);
+    void SetMessageObserver(MessageObserver observer) { myMessageObserver=observer; }
+
     bool WasResized()
     {
         bool resized = myWasResized;
@@ -44,6 +47,7 @@ private:
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
+    MessageObserver myMessageObserver=nullptr;
     std::unique_ptr<CommonUtilities::InputHandler> myInputHandler;
     HWND myHwnd = nullptr;
     int myWidth = 800;

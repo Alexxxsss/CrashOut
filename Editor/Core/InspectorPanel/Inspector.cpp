@@ -274,6 +274,7 @@ void Inspector::DrawAddComponent(
         add.operator()<TerrainComponent>("Terrain");
         add.operator()<MeshComponent>("Mesh");
         add.operator()<AnimatorComponent>("Animator");
+        add.operator()<UICanvasComponent>("UI Canvas");
         add.operator()<MaterialComponent>("Material");
         add.operator()<AudioSourceComponent>("Audio Source");
         add.operator()<ParticleSystemComponent>("Particle System");
@@ -796,6 +797,11 @@ void Inspector::DrawAsset(const std::filesystem::path& path,bool disabled)
                 catch(const std::exception& e) { myAssetStatus=e.what(); }
             }
             ImGui::TextWrapped("Drag extracted .material assets directly onto model parts in the Scene view, or assign them in the Material component.");
+        }
+        else if (myAssetLoaded && ext==L".ui")
+        {
+            ImGui::TextUnformatted("UI Asset");
+            ImGui::TextWrapped("Double-click to open the UI Editor. Drag onto a UI Canvas component or into the Scene view.");
         }
         else if (myAssetLoaded && ext==L".animgraph")
         {

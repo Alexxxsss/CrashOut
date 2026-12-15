@@ -10,41 +10,6 @@ file(GLOB_RECURSE EDITOR_SOURCES CONFIGURE_DEPENDS
 # Exclude ImGui from the Editor source collection
 list(FILTER EDITOR_SOURCES EXCLUDE REGEX "/External/")
 # ============================================================
-# ImGui
-# ============================================================
-set(IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/External/ImGui")
-
-add_library(ImGui STATIC
-    ${IMGUI_DIR}/imgui.cpp
-    ${IMGUI_DIR}/imgui_demo.cpp
-    ${IMGUI_DIR}/imgui_draw.cpp
-    ${IMGUI_DIR}/imgui_tables.cpp
-    ${IMGUI_DIR}/imgui_widgets.cpp
-)
-
-target_include_directories(ImGui PUBLIC
-    ${IMGUI_DIR}
-    ${IMGUI_DIR}/backends
-)
-
-# ============================================================
-# ImGui backends
-# ============================================================
-# Example: Win32 + DirectX 11
-# Uncomment if CrashOut uses these APIs.
-target_sources(ImGui PRIVATE
-    ${IMGUI_DIR}/backends/imgui_impl_win32.cpp
-    ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp
-)
-
-target_link_libraries(ImGui PRIVATE
-    d3d11
-    d3dcompiler
-    dwmapi
-    gdi32
-)
-
-# ============================================================
 # Boost.PFR
 # ============================================================
 set(BOOST_PFR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/External/Boost.PFR")

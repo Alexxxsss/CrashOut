@@ -354,6 +354,8 @@ AssetVisual GetAssetVisual(const fs::path& path,bool folder)
     if(Is(ext,{L".animgraph",L".anim",L".animation",L".blendspace"}) ||
         (ext==L".fbx" && InFolder(path,L"animations"))) return AssetVisual::Animation;
     if(Is(ext,{L".wav",L".mp3",L".ogg",L".flac",L".aac",L".m4a",L".wma",L".aiff"})) return AssetVisual::Audio;
+    if(ext==L".ui") return AssetVisual::UI;
+    if(ext==L".ttf"||ext==L".otf")return AssetVisual::Font;
     if(ext==L".material"||ext==L".mtl") return AssetVisual::Material;
     if(Is(ext,{L".obj",L".fbx",L".gltf",L".glb",L".dae",L".blend",L".stl"})) return AssetVisual::Model;
     if(Is(ext,{L".png",L".jpg",L".jpeg",L".bmp",L".dds",L".tif",L".tiff",L".gif",L".tga",L".hdr",L".exr",L".webp",L".ico"}))
@@ -371,6 +373,8 @@ const char* AssetVisualName(AssetVisual visual)
     case AssetVisual::Folder:return "Folder";
     case AssetVisual::Script:return "Script";
     case AssetVisual::Animation:return "Animation";
+    case AssetVisual::UI:return "UI Asset";
+    case AssetVisual::Font:return "Font";
     case AssetVisual::Audio:return "Audio";
     case AssetVisual::Texture:return "Texture";
     case AssetVisual::Material:return "Material";
@@ -410,6 +414,23 @@ void DrawAssetIcon(ImDrawList* d,ImVec2 min,ImVec2 max,AssetVisual kind,ImU32 fo
         rect(5,19,54,36,shade(.89f),5);
         d->AddQuadFilled(p(8,28),p(60,28),p(55,55),p(5,55),folderColor);
         line(10,28,57,28,shade(1.f,.40f),1.5f);
+        return;
+    }
+    if(kind==AssetVisual::Font)
+    {
+        rect(5,5,54,54,IM_COL32(65,92,139,255),5);
+        line(16,45,29,17,IM_COL32(230,239,250,255),4);
+        line(29,17,42,45,IM_COL32(230,239,250,255),4);
+        line(22,34,36,34,IM_COL32(230,239,250,255),3);
+        return;
+    }
+    if(kind==AssetVisual::UI)
+    {
+        rect(4,8,56,48,IM_COL32(46,111,135,255),5);
+        rect(9,14,46,7,IM_COL32(172,224,237,255));
+        rect(9,26,19,23,IM_COL32(113,181,200,255));
+        rect(32,26,23,8,IM_COL32(185,221,232,255));
+        rect(32,40,23,9,IM_COL32(185,221,232,255));
         return;
     }
     if(kind==AssetVisual::Model || kind==AssetVisual::Prefab)

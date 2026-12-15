@@ -14,6 +14,7 @@
 #include "EditorScenePath.h"
 #include "PropertyDrawer.h"
 #include "AssetDragDrop.h"
+#include "UI/UICanvas.h"
 #include "Renderer/Model.h"
 #include <unordered_map>
 #include <commdlg.h>
@@ -22,7 +23,7 @@
 #include <stdexcept>
 
 
-enum class AssetKind { Model, Texture, Audio, Material, AnimationGraph };
+enum class AssetKind { Model, Texture, Audio, Material, AnimationGraph, UI };
 
 static std::optional<std::string> OpenFileDialog(AssetKind kind, const std::string& currentPath)
 {
@@ -52,6 +53,7 @@ static std::optional<std::string> OpenFileDialog(AssetKind kind, const std::stri
 
 	dialog.lpstrFilter = kind == AssetKind::Model
 		? L"3D Models\0*.obj;*.fbx\0"
+        : kind == AssetKind::UI ? L"UI Assets\0*.ui\0"
         : kind == AssetKind::AnimationGraph ? L"Animation Graphs\0*.animgraph\0"
 		: kind == AssetKind::Material ? L"Materials\0*.material\0"
         : kind == AssetKind::Audio ? L"WAV Audio\0*.wav\0"
@@ -487,6 +489,39 @@ static void DrawParticleSystem(Entity entity, CrashOut::Scene& scene, Inspector&
     if (finished) inspector.SaveInspector(scene, entity);
 }
 
+static void DrawUICanvas(Entity entity, CrashOut::Scene& scene, Inspector& inspector)
+{
+    auto* ui=scene.GetRegistry().GetComponent<UICanvasComponent>(entity);
+    if(!ui) return;
+    bool changed=ImGui::Checkbox("Enabled",&ui->enabled);
+    ImGui::DragInt("Sort order",&ui->sortOrder,1);
+    changed |= ImGui::IsItemDeactivatedAfterEdit();
+    auto label=(ui->assetPath.empty()?std::string("Select / drop UI asset..."):ui->assetPath)+"###UIAsset";
+    std::optional<std::string> path;
+    try
+    {
+        if(ImGui::Button(label.c_str(),ImVec2(-1,0))) path=OpenFileDialog(AssetKind::UI,ui->assetPath);
+        if(auto dropped=AcceptAsset({L".ui"})) path=dropped;
+        if(!ui->assetPath.empty())
+        {
+            if(ImGui::SmallButton("Reload UI")) CrashOut::ReloadUICanvas(*ui,inspector.GetResources());
+            ImGui::SameLine();
+            if(ImGui::SmallButton("Clear UI")) path=std::string{};
+        }
+        if(path && *path!=ui->assetPath && (path->empty()||CrashOut::IsUIAssetPath(*path)))
+        {
+            ui->assetPath=*path;
+            CrashOut::ReloadUICanvas(*ui,inspector.GetResources());
+            changed=true;
+        }
+        if(ui->loadedPath!=ui->assetPath) CrashOut::ReloadUICanvas(*ui,inspector.GetResources());
+        if(!ui->loadError.empty()) ImGui::TextWrapped("UI asset error: %s",ui->loadError.c_str());
+        else if(!ui->assetPath.empty()) ImGui::Text("%d x %d | %zu objects",ui->layout.width,ui->layout.height,ui->layout.elements.size());
+    }
+    catch(const std::exception& e) { ImGui::TextWrapped("UI asset error: %s",e.what()); }
+    if(changed) inspector.SaveInspector(scene,entity);
+}
+
 static void DrawAnimator(Entity entity,CrashOut::Scene& scene,Inspector& inspector)
 {
     auto* a=scene.GetRegistry().GetComponent<AnimatorComponent>(entity);
@@ -705,6 +740,7 @@ static const std::unordered_map<std::type_index, DrawFunction> componentDrawers 
 
 	{ typeid(MeshComponent), DrawAutoComponent<MeshComponent> },
     { typeid(AnimatorComponent), DrawAnimator },
+    { typeid(UICanvasComponent), DrawUICanvas },
     { typeid(TerrainComponent), DrawTerrainComponent },
 
 	{ typeid(MaterialComponent), DrawAutoComponent<MaterialComponent> },
@@ -732,6 +768,7 @@ Component::Component(std::type_index type) : myComponentType(type), myComponentN
     else if (type == typeid(TransformComponent)) myComponentName = "Transform";
     else if (type == typeid(MeshComponent)) myComponentName = "Mesh";
     else if (type == typeid(TerrainComponent)) myComponentName = "Terrain";
+    else if (type == typeid(UICanvasComponent)) myComponentName = "UI Canvas";
     else if (type == typeid(AnimatorComponent)) myComponentName = "Animator";
     else if (type == typeid(MaterialComponent)) myComponentName = "Material";
     else if (type == typeid(AudioSourceComponent)) myComponentName = "Audio Source";

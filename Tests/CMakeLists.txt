@@ -132,3 +132,24 @@ target_compile_definitions(CrashOutParticleShaderTests PRIVATE CRASHOUT_SOURCE_D
 target_link_libraries(CrashOutParticleShaderTests PRIVATE d3dcompiler)
 add_test(NAME Renderer.ParticleShaders COMMAND CrashOutParticleShaderTests)
 set_tests_properties(Renderer.ParticleShaders PROPERTIES TIMEOUT 30)
+
+# UI asset data is independent of the renderer.
+add_executable(CrashOutUIAssetTests UIAssetTests.cpp
+    "${PROJECT_SOURCE_DIR}/CrashOut/UI/UIAsset.cpp")
+target_include_directories(CrashOutUIAssetTests PRIVATE "${PROJECT_SOURCE_DIR}/CrashOut" "${PROJECT_SOURCE_DIR}/Editor/Core")
+add_test(NAME UI.AssetRoundTrip COMMAND CrashOutUIAssetTests)
+set_tests_properties(UI.AssetRoundTrip PROPERTIES TIMEOUT 30)
+
+# Headless editor layout and runtime controls (no GPU required).
+add_executable(CrashOutUIEditorTests UIEditorTests.cpp
+    "${PROJECT_SOURCE_DIR}/Editor/Core/UI/UIEditorPanel.cpp")
+target_include_directories(CrashOutUIEditorTests PRIVATE "${PROJECT_SOURCE_DIR}/Editor/Core")
+target_compile_definitions(CrashOutUIEditorTests PRIVATE CRASHOUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(CrashOutUIEditorTests PRIVATE CrashOut ImGui)
+add_test(NAME UI.EditorAndControls COMMAND CrashOutUIEditorTests)
+set_tests_properties(UI.EditorAndControls PROPERTIES TIMEOUT 30)
+
+add_executable(CrashOutUICustomObjectTests UICustomObjectTests.cpp)
+target_link_libraries(CrashOutUICustomObjectTests PRIVATE CrashOut)
+add_test(NAME UI.CustomObjects COMMAND CrashOutUICustomObjectTests)
+set_tests_properties(UI.CustomObjects PROPERTIES TIMEOUT 30)

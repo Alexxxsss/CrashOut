@@ -3,6 +3,7 @@
 #include "imgui.h"
 #include "AssetDragDrop.h"
 #include "Renderer/MaterialAsset.h"
+#include "UI/UIAsset.h"
 #include "Scripting/ScriptSource.h"
 #include <fstream>
 #include <External/nlohmann/json.hpp>
@@ -408,6 +409,8 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                                 navigate=path;
                                 selectedAsset.clear();
                             }
+                            else if (ext==L".ui")
+                                request=Request{Action::OpenUI,path};
                             else if (ext==L".animgraph")
                                 request=Request{Action::OpenAnimationGraph,path};
                             else if (source)
@@ -426,6 +429,8 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                     if (ImGui::BeginPopupContextItem("AssetItem"))
                     {
                         if(folder) DrawFolderColorMenu(path);
+                        if (ext==L".ui" && ImGui::MenuItem("Open UI Editor"))
+                            request=Request{Action::OpenUI,path};
                         if (ext==L".animgraph" && ImGui::MenuItem("Open Animation Graph"))
                             request=Request{Action::OpenAnimationGraph,path};
                         if (source && ImGui::MenuItem("Open Script"))
@@ -613,6 +618,7 @@ void AssetBrowser::DrawCreateMenu(const fs::path& directory, bool canEdit, int c
         if (category==0)
         {
             item("Material",CreateKind::Material,"New Material");
+            item("UI Asset",CreateKind::UI,"New UI");
             item("Animation Graph",CreateKind::AnimationGraph,"New Animation Graph");
             item("Folder",CreateKind::Folder,"New Folder");
             item("Pixel Shader",CreateKind::PixelShader,"New Pixel Shader");
@@ -672,6 +678,7 @@ void AssetBrowser::DrawDialogs(bool canEdit,bool openDialog,std::optional<Reques
             try
             {
                 const wchar_t* extension=pendingKind==CreateKind::Material ? L".material"
+                    : pendingKind==CreateKind::UI ? L".ui"
                     : pendingKind==CreateKind::AnimationGraph ? L".animgraph"
                     : pendingKind==CreateKind::PixelShader || pendingKind==CreateKind::VertexShader ? L".hlsl"
                     : pendingKind==CreateKind::Prefab ? L".prefab"
@@ -686,6 +693,7 @@ void AssetBrowser::DrawDialogs(bool canEdit,bool openDialog,std::optional<Reques
                 {
                     if (!fs::is_directory(pendingPath)) throw std::runtime_error("The destination folder no longer exists.");
                     if (pendingKind==CreateKind::Material) MaterialAsset{}.Save(path);
+                    else if (pendingKind==CreateKind::UI) CrashOut::UIAsset{}.Save(path);
                     else if (pendingKind==CreateKind::Folder)
                     {
                         if (!fs::create_directory(path)) throw std::runtime_error("Cannot create folder.");

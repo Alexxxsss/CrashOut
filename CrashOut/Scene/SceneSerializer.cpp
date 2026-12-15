@@ -13,6 +13,7 @@
 #include "Scripting/ScriptComponent.h"
 #include "Terrain/TerrainSerialization.h"
 #include "Particles/ParticleTexturePath.h"
+#include "UI/UICanvas.h"
 #include <unordered_map>
 
 namespace CrashOut
@@ -407,6 +408,8 @@ namespace CrashOut
                     Require(bool(m->model) == !m->assetPath.empty(), "Mesh/path mismatch; use SetMesh");
                     c["Mesh"] = {{"asset_path", m->assetPath}, {"cast_shadows", m->castShadows}};
                 }
+                if (auto* ui = registry.GetComponent<UICanvasComponent>(id))
+                    c["UICanvas"] = {{"asset_path",ui->assetPath},{"enabled",ui->enabled},{"sort_order",ui->sortOrder}};
                 if (auto* a = registry.GetComponent<AnimatorComponent>(id))
                 {
                     Require(std::isfinite(a->speed) && a->speed>=0, "Invalid animator speed");
@@ -597,6 +600,14 @@ namespace CrashOut
                         bool shadows = d.at("cast_shadows").get<bool>();
                         if (path.empty()) registry.AddComponent<MeshComponent>(id).castShadows = shadows;
                         else scene->SetMesh(id, resources, path, shadows);
+                    }
+                    else if (key == "UICanvas")
+                    {
+                        auto& ui=registry.AddComponent<UICanvasComponent>(id);
+                        ui.assetPath=d.value("asset_path",std::string{});
+                        ui.enabled=d.value("enabled",true);
+                        ui.sortOrder=d.value("sort_order",0);
+                        ReloadUICanvas(ui,resources);
                     }
                     else if (key == "Animator")
                     {
@@ -977,6 +988,7 @@ namespace CrashOut
                 copy.operator() < TerrainComponent > ();
                 copy.operator() < MeshComponent > ();
                 copy.operator() < AnimatorComponent > ();
+                copy.operator() < UICanvasComponent > ();
                 copy.operator() < MaterialComponent > ();
                 copy.operator() < CameraComponent > ();
                 copy.operator() < PostProcessComponent > ();

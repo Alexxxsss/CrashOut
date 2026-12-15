@@ -1,3 +1,4 @@
+#include "../Runtime/RuntimeUI.h"
 #include "Game.h" 
 #include "Core/EngineEntry.h" 
 #include "Core/Vector.h" 
@@ -14,6 +15,7 @@
 
 class SandboxApp : public CrashOut::Application
 {
+    RuntimeUI myUI;
     Camera camera;
     GizmoSystem myGizmoSystem;
     Camera myGameCamera;
@@ -84,6 +86,7 @@ public:
         }
 
         StartPlay();
+        myUI.Init(*this);
 
     }
 
@@ -194,6 +197,7 @@ public:
             GetWindowWidth(), GetWindowHeight()))
             view = &myGameCamera;
         RenderScene(*view, *defaultMaterial);
+        myUI.Draw(*this);
     }
 
     void OnCollision(const CollisionEvent& event) override
@@ -235,6 +239,7 @@ public:
 
     void OnShutdown() override
     {
+        myUI.Shutdown();
         StopPlay();
         defaultMaterial.reset();
     }

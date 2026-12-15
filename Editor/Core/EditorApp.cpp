@@ -1,3 +1,4 @@
+#include "CrashOut/UI/UIImGui.h"
 #include <iostream>
 #include <string>
 #include "EditorWindow.h"
@@ -21,6 +22,8 @@
 #include "EditorApp.h"
 #include "EditorScenePath.h"
 #include "Scripting/ScriptBuildManager.h"
+#include "Scripting/ScriptGenerator.h"
+#include "Scripting/ScriptSource.h"
 #include <string>
 #include <cwctype>
 #include <algorithm>
@@ -271,6 +274,10 @@ void EditorApp::PerformSceneClipboard(Hierarchy::ClipboardAction action)
 
 void EditorApp::HandleAssetRequest(const AssetBrowser::Request& request)
 {
+    if (request.action==AssetBrowser::Action::OpenUI)
+    {
+        selectedEntity=0; uiEditor.Open(request.path); return;
+    }
     if (request.action==AssetBrowser::Action::OpenAnimationGraph)
     {
         selectedEntity=0;
@@ -650,6 +657,22 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
     animationGraph.Draw(CanEditAssets(), [this](const std::filesystem::path& path) {
         resources.LoadAnimationGraph(EditorPathText(path.lexically_relative(EditorProjectRoot())));
     });
+    uiEditor.Draw(CanEditAssets(),resources,[this](const std::filesystem::path& path) {
+        const auto relative=EditorPathText(path.lexically_relative(EditorProjectRoot()));
+        auto refresh=[&](CrashOut::Scene* target) {
+            if(!target) return;
+            auto& registry=target->GetRegistry();
+            for(auto id:registry.GetEntities())
+                if(auto* ui=registry.GetComponent<UICanvasComponent>(id);ui && ui->assetPath==relative)
+                    CrashOut::ReloadUICanvas(*ui,resources);
+        };
+        refresh(scene.get()); refresh(previousScene.get());
+    },&scriptModule.GetRegistry().GetUIObjects(),[](const std::string& name){
+        auto path=ScriptGenerator::CreateUIObject(name);
+        try { ScriptSource::Open(path); }
+        catch(const std::exception& e){ std::cerr<<"[UI] Created "<<path.string()<<"; could not open editor: "<<e.what()<<'\n'; }
+    });
+
 
 
 	if (runtime.IsPlaying())
@@ -851,13 +874,15 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
         // Submit the image first, then process its input and draw the overlay.
         // ImGui samples the target later, after the 3D render below.
         // An interactive item captures clicks rather than moving the dock window.
-        ImGui::InvisibleButton("##SceneViewport", size, ImGuiButtonFlags_MouseButtonLeft |
-            ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        if (sceneEditable)
+            ImGui::InvisibleButton("##SceneViewport", size, ImGuiButtonFlags_MouseButtonLeft |
+                ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        else ImGui::Dummy(size); // Leave interactive game UI items available for mouse input.
         const ImVec2 imageMin = ImGui::GetItemRectMin();
         const ImVec2 imageMax = ImGui::GetItemRectMax();
         if (sceneEditable)
         {
-            if (auto path=AcceptAsset({L".prefab",L".obj",L".fbx",L".material"}))
+            if (auto path=AcceptAsset({L".prefab",L".obj",L".fbx",L".material",L".ui"}))
             {
                 try
                 {
@@ -871,6 +896,14 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
                         if(!target) throw std::runtime_error("Drop the material directly onto a model mesh.");
                         scene->SetPartMaterialAsset(target->first,resources,target->second,*path);
                         selectedEntity=target->first;
+                    }
+                    else if (ext==L".ui")
+                    {
+                        auto entity=scene->CreateEntity(EditorPathText(full.stem()));
+                        auto& ui=scene->GetRegistry().AddComponent<UICanvasComponent>(entity);
+                        ui.assetPath=*path; CrashOut::ReloadUICanvas(ui,resources);
+                        if(parent) scene->SetParent(entity,parent,false);
+                        selectedEntity=entity;
                     }
                     else if (ext==L".prefab")
                         selectedEntity=CrashOut::SceneSerializer::InstantiatePrefab(*scene,full,resources,parent);
@@ -894,6 +927,9 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
                 imageMin, imageMax, ImGui::IsItemHovered());
         else
             sceneView.Finish(*scene, document);
+        if (runtime.IsPlaying() || useGameCamera)
+            CrashOut::UI::DrawCanvases(activeScene.GetRegistry(),resources,imageMin,imageMax,runtime.IsPlaying(),
+                runtime.IsPlaying()?nullptr:&scriptModule.GetRegistry().GetUIObjects());
 
         // Advance the edit-scene preview once per visible viewport frame,
         // after inspector/gizmo edits and never alongside a runtime tick.
@@ -941,14 +977,14 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 
     // Execute only once, after both the hierarchy and the viewport are finished
     // drawing. Undo/redo apply only the affected commands in the live scene.
-    if (CanEditAssets() && !animationGraph.IsFocused() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
+    if (CanEditAssets() && !animationGraph.IsFocused() && !uiEditor.IsFocused() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
     {
         sceneView.Finish(*scene, document);
         document.Save(*scene);
     }
 
     const auto& input = ImGui::GetIO();
-    const bool sceneShortcuts = CanEditAssets() && !animationGraph.IsFocused() && !input.AppFocusLost &&
+    const bool sceneShortcuts = CanEditAssets() && !animationGraph.IsFocused() && !uiEditor.IsFocused() && !input.AppFocusLost &&
         !input.WantTextInput && !ImGui::IsAnyItemActive() &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
         !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle);
@@ -1021,6 +1057,7 @@ void EditorApp::Shutdown()
 
 	ImGui_ImplDX11_Shutdown();
 	ImGui_ImplWin32_Shutdown();
+	CrashOut::UI::ClearFontCache();
 	ImGui::DestroyContext();
 }
 

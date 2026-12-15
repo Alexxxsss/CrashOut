@@ -10,6 +10,7 @@ add_executable(Sandbox
 
 target_link_libraries(Sandbox PRIVATE
     CrashOut
+    ImGui
 )
 
 add_dependencies(Sandbox GameScripts)
@@ -51,5 +52,5 @@ add_custom_command(TARGET Sandbox POST_BUILD
 
 # Standalone player used by the editor's Build window.
 add_executable(GameRuntime Runtime/GameRuntime.cpp)
-target_link_libraries(GameRuntime PRIVATE CrashOut)
+target_link_libraries(GameRuntime PRIVATE CrashOut ImGui)
 add_dependencies(GameRuntime GameScripts)

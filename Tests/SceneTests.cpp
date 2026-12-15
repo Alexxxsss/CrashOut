@@ -191,6 +191,10 @@ int main()
         audio.pan = -0.25f;
         audio.maxDistance = 35.0f;
         audio.Play(); // Transient commands must not be serialized.
+        auto& canvas = registry.AddComponent<UICanvasComponent>(childId);
+        canvas.assetPath="Assets/UI/TestMissing.ui";
+        canvas.sortOrder=5;
+        canvas.enabled=false;
         auto& particles = registry.AddComponent<ParticleSystemComponent>(childId);
         particles.maxParticles = 128;
         particles.burstCount = 5; // Legacy continuous start-burst setting.
@@ -268,6 +272,9 @@ int main()
         CHECK(clonedAudio->volume == audio.volume && clonedAudio->pitch == audio.pitch);
         CHECK(clonedAudio->pan == audio.pan && clonedAudio->maxDistance == audio.maxDistance);
         CHECK(!clonedAudio->IsPlaying() && !clonedAudio->IsPaused());
+        auto* clonedCanvas=rr.GetComponent<UICanvasComponent>(childId);
+        CHECK(clonedCanvas && clonedCanvas->assetPath==canvas.assetPath);
+        CHECK(!clonedCanvas->enabled && clonedCanvas->sortOrder==5);
         auto* clonedParticles = rr.GetComponent<ParticleSystemComponent>(childId);
         CHECK(clonedParticles && static_cast<const CrashOut::ParticleSettings&>(*clonedParticles) == particleSettings);
         CHECK(clonedParticles->GetAliveCount() == 0 && !clonedParticles->IsPlaying() &&
@@ -310,6 +317,8 @@ int main()
         CHECK(restored && restored->isSensor);
         CHECK(restored->halfExtents.y == 2.0f && restored->localOffset.x == 2.0f);
         CHECK(loaded->GetRegistry().GetComponent<AudioSourceComponent>(childId)->assetPath == audio.assetPath);
+        auto* loadedCanvas=loaded->GetRegistry().GetComponent<UICanvasComponent>(childId);
+        CHECK(loadedCanvas && loadedCanvas->assetPath==canvas.assetPath);
         auto* loadedParticles = loaded->GetRegistry().GetComponent<ParticleSystemComponent>(childId);
         CHECK(loadedParticles && static_cast<const CrashOut::ParticleSettings&>(*loadedParticles) == particleSettings);
         CHECK(loadedParticles->GetAliveCount() == 0 && !loadedParticles->IsPreviewEnabled());
@@ -320,6 +329,7 @@ int main()
         CHECK(loaded->GetParent(instance) == id);
         CHECK(loaded->GetRegistry().GetComponent<StandaloneBoxColliderComponent>(instance)->isSensor);
         CHECK(loaded->GetRegistry().GetComponent<AudioSourceComponent>(instance)->loop);
+        CHECK(loaded->GetRegistry().GetComponent<UICanvasComponent>(instance)->sortOrder==5);
         auto* prefabParticles = loaded->GetRegistry().GetComponent<ParticleSystemComponent>(instance);
         CHECK(prefabParticles && static_cast<const CrashOut::ParticleSettings&>(*prefabParticles) == particleSettings);
         CHECK(prefabParticles->GetAliveCount() == 0 && !prefabParticles->IsPreviewEnabled());
@@ -343,6 +353,7 @@ int main()
         CHECK(pastedChildren.size() == 1 && pastedChildren.front() != childId);
         CHECK(lr.GetComponent<StandaloneBoxColliderComponent>(pastedChildren.front())->isSensor);
         CHECK(lr.GetComponent<AudioSourceComponent>(pastedChildren.front())->maxDistance == 35.0f);
+        CHECK(lr.GetComponent<UICanvasComponent>(pastedChildren.front())->assetPath=="Assets/UI/TestMissing.ui");
         auto* pastedParticles = lr.GetComponent<ParticleSystemComponent>(pastedChildren.front());
         CHECK(pastedParticles && static_cast<const CrashOut::ParticleSettings&>(*pastedParticles) == particleSettings);
         CHECK(pastedParticles->GetAliveCount() == 0 && !pastedParticles->IsPreviewEnabled());

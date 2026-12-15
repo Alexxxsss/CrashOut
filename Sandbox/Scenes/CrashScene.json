@@ -324,12 +324,12 @@
                 "min_height": 2.0,
                 "min_steepness": 0.0,
                 "texture": {
-                  "asset": "Assets/Textures/PrototypeTexture.png",
+                  "asset": "Assets/Textures/Stone_BaseColor.png",
                   "fallback_color": 0,
                   "name": "",
                   "tile_size": [
-                    10.0,
-                    10.0
+                    6.0,
+                    6.0
                   ]
                 }
               },

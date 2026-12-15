@@ -16,6 +16,7 @@
 #include "EditorDocument.h"
 #include "AssetBrowser.h"
 #include "AnimationGraph/AnimationGraphPanel.h"
+#include "UI/UIEditorPanel.h"
 #include "SceneViewControls.h"
 #include "ProjectSettingsPanel.h"
 #include "ProfilerPanel.h"
@@ -52,6 +53,7 @@ private:
     SceneViewControls sceneView;
 	AssetBrowser assetBrowser;
     AnimationGraphPanel animationGraph;
+    UIEditorPanel uiEditor;
 	RenderSystem renderSystem;
 	LightingSystem lightingSystem;
 	ShadowSystem shadowSystem;

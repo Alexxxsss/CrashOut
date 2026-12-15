@@ -1,3 +1,4 @@
+#include "RuntimeUI.h"
 #include "Core/EngineEntry.h"
 #include "Core/AssetPath.h"
 #include <array>
@@ -6,6 +7,7 @@
 
 class GameRuntimeApp : public CrashOut::Application
 {
+    RuntimeUI myUI;
     Camera myFallbackCamera;
     Camera myGameCamera;
     std::shared_ptr<Material> myDefaultMaterial;
@@ -65,6 +67,7 @@ public:
         SetScene(CrashOut::SceneSerializer::Load(
             CrashOut::AssetPath(std::filesystem::path(L"Scenes") / filename), resources));
         StartPlay();
+        myUI.Init(*this);
     }
 
     void OnUpdate(float) override {}
@@ -75,6 +78,7 @@ public:
         if (GetScene().BuildPrimaryCamera(myGameCamera, GetWindowWidth(), GetWindowHeight()))
             view = &myGameCamera;
         RenderScene(*view, *myDefaultMaterial);
+        myUI.Draw(*this);
     }
 
     void OnResize(UINT width, UINT height) override
@@ -84,6 +88,7 @@ public:
 
     void OnShutdown() override
     {
+        myUI.Shutdown();
         StopPlay();
         myDefaultMaterial.reset();
     }

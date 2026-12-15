@@ -13,6 +13,7 @@
 #include "Animation/Animation.h"
 #include "Terrain/TerrainComponent.h"
 #include "Particles/ParticleSystemComponent.h"
+#include "UI/UIAsset.h"
 
 namespace CrashOut { class AudioSystem; }
 

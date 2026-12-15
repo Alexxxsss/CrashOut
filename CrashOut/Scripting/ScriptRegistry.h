@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Script.h"
+#include "UI/UIObject.h"
 #include <External/nlohmann/json.hpp>
 
 #include <functional>
@@ -103,13 +104,25 @@ namespace CrashOut
             return myTypes;
         }
 
+        template<class T> void RegisterUIObject(const std::string& name,std::initializer_list<UIObjectField> fields={})
+        { myUIObjects.Register<T>(name,fields); }
+
+        // Compatibility with old base-widget registrations; no widget is inherited.
+        template<class T,class Legacy> requires std::is_same_v<Legacy,UIElementType>
+        void RegisterUIObject(const std::string& name,Legacy)
+        { myUIObjects.Register<T>(name); }
+
+        const UIObjectRegistry& GetUIObjects() const { return myUIObjects; }
+
         void Clear()
         {
             myTypes.clear();
+            myUIObjects.Clear();
         }
 
     private:
 
         std::map<std::string, ScriptType> myTypes;
+        UIObjectRegistry myUIObjects;
     };
 }

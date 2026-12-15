@@ -25,6 +25,8 @@ namespace CrashOut
 
             myAccumulator = 0.0f;
             myResources = &resources;
+            myUIRegistry=&registry.GetUIObjects();
+            myUIInput=input;
 
             myScene->GetPhysics().EnsureBodies(
                 myScene->GetRegistry()
@@ -37,6 +39,7 @@ namespace CrashOut
                 resources
             );
 
+            myUIObjects.Update(*myScene,myScene->GetRegistry(),resources,*myUIRegistry,0.f,myUIInput);
             UpdateAnimations(myScene->GetRegistry(),0);
             UpdateParticles(myScene->GetRegistry(),0);
             myAudioSystem.Update(*myScene, resources);
@@ -50,6 +53,9 @@ namespace CrashOut
 
     void SceneRuntime::Stop() noexcept
     {
+        myUIObjects.Stop();
+        myUIRegistry=nullptr;
+        myUIInput=nullptr;
         myScriptSystem.Stop();
         myAudioSystem.Stop();
 
@@ -124,6 +130,12 @@ namespace CrashOut
             myAccumulator -= fixedStep;
         }
 
+        if(myUIRegistry)myUIObjects.Update(*myScene,registry,*myResources,*myUIRegistry,deltaTime,myUIInput);
+        // Consume one-frame clicks after both scene scripts and custom UI
+        // callbacks, even when the game viewport is temporarily hidden.
+        for(auto id:registry.GetEntities())
+            if(auto* canvas=registry.GetComponent<UICanvasComponent>(id))
+                for(auto& element:canvas->layout.elements)element.clicked=element.pointerPressed=element.pointerReleased=false;
         UpdateAnimations(registry,deltaTime);
         UpdateParticles(registry,deltaTime);
         myAudioSystem.Update(*myScene, *myResources);

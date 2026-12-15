@@ -37,6 +37,7 @@ LRESULT Window::HandleMessage(
     WPARAM wParam,
     LPARAM lParam)
 {
+    if (myMessageObserver) myMessageObserver(hwnd,uMsg,wParam,lParam);
     if (myInputHandler != nullptr)
     {
         myInputHandler->UpdateEvents(

@@ -3,6 +3,7 @@
 #include "Scene.h"
 #include "Audio/AudioSystem.h"
 #include "Scripting/ScriptSystem.h"
+#include "UI/UIObjectSystem.h"
 
 #include <functional>
 #include <memory>
@@ -53,7 +54,10 @@ namespace CrashOut
 
         ScriptSystem myScriptSystem;
         AudioSystem myAudioSystem;
+        UIObjectSystem myUIObjects;
+        const UIObjectRegistry* myUIRegistry=nullptr;
         ResourceManager* myResources = nullptr;
+        CommonUtilities::InputHandler* myUIInput=nullptr;
 
         float myAccumulator = 0.0f;
     };

@@ -1,0 +1,931 @@
+{
+  "elements": [
+    {
+      "checked": false,
+      "color": [
+        0.07000000029802322,
+        0.10000000149011612,
+        0.15000000596046448,
+        0.9300000071525574
+      ],
+      "fill_texture": "",
+      "font_path": "",
+      "font_size": 24.0,
+      "handle_texture": "",
+      "height": 540.0,
+      "highlighted": {
+        "color": [
+          0.1899999976158142,
+          0.2199999988079071,
+          0.27000001072883606,
+          0.9300000071525574
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "id": 1,
+      "image_path": "",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "name": "Background",
+      "normal": {
+        "color": [
+          0.07000000029802322,
+          0.10000000149011612,
+          0.15000000596046448,
+          0.9300000071525574
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "None"
+      },
+      "normal_return_duration": 0.11999999731779099,
+      "options": [
+        "Option 1",
+        "Option 2"
+      ],
+      "pressed": {
+        "color": [
+          0.0,
+          0.0,
+          0.05000000447034836,
+          0.9300000071525574
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "selected": 0,
+      "text": "Background",
+      "text_color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "type": "Panel",
+      "value": 0.5,
+      "visible": true,
+      "width": 390.0,
+      "x": 34.0,
+      "y": 32.0
+    },
+    {
+      "checked": false,
+      "color": [
+        0.1899999976158142,
+        0.25,
+        0.3499999940395355,
+        1.0
+      ],
+      "fill_texture": "",
+      "font_path": "",
+      "font_size": 32.0,
+      "handle_texture": "",
+      "height": 48.0,
+      "highlighted": {
+        "color": [
+          0.3100000023841858,
+          0.3700000047683716,
+          0.4699999988079071,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "id": 2,
+      "image_path": "",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "name": "Heading",
+      "normal": {
+        "color": [
+          0.1899999976158142,
+          0.25,
+          0.3499999940395355,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "None"
+      },
+      "normal_return_duration": 0.11999999731779099,
+      "options": [
+        "Option 1",
+        "Option 2"
+      ],
+      "pressed": {
+        "color": [
+          0.08999999612569809,
+          0.15000000596046448,
+          0.25,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "selected": 0,
+      "text": "Example UI",
+      "text_color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "type": "Text",
+      "value": 0.5,
+      "visible": true,
+      "width": 348.0,
+      "x": 55.0,
+      "y": 43.0
+    },
+    {
+      "checked": false,
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "fill_texture": "",
+      "font_path": "",
+      "font_size": 24.0,
+      "handle_texture": "",
+      "height": 105.0,
+      "highlighted": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "id": 3,
+      "image_path": "Assets/Textures/PrototypeTexture.png",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "name": "PreviewImage",
+      "normal": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "None"
+      },
+      "normal_return_duration": 0.11999999731779099,
+      "options": [
+        "Option 1",
+        "Option 2"
+      ],
+      "pressed": {
+        "color": [
+          0.8999999761581421,
+          0.8999999761581421,
+          0.8999999761581421,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "selected": 0,
+      "text": "PreviewImage",
+      "text_color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "type": "Image",
+      "value": 0.5,
+      "visible": true,
+      "width": 327.0,
+      "x": 65.0,
+      "y": 105.0
+    },
+    {
+      "checked": false,
+      "color": [
+        0.1899999976158142,
+        0.25,
+        0.3499999940395355,
+        1.0
+      ],
+      "fill_texture": "",
+      "font_path": "",
+      "font_size": 24.0,
+      "handle_texture": "",
+      "height": 42.0,
+      "highlighted": {
+        "color": [
+          0.3100000023841858,
+          0.3700000047683716,
+          0.4699999988079071,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "id": 4,
+      "image_path": "",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "name": "PlayerName",
+      "normal": {
+        "color": [
+          0.1899999976158142,
+          0.25,
+          0.3499999940395355,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "None"
+      },
+      "normal_return_duration": 0.11999999731779099,
+      "options": [
+        "Option 1",
+        "Option 2"
+      ],
+      "pressed": {
+        "color": [
+          0.08999999612569809,
+          0.15000000596046448,
+          0.25,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "selected": 0,
+      "text": "",
+      "text_color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "type": "InputField",
+      "value": 0.5,
+      "visible": true,
+      "width": 327.0,
+      "x": 65.0,
+      "y": 225.0
+    },
+    {
+      "checked": false,
+      "color": [
+        0.1899999976158142,
+        0.25,
+        0.3499999940395355,
+        1.0
+      ],
+      "fill_texture": "",
+      "font_path": "",
+      "font_size": 24.0,
+      "handle_texture": "",
+      "height": 42.0,
+      "highlighted": {
+        "color": [
+          0.3100000023841858,
+          0.3700000047683716,
+          0.4699999988079071,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "id": 5,
+      "image_path": "",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "name": "Difficulty",
+      "normal": {
+        "color": [
+          0.1899999976158142,
+          0.25,
+          0.3499999940395355,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "None"
+      },
+      "normal_return_duration": 0.11999999731779099,
+      "options": [
+        "Easy",
+        "Normal",
+        "Hard"
+      ],
+      "pressed": {
+        "color": [
+          0.08999999612569809,
+          0.15000000596046448,
+          0.25,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "selected": 1,
+      "text": "Difficulty",
+      "text_color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "type": "Dropdown",
+      "value": 0.5,
+      "visible": true,
+      "width": 327.0,
+      "x": 65.0,
+      "y": 280.0
+    },
+    {
+      "checked": false,
+      "color": [
+        0.1899999976158142,
+        0.25,
+        0.3499999940395355,
+        1.0
+      ],
+      "fill_texture": "",
+      "font_path": "",
+      "font_size": 24.0,
+      "handle_texture": "",
+      "height": 38.0,
+      "highlighted": {
+        "color": [
+          0.3100000023841858,
+          0.3700000047683716,
+          0.4699999988079071,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "id": 6,
+      "image_path": "",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "name": "Volume",
+      "normal": {
+        "color": [
+          0.1899999976158142,
+          0.25,
+          0.3499999940395355,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "None"
+      },
+      "normal_return_duration": 0.11999999731779099,
+      "options": [
+        "Option 1",
+        "Option 2"
+      ],
+      "pressed": {
+        "color": [
+          0.08999999612569809,
+          0.15000000596046448,
+          0.25,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "selected": 0,
+      "text": "Volume",
+      "text_color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "type": "Slider",
+      "value": 0.75,
+      "visible": true,
+      "width": 327.0,
+      "x": 65.0,
+      "y": 335.0
+    },
+    {
+      "checked": true,
+      "color": [
+        0.1899999976158142,
+        0.25,
+        0.3499999940395355,
+        1.0
+      ],
+      "fill_texture": "",
+      "font_path": "",
+      "font_size": 24.0,
+      "handle_texture": "",
+      "height": 42.0,
+      "highlighted": {
+        "color": [
+          0.3100000023841858,
+          0.3700000047683716,
+          0.4699999988079071,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "id": 7,
+      "image_path": "",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "name": "MusicEnabled",
+      "normal": {
+        "color": [
+          0.1899999976158142,
+          0.25,
+          0.3499999940395355,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "None"
+      },
+      "normal_return_duration": 0.11999999731779099,
+      "options": [
+        "Option 1",
+        "Option 2"
+      ],
+      "pressed": {
+        "color": [
+          0.08999999612569809,
+          0.15000000596046448,
+          0.25,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "selected": 0,
+      "text": "Music",
+      "text_color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "type": "Toggle",
+      "value": 0.5,
+      "visible": true,
+      "width": 327.0,
+      "x": 65.0,
+      "y": 388.0
+    },
+    {
+      "checked": false,
+      "color": [
+        0.1899999976158142,
+        0.25,
+        0.3499999940395355,
+        1.0
+      ],
+      "fill_texture": "",
+      "font_path": "",
+      "font_size": 24.0,
+      "handle_texture": "",
+      "height": 24.0,
+      "highlighted": {
+        "color": [
+          0.3100000023841858,
+          0.3700000047683716,
+          0.4699999988079071,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          0.25,
+          0.7799999713897705,
+          0.6200000047683716,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "id": 8,
+      "image_path": "",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "name": "LoadingProgress",
+      "normal": {
+        "color": [
+          0.1899999976158142,
+          0.25,
+          0.3499999940395355,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          0.25,
+          0.7799999713897705,
+          0.6200000047683716,
+          1.0
+        ],
+        "transition": "None"
+      },
+      "normal_return_duration": 0.11999999731779099,
+      "options": [
+        "Option 1",
+        "Option 2"
+      ],
+      "pressed": {
+        "color": [
+          0.08999999612569809,
+          0.15000000596046448,
+          0.25,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          0.25,
+          0.7799999713897705,
+          0.6200000047683716,
+          1.0
+        ],
+        "transition": "Color"
+      },
+      "selected": 0,
+      "text": "LoadingProgress",
+      "text_color": [
+        0.25,
+        0.7799999713897705,
+        0.6200000047683716,
+        1.0
+      ],
+      "type": "ProgressBar",
+      "value": 0.6000000238418579,
+      "visible": true,
+      "width": 327.0,
+      "x": 65.0,
+      "y": 445.0
+    },
+    {
+      "checked": false,
+      "color": [
+        0.11999999731779099,
+        0.41999998688697815,
+        0.6700000166893005,
+        1.0
+      ],
+      "fill_texture": "",
+      "font_path": "",
+      "font_size": 24.0,
+      "handle_texture": "",
+      "height": 48.0,
+      "highlighted": {
+        "color": [
+          0.20000000298023224,
+          0.6000000238418579,
+          0.8199999928474426,
+          1.0
+        ],
+        "duration": 0.18000000715255737,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0800000429153442,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "Animation"
+      },
+      "id": 9,
+      "image_path": "",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "name": "AnimatedButton",
+      "normal": {
+        "color": [
+          0.11999999731779099,
+          0.41999998688697815,
+          0.6700000166893005,
+          1.0
+        ],
+        "duration": 0.11999999731779099,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 1.0,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "transition": "None"
+      },
+      "normal_return_duration": 0.11999999731779099,
+      "options": [
+        "Option 1",
+        "Option 2"
+      ],
+      "pressed": {
+        "color": [
+          0.07999999821186066,
+          0.2199999988079071,
+          0.4000000059604645,
+          1.0
+        ],
+        "duration": 0.10000000149011612,
+        "frames": [],
+        "frames_per_second": 12.0,
+        "loop_frames": true,
+        "scale": 0.9300000071525574,
+        "sprite_path": "",
+        "text_color": [
+          1.0,
+          0.9200000166893005,
+          0.6000000238418579,
+          1.0
+        ],
+        "transition": "Animation"
+      },
+      "selected": 0,
+      "text": "Animated Button",
+      "text_color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "type": "Button",
+      "value": 0.5,
+      "visible": true,
+      "width": 327.0,
+      "x": 65.0,
+      "y": 495.0
+    },
+    {
+      "custom_properties": {
+        "Start count": 4
+      },
+      "custom_type": "Click Counter",
+      "height": 48.0,
+      "id": 11,
+      "name": "Click Counter 11",
+      "type": "Custom",
+      "visible": true,
+      "width": 200.0,
+      "x": 517.1823120117188,
+      "y": 81.0
+    }
+  ],
+  "height": 720,
+  "version": 3,
+  "width": 1280
+}

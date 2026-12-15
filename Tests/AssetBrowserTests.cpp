@@ -25,6 +25,8 @@ int main()
     CHECK(GetAssetVisual("folder",true)==AssetVisual::Folder);
     CHECK(GetAssetVisual("A.CPP",false)==AssetVisual::Script);
     CHECK(GetAssetVisual("A.animgraph",false)==AssetVisual::Animation);
+    CHECK(GetAssetVisual("A.UI",false)==AssetVisual::UI);
+    CHECK(GetAssetVisual("Menu.OTF",false)==AssetVisual::Font);
     CHECK(GetAssetVisual("A.wav",false)==AssetVisual::Audio);
     CHECK(GetAssetVisual("A.png",false)==AssetVisual::Texture);
     CHECK(GetAssetVisual("A.material",false)==AssetVisual::Material);

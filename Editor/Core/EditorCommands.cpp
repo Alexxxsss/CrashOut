@@ -16,6 +16,7 @@ namespace EditorHistory
         auto Fields(const TransformComponent& a) { return std::tuple(V3(a.position),V4(a.rotation),V3(a.scale)); }
         auto Fields(const RelationshipComponent& a) { return std::tie(a.parent); }
         auto Fields(const MeshComponent& a) { return std::tie(a.assetPath,a.castShadows); }
+        auto Fields(const UICanvasComponent& a) { return std::tie(a.assetPath,a.enabled,a.sortOrder); }
         auto Fields(const AnimatorComponent& a) { return std::tie(a.graphPath,a.enabled,a.speed); }
         auto Fields(const CameraComponent& a)
         { return std::tuple(a.fov,a.nearPlane,a.farPlane,a.primary,a.backgroundMode,V3(a.backgroundColor),a.postFx); }
@@ -66,6 +67,10 @@ namespace EditorHistory
         { return bool(a)==bool(b) && (!a || Same(*a,*b)); }
 
         template<class T> T AuthoringCopy(const T& value) { return value; }
+        UICanvasComponent AuthoringCopy(const UICanvasComponent& a)
+        {
+            UICanvasComponent out; out.assetPath=a.assetPath; out.enabled=a.enabled; out.sortOrder=a.sortOrder; return out;
+        }
         AnimatorComponent AuthoringCopy(const AnimatorComponent& value)
         {
             AnimatorComponent out;

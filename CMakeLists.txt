@@ -28,6 +28,38 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY
 
 include(CTest)
 
+# Shared ImGui target for the editor and game UI runtime.
+set(IMGUI_DIR "${PROJECT_SOURCE_DIR}/Editor/External/ImGui")
+
+add_library(ImGui STATIC
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_demo.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+)
+
+target_include_directories(ImGui PUBLIC
+    ${IMGUI_DIR}
+    ${IMGUI_DIR}/backends
+)
+
+# ============================================================
+# ImGui backends
+# ============================================================
+target_sources(ImGui PRIVATE
+    ${IMGUI_DIR}/backends/imgui_impl_win32.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp
+)
+
+target_link_libraries(ImGui PRIVATE
+    d3d11
+    d3dcompiler
+    dwmapi
+    gdi32
+)
+
+
 add_subdirectory(CrashOut)
 add_subdirectory(GameScripts)
 add_subdirectory(Sandbox)

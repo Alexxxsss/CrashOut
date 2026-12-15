@@ -8,7 +8,7 @@ struct ID3D11Device;
 
 enum class AssetVisual
 {
-    Folder, Script, Animation, Audio, Texture, Material, Model, Skybox,
+    Folder, Script, Animation, Audio, Texture, Material, Model, Skybox, UI, Font,
     Shader, Scene, Prefab, Archive, File
 };
 
