@@ -196782,6 +196782,14 @@
               "part": 4
             },
             {
+              "asset_path": "Assets/Textures/Roof.material",
+              "part": 6
+            },
+            {
+              "asset_path": "Assets/Textures/Roof.material",
+              "part": 7
+            },
+            {
               "asset_path": "Assets/Textures/Wood.material",
               "part": 14
             },
