@@ -6,6 +6,8 @@ A game engine made for learning about lowlevel programming in cpp and have somet
 
 [![Vibe score](https://isvibecoded.com/api/badge?repo=Alexxxsss/CrashOut)](https://isvibecoded.com/Alexxxsss/CrashOut)
 
+<img width="1898" height="982" alt="image" src="https://github.com/user-attachments/assets/a4ee4637-bb69-489b-bf90-dc1acfcb99c1" />
+
 
 <img width="1899" height="982" alt="image" src="https://github.com/user-attachments/assets/a85fbade-f456-41db-b89c-f1560ef9619d" />
 
