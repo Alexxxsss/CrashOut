@@ -11,6 +11,8 @@ namespace CrashOut
     {
     public:
         static void Save(const Scene& scene, const std::filesystem::path& path);
+        // Atomic write for pre-serialized snapshots (safe to call from a worker thread).
+        static void WriteSnapshotFile(const std::string& data, const std::filesystem::path& path);
         static std::unique_ptr<Scene> Load(const std::filesystem::path& path,
             ResourceManager& resources);
         // Full scene snapshots preserve entity IDs, hierarchy, and scene settings.

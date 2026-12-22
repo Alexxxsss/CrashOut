@@ -2,6 +2,7 @@
 // Shared screen-space presentation used by the editor and the standalone player.
 #include "UICanvas.h"
 #include "UIObjectPreview.h"
+#include "Ecs/Components.h"
 #include "Ecs/Registry.h"
 #include "Resources/ResourceManager.h"
 #include "Renderer/Texture.h"
@@ -152,6 +153,7 @@ namespace CrashOut::UI
         switch(type)
         {
         case UIElementType::Image:
+        {
             if(!Sprite(draw,visual.spritePath,resources,a,b,bg))
             {
                 draw->AddRectFilled(a,b,IM_COL32(57,65,78,255));
@@ -160,8 +162,21 @@ namespace CrashOut::UI
                 text("Image");
             }
             break;
-        case UIElementType::Panel: background();break;
-        case UIElementType::Text: if(!visual.spritePath.empty())background();text(e.text);break;
+        }
+        case UIElementType::Panel:
+        {
+            background();
+            break;
+        }
+        case UIElementType::Text:
+        {
+            if(!visual.spritePath.empty())
+            {
+                background();
+            }
+            text(e.text);
+            break;
+        }
         case UIElementType::Slider:
         case UIElementType::ProgressBar:
         {
@@ -172,7 +187,10 @@ namespace CrashOut::UI
             if(type==UIElementType::ProgressBar)
             {
                 ImVec2 fillMax{cx,b.y};
-                if(!Sprite(draw,e.fillTexturePath,resources,a,fillMax,fg))draw->AddRectFilled(a,fillMax,fg,round);
+                if(!Sprite(draw,e.fillTexturePath,resources,a,fillMax,fg))
+                {
+                    draw->AddRectFilled(a,fillMax,fg,round);
+                }
             }
             else
             {
@@ -181,9 +199,13 @@ namespace CrashOut::UI
                 const ImVec2 left{a.x,cy-3*s},right{b.x,cy+3*s},fillMax{cx,cy+3*s};
                 draw->AddRectFilled(left,right,IM_COL32(22,25,32,220),3*s);
                 if(!Sprite(draw,e.fillTexturePath,resources,left,fillMax,fg))
+                {
                     draw->AddRectFilled(left,fillMax,fg,3*s);
+                }
                 if(!Sprite(draw,e.handleTexturePath,resources,{cx-r,cy-r},{cx+r,cy+r},fg))
+                {
                     draw->AddCircleFilled({cx,cy},r,fg);
+                }
             }
             break;
         }
@@ -191,22 +213,48 @@ namespace CrashOut::UI
         {
             background();
             const ImVec2 ca{a.x+8*s,a.y+8*s},cb{a.x+32*s,a.y+32*s};
-            if(!Sprite(draw,e.handleTexturePath,resources,ca,cb,fg))draw->AddRect(ca,cb,fg,3*s);
+            if(!Sprite(draw,e.handleTexturePath,resources,ca,cb,fg))
+            {
+                draw->AddRect(ca,cb,fg,3*s);
+            }
             if(e.checked&&!Sprite(draw,e.fillTexturePath,resources,ca,cb,fg))
+            {
                 draw->AddRectFilled({a.x+12*s,a.y+12*s},{a.x+28*s,a.y+28*s},fg,2*s);
-            text(e.text);break;
+            }
+            text(e.text);
+            break;
         }
         case UIElementType::Dropdown:
+        {
             background();
-            if(e.selected>=0 && size_t(e.selected)<e.options.size())text(e.options[e.selected],false);
+            if(e.selected>=0 && static_cast<size_t>(e.selected)<e.options.size())
+            {
+                text(e.options[e.selected],false);
+            }
             if(!Sprite(draw,e.handleTexturePath,resources,{b.x-24*s,(a.y+b.y)*.5f-9*s},
                 {b.x-6*s,(a.y+b.y)*.5f+9*s},fg))
+            {
                 draw->AddTriangleFilled({b.x-20*s,(a.y+b.y)*.5f-3*s},{b.x-8*s,(a.y+b.y)*.5f-3*s},
                     {b.x-14*s,(a.y+b.y)*.5f+4*s},fg);
+            }
             break;
-        case UIElementType::InputField: background();text(e.text.empty()?"Enter text...":e.text,false);break;
-        case UIElementType::Button: background();text(e.text);break;
-        default: break;
+        }
+        case UIElementType::InputField:
+        {
+            background();
+            text(e.text.empty()?"Enter text...":e.text,false);
+            break;
+        }
+        case UIElementType::Button:
+        {
+            background();
+            text(e.text);
+            break;
+        }
+        default:
+        {
+            break;
+        }
         }
         draw->PopClipRect();
         PaintCustom(e,view,resources);
@@ -321,7 +369,7 @@ namespace CrashOut::UI
         {
             auto& canvas=*registry.GetComponent<UICanvasComponent>(id);
             if(canvas.loadedPath!=canvas.assetPath)ReloadUICanvas(canvas,resources);
-            if(!canvas.enabled||canvas.assetPath.empty()||!canvas.loadError.empty())
+            if(!canvas.enabled||!IsEntityActive(registry,id)||canvas.assetPath.empty()||!canvas.loadError.empty())
             {
                 for(auto& e:canvas.layout.elements)e.clicked=e.hovered=e.held=e.pointerPressed=e.pointerReleased=false;
                 continue;
@@ -343,6 +391,85 @@ namespace CrashOut::UI
                 else DrawElement(e,view,resources,interactive);
             }
             ImGui::PopClipRect();ImGui::PopID();
+        }
+        // Draw active In Game Stats FPS/frame-time UI overlay in the top-right corner.
+        if (const auto* statsPool = registry.GetPool<InGameStatsComponent>())
+        {
+            const InGameStatsComponent* activeStats = nullptr;
+            for (const auto& [sId, stats] : statsPool->data)
+            {
+                if (stats.enabled && IsEntityActive(registry, sId))
+                {
+                    activeStats = &stats;
+                    break;
+                }
+            }
+            if (activeStats && (activeStats->showFps || activeStats->showFrameTime))
+            {
+                static float sSmoothedDt = 1.0f / 60.0f;
+                const float rawDt = ImGui::GetIO().DeltaTime;
+                if (rawDt > 0.0001f && rawDt < 1.0f)
+                {
+                    sSmoothedDt += (rawDt - sSmoothedDt) * 0.12f;
+                }
+                const float fps = (sSmoothedDt > 0.0001f) ? (1.0f / sSmoothedDt) : 0.0f;
+                const float ms = sSmoothedDt * 1000.0f;
+
+                char fpsText[32] = {};
+                char msText[32] = {};
+                if (activeStats->showFps)
+                {
+                    std::snprintf(fpsText, sizeof(fpsText), "%.0f FPS", fps);
+                }
+                if (activeStats->showFrameTime)
+                {
+                    std::snprintf(msText, sizeof(msText), "%.1f ms", ms);
+                }
+
+                ImFont* font = ImGui::GetFont();
+                const float scale = std::clamp(activeStats->fontScale, 0.6f, 2.5f);
+                const float fontSize = ImGui::GetFontSize() * scale;
+                const ImVec2 fpsSize = activeStats->showFps ? font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, fpsText) : ImVec2(0.0f, 0.0f);
+                const float msFontSize = fontSize * 0.80f;
+                const ImVec2 msSize = activeStats->showFrameTime ? font->CalcTextSizeA(msFontSize, FLT_MAX, 0.0f, msText) : ImVec2(0.0f, 0.0f);
+                const float padX = 10.0f * scale;
+                const float padY = 6.0f * scale;
+                const float gapY = (activeStats->showFps && activeStats->showFrameTime) ? (2.0f * scale) : 0.0f;
+                const float boxW = (std::max)(fpsSize.x, msSize.x) + padX * 2.0f;
+                const float boxH = fpsSize.y + msSize.y + gapY + padY * 2.0f;
+
+                const ImVec2 boxMax(max.x - activeStats->marginX, min.y + activeStats->marginY + boxH);
+                const ImVec2 boxMin(boxMax.x - boxW, min.y + activeStats->marginY);
+
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                draw->PushClipRect(min, max, true);
+                if (activeStats->showBackground)
+                {
+                    draw->AddRectFilled(boxMin, boxMax, IM_COL32(18, 18, 20, 195), 5.0f * scale);
+                    draw->AddRect(boxMin, boxMax, IM_COL32(255, 255, 255, 38), 5.0f * scale, 0, 1.0f);
+                }
+                ImU32 fpsCol = ImGui::ColorConvertFloat4ToU32(ImVec4(
+                    activeStats->textColor.x, activeStats->textColor.y,
+                    activeStats->textColor.z, activeStats->textColor.w));
+                if (activeStats->colorByPerformance)
+                {
+                    fpsCol = (fps >= 55.0f)
+                        ? IM_COL32(96, 224, 128, 255)
+                        : ((fps >= 30.0f) ? IM_COL32(245, 196, 72, 255) : IM_COL32(242, 92, 92, 255));
+                }
+                float textY = boxMin.y + padY;
+                if (activeStats->showFps)
+                {
+                    draw->AddText(font, fontSize, ImVec2(boxMax.x - padX - fpsSize.x, textY), fpsCol, fpsText);
+                    textY += fpsSize.y + gapY;
+                }
+                if (activeStats->showFrameTime)
+                {
+                    const ImU32 msCol = IM_COL32(205, 210, 218, 230);
+                    draw->AddText(font, msFontSize, ImVec2(boxMax.x - padX - msSize.x, textY), msCol, msText);
+                }
+                draw->PopClipRect();
+            }
         }
         ImGui::SetCursorScreenPos(cursor);
         ImGui::Dummy({0,0});

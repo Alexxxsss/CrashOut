@@ -1,6 +1,7 @@
 #include "EditorWindow.h"
+#include <dwmapi.h>
 #include <iostream>
-#include <Input/InputSystem.h>
+#include "Input/InputSystem.h"
 #include <memory>
 #include "imgui.h"
 #include "imgui_impl_win32.h"
@@ -73,16 +74,22 @@ LRESULT EditorWindow::HandleMessage(
     }
 
     case WM_CLOSE:
+    {
         if (!myCloseCallback || myCloseCallback())
+        {
             DestroyWindow(hwnd);
+        }
         return 0;
+    }
 
     case WM_DESTROY:
+    {
         std::cout << "Window is closing..."
             << std::endl;
 
         PostQuitMessage(0);
         return 0;
+    }
     case WM_KILLFOCUS:
     {
         if (myInputHandler)
@@ -94,9 +101,11 @@ LRESULT EditorWindow::HandleMessage(
         return 0;
     }
     default:
+    {
         return DefWindowProcW(
             hwnd, uMsg, wParam, lParam
         );
+    }
     }
 }
 
@@ -133,6 +142,16 @@ bool EditorWindow::StartUpWindow(int width, int height, const wchar_t* title)
         std::cerr << "Failed to create window!" << std::endl;
         return false;
     }
+
+    // Apply dark title bar close to black matching CrashOut's menu bar (Win10/11).
+    BOOL useDarkMode = TRUE;
+    DwmSetWindowAttribute(myHwnd, 20, &useDarkMode, sizeof(useDarkMode)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    COLORREF captionColor = RGB(22, 22, 24);
+    COLORREF borderColor = RGB(22, 22, 24);
+    COLORREF textColor = RGB(230, 232, 238);
+    DwmSetWindowAttribute(myHwnd, 35, &captionColor, sizeof(captionColor)); // DWMWA_CAPTION_COLOR
+    DwmSetWindowAttribute(myHwnd, 34, &borderColor, sizeof(borderColor));   // DWMWA_BORDER_COLOR
+    DwmSetWindowAttribute(myHwnd, 36, &textColor, sizeof(textColor));       // DWMWA_TEXT_COLOR
 
     ShowWindow(myHwnd, SW_SHOWDEFAULT);
 

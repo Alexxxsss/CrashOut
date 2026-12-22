@@ -49,10 +49,19 @@ void Material::Use(const DirectX::XMFLOAT3& cameraPosition)
     UINT flags = 0;
     for (UINT i=0;i<textures.size();++i)
     {
-        if (textures[i]) { textures[i]->Bind(*myRenderer, slots[i]); flags |= 1u << i; }
-        else { ID3D11ShaderResourceView* empty = nullptr; context->PSSetShaderResources(slots[i],1,&empty); }
+        if (textures[i])
+        {
+            textures[i]->Bind(*myRenderer, slots[i]);
+            flags |= 1u << i;
+        }
+        else
+        {
+            ID3D11ShaderResourceView* empty = nullptr;
+            context->PSSetShaderResources(slots[i], 1, &empty);
+        }
     }
-    struct Data {
+    struct Data
+    {
         DirectX::XMFLOAT4 color, emission, factors, camera, custom;
         UINT flags, transparent, unlit, pad;
         DirectX::XMFLOAT4 tileSize;

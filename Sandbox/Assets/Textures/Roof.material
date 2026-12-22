@@ -1,5 +1,5 @@
 {
-  "albedo": "Assets/Textures/Rooftiles_BaseColor.png",
+  "albedo": "Assets/Textures/RoofTiles1_BaseColor.png",
   "alpha_cutoff": 0.0,
   "color": [
     1.0,
@@ -22,8 +22,8 @@
   "emissive_map": "",
   "metallic": 0.0,
   "metallic_map": "",
-  "normal": "",
-  "normal_strength": 1.0,
+  "normal": "Assets/Textures/RoofTiles1_Normal.png",
+  "normal_strength": 1.3839999437332153,
   "occlusion": "",
   "pixel_shader": "",
   "roughness": 0.6499999761581421,

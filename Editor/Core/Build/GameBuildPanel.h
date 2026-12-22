@@ -30,4 +30,5 @@ private:
     std::string myStatus;
     bool myOpen = false;
     bool myRefreshOnOpen = false;
+    bool myPackAssets = true;
 };

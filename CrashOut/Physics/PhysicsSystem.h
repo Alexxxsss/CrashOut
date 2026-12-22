@@ -44,7 +44,7 @@ public:
 
     const std::vector<CollisionEvent>& GetCollisionEvents() const
     {
-        return m_CollisionEvents;
+        return myCollisionEvents;
     }
 
     b3Counters GetCounters() const;
@@ -88,7 +88,7 @@ private:
         std::unique_ptr<b3MeshData, decltype(&b3DestroyMesh)> mesh{nullptr,b3DestroyMesh};
         std::unique_ptr<b3HeightFieldData, decltype(&b3DestroyHeightField)> height{nullptr,b3DestroyHeightField};
     };
-    std::unordered_map<Entity,AdditionalColliderState> m_AdditionalColliders;
+    std::unordered_map<Entity,AdditionalColliderState> myAdditionalColliders;
     void EnsureAdditionalColliders(Registry& registry);
     void EnsureAdditionalCollider(Registry& registry, Entity entity, ColliderKind kind);
 
@@ -100,14 +100,14 @@ private:
         bool isSensor = false;
         std::array<float, 16> geometry{};
     };
-    std::unordered_map<Entity, StandaloneBoxState> m_StandaloneBoxes;
+    std::unordered_map<Entity, StandaloneBoxState> myStandaloneBoxes;
     void EnsureStandaloneBoxes(Registry& registry);
     void SyncPhysicsToECS(Registry& registry);
     void SyncECSToPhysics(Registry& registry);
-    b3WorldId m_worldId = b3_nullWorldId;
+    b3WorldId myWorldId = b3_nullWorldId;
 
-    std::vector<CollisionEvent> m_CollisionEvents;
-    std::unordered_map<uint64_t, Entity> m_ShapeOwners;
-    std::vector<uint64_t> m_RetiredShapes;
+    std::vector<CollisionEvent> myCollisionEvents;
+    std::unordered_map<uint64_t, Entity> myShapeOwners;
+    std::vector<uint64_t> myRetiredShapes;
     void CollectCollisionEvents();
 };

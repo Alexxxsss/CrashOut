@@ -95,7 +95,7 @@ void LightingSystem::UpdateAndBind(Registry& registry)
     {
         for (const auto& [entity, light] : pool->data)
         {
-            if (!light.enabled || gpu.directionalCount >= MaxDirectionalLights)
+            if (!light.enabled || !IsEntityActive(registry, entity) || gpu.directionalCount >= MaxDirectionalLights)
                 continue;
 
             const XMFLOAT3 dir = Normalized(light.direction);
@@ -111,7 +111,7 @@ void LightingSystem::UpdateAndBind(Registry& registry)
         for (const auto& [entity, light] : pool->data)
         {
             const auto* transform = registry.GetComponent<TransformComponent>(entity);
-            if (!light.enabled || !transform || light.range <= 0.0f ||
+            if (!light.enabled || !IsEntityActive(registry, entity) || !transform || light.range <= 0.0f ||
                 gpu.pointCount >= MaxPointLights)
                 continue;
 
@@ -141,7 +141,7 @@ void LightingSystem::UpdateAndBind(Registry& registry)
         for (const auto& [entity, light] : pool->data)
         {
             const auto* transform = registry.GetComponent<TransformComponent>(entity);
-            if (!light.enabled || !transform || light.range <= 0.0f ||
+            if (!light.enabled || !IsEntityActive(registry, entity) || !transform || light.range <= 0.0f ||
                 gpu.spotCount >= MaxSpotLights)
                 continue;
 

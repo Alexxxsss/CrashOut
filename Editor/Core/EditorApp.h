@@ -1,11 +1,11 @@
 #pragma once
-#include <CrashOut/Core/Engine.h>
-#include <CrashOut/Scene/Scene.h>
-#include <CrashOut/Renderer/DebugDraw/GizmoSystem.h>
+#include "CrashOut/Core/Engine.h"
+#include "CrashOut/Scene/Scene.h"
+#include "CrashOut/Renderer/DebugDraw/GizmoSystem.h"
 #include "EditorWindow.h"
-#include <Resources/ResourceManager.h>
-#include <Renderer/SceneRenderTarget.h>
-#include <Renderer/PostProcessSystem.h>
+#include "Resources/ResourceManager.h"
+#include "Renderer/SceneRenderTarget.h"
+#include "Renderer/PostProcessSystem.h"
 #include "InspectorPanel/Inspector.h"
 #include "HierarchyPanel/Hierarchy.h"
 #include "Scene/SceneRuntime.h"
@@ -20,6 +20,7 @@
 #include "SceneViewControls.h"
 #include "ProjectSettingsPanel.h"
 #include "ProfilerPanel.h"
+#include "ConsolePanel.h"
 #include <string>
 #include <optional>
 class EditorApp
@@ -59,7 +60,7 @@ private:
 	ShadowSystem shadowSystem;
 	SceneRenderTarget sceneTarget;
     PostProcessSystem postProcess;
-	RasterState resterState;
+	RasterState myRasterState;
 	std::shared_ptr<Texture> defaultTexture;
 	std::shared_ptr<Material> defaultMaterial;
 	std::shared_ptr<Shader> shader;
@@ -94,6 +95,7 @@ private:
 	bool useGameCamera = false;
 	bool useGizmos = false;
 	ProfilerPanel profilerPanel;
+	ConsolePanel myConsolePanel;
 	CommonUtilities::InputHandler* inputHandler;
 
 	CrashOut::ScriptModule scriptModule;

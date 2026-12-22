@@ -651,6 +651,220 @@ int main()
         CHECK(ShadowViewDistance(256,.1f,100,noTerrain)==100);
         CHECK(ShadowViewDistance(256,.1f,50000,500)==628);
         CHECK(ShadowViewDistance(256,.1f,600,500)==600);
+
+        // Auto-place foliage respects height/steepness rules, blocks manual painting,
+        // resists erasing, survives JSON round-trip, and clears when disabled.
+        {
+            TerrainData autoTerrain;
+            autoTerrain.chunksX = 1;
+            autoTerrain.chunksZ = 1;
+            autoTerrain.cellSize = 1.0f;
+            autoTerrain.heightResolution = 32;
+            autoTerrain.textureResolution = 32;
+            // Build a gentle ramp along X so height goes from 0 to 20.
+            for(int z = 0; z <= autoTerrain.Depth(); ++z)
+            {
+                for(int x = 0; x <= autoTerrain.Width(); ++x)
+                {
+                    TerrainSample sample;
+                    sample.height = (static_cast<float>(x) / static_cast<float>(autoTerrain.Width())) * 20.0f;
+                    autoTerrain.samples[z * autoTerrain.HeightStride() + x] = sample;
+                }
+            }
+            TerrainPlantSpecies autoSpecies;
+            autoSpecies.kind = 0;
+            autoSpecies.asset = "Assets/Models/Tree.obj";
+            autoSpecies.name = "SlopeTree";
+            autoSpecies.spacing = 2.0f;
+            autoSpecies.autoPlace = true;
+            autoSpecies.autoPlaceMode = TerrainFoliagePlaceMode::HeightAndSteepness;
+            autoSpecies.autoMinHeight = 8.0f;
+            autoSpecies.autoMaxHeight = 14.0f;
+            autoSpecies.autoMinSteepness = 0.0f;
+            autoSpecies.autoMaxSteepness = 60.0f;
+            autoSpecies.autoDensity = 1.0f;
+            autoSpecies.autoSeed = 42u;
+            const int autoIndex = autoTerrain.AddSpecies(autoSpecies);
+            CHECK(autoIndex == 0);
+            CHECK(!autoTerrain.plants.empty());
+            for(const auto& plant : autoTerrain.plants)
+            {
+                const float h = autoTerrain.Height(plant.x, plant.z);
+                CHECK(h >= 8.0f && h <= 14.0f);
+            }
+            const size_t autoCount = autoTerrain.plants.size();
+
+            // Manual brush placement must be rejected when autoPlace is enabled.
+            TerrainBrush manualBrush;
+            manualBrush.tool = TerrainTool::FoliageMesh;
+            manualBrush.species = autoIndex;
+            manualBrush.radius = 8.0f;
+            manualBrush.strength = 10.0f;
+            CHECK(!autoTerrain.Paint(16.0f, 16.0f, manualBrush, 0.5f, 1u));
+            CHECK(autoTerrain.plants.size() == autoCount);
+
+            // Erase brush must not remove auto-placed plants.
+            TerrainBrush eraseBrush;
+            eraseBrush.tool = TerrainTool::Erase;
+            eraseBrush.radius = 32.0f;
+            eraseBrush.strength = 10.0f;
+            CHECK(!autoTerrain.Paint(16.0f, 16.0f, eraseBrush, 0.5f, 1u));
+            CHECK(autoTerrain.plants.size() == autoCount);
+
+            // Serialization round-trip preserves all auto-place settings.
+            const auto encoded = EncodeTerrain(autoTerrain);
+            const auto decoded = DecodeTerrain(encoded);
+            CHECK(decoded.species[0] == autoTerrain.species[0]);
+            CHECK(decoded.plants.size() == autoCount);
+
+            // Toggling autoPlace off clears auto-placed plants and re-enables manual paint.
+            auto manualSpecies = autoTerrain.species[0];
+            manualSpecies.autoPlace = false;
+            CHECK(autoTerrain.EditSpecies(autoIndex, manualSpecies));
+            CHECK(autoTerrain.plants.empty());
+            CHECK(autoTerrain.Paint(16.0f, 16.0f, manualBrush, 0.5f, 1u));
+            CHECK(!autoTerrain.plants.empty());
+
+            // High density (> 1.0) spawns multiple plants per spacing cell.
+            TerrainData denseTerrain;
+            denseTerrain.chunksX = 1;
+            denseTerrain.chunksZ = 1;
+            TerrainPlantSpecies denseSpecies;
+            denseSpecies.kind = 1;
+            denseSpecies.asset = "Assets/Textures/Grass.png";
+            denseSpecies.spacing = 4.0f;
+            denseSpecies.autoPlace = true;
+            denseSpecies.autoDensity = 3.0f;
+            denseTerrain.AddSpecies(denseSpecies);
+            CHECK(denseTerrain.plants.size() > 120);
+        }
+
+        // Procedural terrain generator templates, manual-sculpt lock, bake, and JSON round-trip.
+        {
+            TerrainData genTerrain;
+            genTerrain.chunksX = 1;
+            genTerrain.chunksZ = 1;
+            genTerrain.heightResolution = 16;
+            genTerrain.textureResolution = 16;
+
+            for(int tplIdx = 0; tplIdx < static_cast<int>(TerrainTemplate::Count); ++tplIdx)
+            {
+                const auto tpl = static_cast<TerrainTemplate>(tplIdx);
+                CHECK(genTerrain.ApplyTerrainTemplate(tpl));
+                CHECK(genTerrain.autoGenerate);
+                CHECK(!genTerrain.samples.empty());
+                float minH = 999.0f;
+                float maxH = -999.0f;
+                for(const auto& [key, sample] : genTerrain.samples)
+                {
+                    CHECK(std::isfinite(sample.height) && std::abs(sample.height) <= 256.0f);
+                    minH = (std::min)(minH, sample.height);
+                    maxH = (std::max)(maxH, sample.height);
+                }
+                CHECK(maxH > minH);
+            }
+
+            // Manual sculpting is blocked while autoGenerate is enabled.
+            TerrainBrush sculptBrush;
+            sculptBrush.tool = TerrainTool::Raise;
+            sculptBrush.radius = 8.0f;
+            sculptBrush.strength = 5.0f;
+            const auto beforeSamples = genTerrain.samples;
+            CHECK(!genTerrain.Paint(16.0f, 16.0f, sculptBrush, 0.5f, 1u));
+            CHECK(genTerrain.samples == beforeSamples);
+
+            // JSON round-trip preserves auto_generate and generator settings.
+            const auto genJson = EncodeTerrain(genTerrain);
+            const auto genLoaded = DecodeTerrain(genJson);
+            CHECK(genLoaded.autoGenerate == genTerrain.autoGenerate);
+            CHECK(genLoaded.generator == genTerrain.generator);
+
+            // Baking keeps the generated heightmap and re-enables manual sculpting.
+            genTerrain.BakeGeneratedTerrain();
+            CHECK(!genTerrain.autoGenerate);
+            CHECK(genTerrain.samples == beforeSamples);
+            CHECK(genTerrain.Paint(16.0f, 16.0f, sculptBrush, 0.5f, 1u));
+            CHECK(genTerrain.samples != beforeSamples);
+
+            // Sand Dunes template generates valid heights.
+            CHECK(genTerrain.ApplyTerrainTemplate(TerrainTemplate::SandDunes));
+            CHECK(!genTerrain.samples.empty());
+
+            // Auto-generated roads deform heights and survive JSON round-trip.
+            TerrainData roadTerrain;
+            roadTerrain.chunksX = 1;
+            roadTerrain.chunksZ = 1;
+            roadTerrain.heightResolution = 16;
+            roadTerrain.textureResolution = 16;
+            roadTerrain.ApplyTerrainTemplate(TerrainTemplate::RollingHills);
+            roadTerrain.roads.enabled = true;
+            roadTerrain.roads.count = 2;
+            roadTerrain.roads.width = 4.0f;
+            roadTerrain.roads.blendWidth = 2.0f;
+            roadTerrain.roads.heightOffset = 1.5f;
+            const auto beforeRoads = roadTerrain.samples;
+            roadTerrain.GenerateRoads();
+            CHECK(roadTerrain.samples != beforeRoads);
+            const auto roadRoundTrip = DecodeTerrain(EncodeTerrain(roadTerrain));
+            CHECK(roadRoundTrip.roads == roadTerrain.roads);
+
+            // Road systems list can add, serialize, remove, and restore exact heights.
+            TerrainData sysRoadTerrain;
+            sysRoadTerrain.chunksX = 1;
+            sysRoadTerrain.chunksZ = 1;
+            sysRoadTerrain.heightResolution = 16;
+            sysRoadTerrain.textureResolution = 16;
+            sysRoadTerrain.ApplyTerrainTemplate(TerrainTemplate::RollingHills);
+            const auto baseBeforeRoadSystems = sysRoadTerrain.samples;
+            TerrainRoadSystem roadSys;
+            roadSys.name = "Main Road";
+            roadSys.count = 2;
+            roadSys.width = 4.0f;
+            roadSys.blendWidth = 2.0f;
+            roadSys.heightOffset = 1.5f;
+            roadSys.seed = 77u;
+            CHECK(sysRoadTerrain.AddRoadSystem(roadSys) == 0);
+            CHECK(sysRoadTerrain.roadSystems.size() == 1);
+            CHECK(sysRoadTerrain.samples != baseBeforeRoadSystems);
+            const auto sysRoadJson = EncodeTerrain(sysRoadTerrain);
+            const auto sysRoadLoaded = DecodeTerrain(sysRoadJson);
+            CHECK(sysRoadLoaded.roadSystems == sysRoadTerrain.roadSystems);
+            CHECK(sysRoadTerrain.RemoveRoadSystem(0));
+            CHECK(sysRoadTerrain.roadSystems.empty());
+            CHECK(sysRoadTerrain.samples == baseBeforeRoadSystems);
+            CHECK(sysRoadTerrain.roadBaseHeights.empty());
+
+            // TerrainObject footprints flatten the pad and smoothly lift surrounding ground.
+            TerrainData padTerrain;
+            padTerrain.chunksX = 1;
+            padTerrain.chunksZ = 1;
+            padTerrain.heightResolution = 32;
+            padTerrain.textureResolution = 32;
+            TerrainObjectFootprint housePad;
+            housePad.centerX = 16.0f;
+            housePad.centerZ = 16.0f;
+            housePad.targetHeight = 6.0f;
+            housePad.halfWidth = 3.0f;
+            housePad.halfDepth = 2.0f;
+            housePad.blendRadius = 4.0f;
+            CHECK(padTerrain.ApplyFootprints({ housePad }));
+            CHECK(std::abs(padTerrain.Height(16.0f, 16.0f) - 6.0f) < 0.01f);
+            CHECK(padTerrain.Height(21.0f, 16.0f) > 0.1f && padTerrain.Height(21.0f, 16.0f) < 5.9f);
+            CHECK(std::abs(padTerrain.Height(30.0f, 30.0f)) < 0.01f);
+
+            // Moving the house pad restores the old ground back to its original height.
+            housePad.centerX = 8.0f;
+            housePad.centerZ = 8.0f;
+            CHECK(padTerrain.ApplyFootprints({ housePad }));
+            CHECK(std::abs(padTerrain.Height(8.0f, 8.0f) - 6.0f) < 0.01f);
+            CHECK(std::abs(padTerrain.Height(16.0f, 16.0f)) < 0.01f);
+            CHECK(std::abs(padTerrain.Height(21.0f, 16.0f)) < 0.01f);
+
+            // Clearing all footprints restores the entire terrain cleanly.
+            CHECK(padTerrain.ApplyFootprints({}));
+            CHECK(std::abs(padTerrain.Height(8.0f, 8.0f)) < 0.01f);
+            CHECK(padTerrain.objectBaseHeights.empty());
+        }
         std::cout << "Terrain data tests passed\n";
         return 0;
     }

@@ -69,7 +69,7 @@ public:
     {
         std::vector<std::type_index> types;
 
-        for (const auto& [type, pool] : m_Pools)
+        for (const auto& [type, pool] : myPools)
         {
             if (pool->HasEntity(entity))
             {
@@ -82,32 +82,32 @@ public:
 
     Entity CreateEntity()
     {
-        if (m_NextEntityId > (std::numeric_limits<Entity>::max)())
+        if (myNextEntityId > (std::numeric_limits<Entity>::max)())
             throw std::overflow_error("Entity ID space exhausted");
-        return CreateEntity(static_cast<Entity>(m_NextEntityId));
+        return CreateEntity(static_cast<Entity>(myNextEntityId));
     }
 
     Entity CreateEntity(Entity id)
     {
-        if (id == 0 || !m_AliveEntities.insert(id).second)
+        if (id == 0 || !myAliveEntities.insert(id).second)
             throw std::runtime_error("Invalid or duplicate entity ID");
-        m_NextEntityId = (std::max)(m_NextEntityId,
+        myNextEntityId = (std::max)(myNextEntityId,
             static_cast<uint64_t>(id) + 1);
         return id;
     }
 
-    std::size_t GetEntityCount() const noexcept { return m_AliveEntities.size(); }
+    std::size_t GetEntityCount() const noexcept { return myAliveEntities.size(); }
 
     std::vector<Entity> GetEntities() const
     {
-        std::vector<Entity> entities(m_AliveEntities.begin(), m_AliveEntities.end());
+        std::vector<Entity> entities(myAliveEntities.begin(), myAliveEntities.end());
         std::sort(entities.begin(), entities.end());
         return entities;
     }
 
     bool HasEntity(Entity entity) const
     {
-        return m_AliveEntities.find(entity) != m_AliveEntities.end();
+        return myAliveEntities.find(entity) != myAliveEntities.end();
     }
 
     void DestroyEntity(Entity entity)
@@ -117,12 +117,12 @@ public:
             return;
         }
 
-        for (auto& [type, pool] : m_Pools)
+        for (auto& [type, pool] : myPools)
         {
             pool->RemoveEntity(entity);
         }
 
-        m_AliveEntities.erase(entity);
+        myAliveEntities.erase(entity);
     }
 
     template<typename T, typename... Args>
@@ -219,9 +219,9 @@ public:
         if (!HasEntity(entity))
             return false;
 
-        auto it = m_Pools.find(type);
+        auto it = myPools.find(type);
 
-        if (it == m_Pools.end())
+        if (it == myPools.end())
             return false;
 
         if (!it->second->HasEntity(entity))
@@ -236,9 +236,9 @@ public:
     template<typename T>
     ComponentPool<T>* GetPool()
     {
-        auto it = m_Pools.find(std::type_index(typeid(T)));
+        auto it = myPools.find(std::type_index(typeid(T)));
 
-        if (it == m_Pools.end())
+        if (it == myPools.end())
         {
             return nullptr;
         }
@@ -249,8 +249,8 @@ public:
     template<typename T>
     const ComponentPool<T>* GetPool() const
     {
-        auto it = m_Pools.find(std::type_index(typeid(T)));
-        return it == m_Pools.end() ? nullptr :
+        auto it = myPools.find(std::type_index(typeid(T)));
+        return it == myPools.end() ? nullptr :
             static_cast<const ComponentPool<T>*>(it->second.get());
     }
 
@@ -264,7 +264,7 @@ public:
 
     void Clear()
     {
-        std::vector<Entity> entities(m_AliveEntities.begin(), m_AliveEntities.end());
+        std::vector<Entity> entities(myAliveEntities.begin(), myAliveEntities.end());
 
         for (Entity entity : entities)
         {
@@ -273,19 +273,19 @@ public:
     }
 
 private:
-    uint64_t m_NextEntityId = 1;
-    std::unordered_set<Entity> m_AliveEntities;
+    uint64_t myNextEntityId = 1;
+    std::unordered_set<Entity> myAliveEntities;
 
-    std::unordered_map<std::type_index, std::shared_ptr<IComponentPool>> m_Pools;
+    std::unordered_map<std::type_index, std::shared_ptr<IComponentPool>> myPools;
 
     template<typename T>
     ComponentPool<T>* GetOrCreatePool()
     {
         std::type_index type = typeid(T);
-        if (m_Pools.find(type) == m_Pools.end())
+        if (myPools.find(type) == myPools.end())
         {
-            m_Pools[type] = std::make_shared<ComponentPool<T>>();
+            myPools[type] = std::make_shared<ComponentPool<T>>();
         }
-        return static_cast<ComponentPool<T>*>(m_Pools[type].get());
+        return static_cast<ComponentPool<T>*>(myPools[type].get());
     }
 };

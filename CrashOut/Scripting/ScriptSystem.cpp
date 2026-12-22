@@ -38,7 +38,7 @@ namespace CrashOut
 
         for (Entity entity : myScene->GetEntities())
         {
-            if (IsPendingDestruction(entity))
+            if (IsPendingDestruction(entity) || !IsEntityActive(ecs, entity))
                 continue;
 
             auto* component =
@@ -129,6 +129,7 @@ namespace CrashOut
             myScene->GetRegistry().HasEntity(
                 script.entity
             ) &&
+            IsEntityActive(myScene->GetRegistry(), script.entity) &&
             !IsPendingDestruction(script.entity);
     }
 
@@ -186,20 +187,25 @@ namespace CrashOut
             switch (event.type)
             {
             case CollisionEventType::Begin:
+            {
                 script.instance->OnCollisionEnter(other);
                 break;
-
+            }
             case CollisionEventType::End:
+            {
                 script.instance->OnCollisionExit(other);
                 break;
-
+            }
             case CollisionEventType::TriggerEnter:
+            {
                 script.instance->OnTriggerEnter(other);
                 break;
-
+            }
             case CollisionEventType::TriggerExit:
+            {
                 script.instance->OnTriggerExit(other);
                 break;
+            }
             }
         }
     }

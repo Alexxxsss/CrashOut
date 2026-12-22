@@ -1,4 +1,5 @@
 #include "UIAsset.h"
+#include "Core/AssetPack.h"
 #include <External/nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
@@ -110,13 +111,47 @@ namespace CrashOut
         e.y=20.f+float((elements.size()%8)*16);
         switch (type)
         {
-        case UIElementType::Image: e.width=160; e.height=120; e.color={1,1,1,1}; break;
-        case UIElementType::Panel: e.width=340; e.height=240; e.color={.10f,.13f,.19f,.90f}; break;
-        case UIElementType::Text: e.text="Text"; e.color={0,0,0,0}; break;
-        case UIElementType::InputField: e.text=""; break;
-        case UIElementType::Custom: e.text.clear(); e.color={0,0,0,0}; break;
-        case UIElementType::Slider: case UIElementType::ProgressBar: e.width=260; break;
-        default: break;
+        case UIElementType::Image:
+        {
+            e.width=160;
+            e.height=120;
+            e.color={1,1,1,1};
+            break;
+        }
+        case UIElementType::Panel:
+        {
+            e.width=340;
+            e.height=240;
+            e.color={.10f,.13f,.19f,.90f};
+            break;
+        }
+        case UIElementType::Text:
+        {
+            e.text="Text";
+            e.color={0,0,0,0};
+            break;
+        }
+        case UIElementType::InputField:
+        {
+            e.text="";
+            break;
+        }
+        case UIElementType::Custom:
+        {
+            e.text.clear();
+            e.color={0,0,0,0};
+            break;
+        }
+        case UIElementType::Slider:
+        case UIElementType::ProgressBar:
+        {
+            e.width=260;
+            break;
+        }
+        default:
+        {
+            break;
+        }
         }
         DefaultButtonStyles(e);
         elements.push_back(std::move(e));
@@ -220,9 +255,17 @@ namespace CrashOut
 
     UIAsset UIAsset::Load(const std::filesystem::path& path)
     {
-        std::ifstream file(path,std::ios::binary);
-        if(!file) throw std::runtime_error("Cannot open UI asset");
-        Json root; file>>root;
+        Json root;
+        if(auto packed=CrashOut::AssetPack::ReadText(path))
+        {
+            root=Json::parse(*packed);
+        }
+        else
+        {
+            std::ifstream file(path,std::ios::binary);
+            if(!file) throw std::runtime_error("Cannot open UI asset");
+            file>>root;
+        }
         const int version=root.at("version").get<int>();
         Require(version==1||version==2||version==3,"Unsupported UI asset version");
         UIAsset asset;
@@ -299,15 +342,43 @@ namespace CrashOut
         const auto& style=state==UIButtonState::Normal?e.normal:state==UIButtonState::Highlighted?e.highlighted:e.pressed;
         switch(style.transition)
         {
-        case UIButtonTransition::Color: out.color=style.color;break;
-        case UIButtonTransition::Sprite: if(!style.spritePath.empty())out.spritePath=style.spritePath;break;
-        case UIButtonTransition::TextColor: out.textColor=style.textColor;break;
-        case UIButtonTransition::Animation:
-            out.color=style.color;out.textColor=style.textColor;out.scale=style.scale;
-            if(!style.spritePath.empty())out.spritePath=style.spritePath;
-            if(!style.frames.empty()&&!style.frames.front().empty())out.spritePath=style.frames.front();
+        case UIButtonTransition::Color:
+        {
+            out.color=style.color;
             break;
-        default: break;
+        }
+        case UIButtonTransition::Sprite:
+        {
+            if(!style.spritePath.empty())
+            {
+                out.spritePath=style.spritePath;
+            }
+            break;
+        }
+        case UIButtonTransition::TextColor:
+        {
+            out.textColor=style.textColor;
+            break;
+        }
+        case UIButtonTransition::Animation:
+        {
+            out.color=style.color;
+            out.textColor=style.textColor;
+            out.scale=style.scale;
+            if(!style.spritePath.empty())
+            {
+                out.spritePath=style.spritePath;
+            }
+            if(!style.frames.empty()&&!style.frames.front().empty())
+            {
+                out.spritePath=style.frames.front();
+            }
+            break;
+        }
+        default:
+        {
+            break;
+        }
         }
         return out;
     }

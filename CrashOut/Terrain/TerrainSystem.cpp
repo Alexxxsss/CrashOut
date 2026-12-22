@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <unordered_set>
 #include <cstring>
+#include <iostream>
 #include <utility>
 #include <cwctype>
 
@@ -58,6 +59,7 @@ namespace CrashOut
         XMFLOAT4 eyeTime, wind;
     };
     static_assert(sizeof(FoliageFrameData)==32);
+    static_assert(sizeof(TerrainWaterShaderData)==112);
 
     struct FoliageGroup
     {
@@ -99,6 +101,20 @@ namespace CrashOut
             float modelRadius=0;
         };
         std::map<int,PlantAsset> plantAssets;
+        std::shared_ptr<Model> waterMesh;
+        int waterChunksX=0, waterChunksZ=0;
+        float waterCellSize=0.f, waterExtendRange=0.f;
+        bool waterExtend=false;
+        ComPtr<ID3D11Texture2D> waterHeightmapTex;
+        ComPtr<ID3D11ShaderResourceView> waterHeightmapSRV;
+        uint64_t waterHeightRevision=0;
+        int waterHeightChunksX=0, waterHeightChunksZ=0;
+        float waterHeightCellSize=0.f, waterMinY=0.f, waterMaxY=0.f;
+        ComPtr<ID3D11Buffer> waterConstants;
+        ComPtr<ID3D11SamplerState> waterSampler;
+        std::shared_ptr<Shader> waterShader;
+        std::string waterLoadedCustomShader;
+        bool waterCustomFailed=false;
         std::string error;
     };
 
@@ -570,7 +586,7 @@ namespace CrashOut
         auto* profile=Profiler::GetFrame();
         for(auto& [id,t]:pool->data)
         {
-            if(!registry.HasComponent<TransformComponent>(id)) continue;
+            if(!t.enabled || !IsEntityActive(registry,id) || !registry.HasComponent<TransformComponent>(id)) continue;
             if(!t.runtime.cache) t.runtime.cache=std::make_shared<TerrainRenderCache>();
             auto& c=*t.runtime.cache;
             try
@@ -741,6 +757,774 @@ namespace CrashOut
         return draws;
     }
 
+    void TerrainSystem::ReloadWaterShader(TerrainComponent& t)
+    {
+        if(!t.runtime.cache)
+        {
+            return;
+        }
+        auto& c=*t.runtime.cache;
+        c.waterShader.reset();
+        c.waterLoadedCustomShader.clear();
+        c.waterCustomFailed=false;
+        c.error.clear();
+    }
+
+    namespace
+    {
+        std::vector<float> BuildWaterAxisCoords(float aTotalSpan, float anExtend, bool anExtended, int aCoreSteps, int aBorderSteps)
+        {
+            std::vector<float> coords;
+            coords.reserve(static_cast<size_t>(aCoreSteps + 1 + (anExtended ? aBorderSteps * 2 : 0)));
+            if(anExtended && anExtend > 0.01f)
+            {
+                for(int i = aBorderSteps; i >= 1; --i)
+                {
+                    const float t = static_cast<float>(i) / static_cast<float>(aBorderSteps);
+                    // Denser rings near the shoreline border, wider toward the horizon.
+                    coords.push_back(-anExtend * (t * t));
+                }
+            }
+            for(int i = 0; i <= aCoreSteps; ++i)
+            {
+                const float t = static_cast<float>(i) / static_cast<float>(aCoreSteps);
+                coords.push_back(aTotalSpan * t);
+            }
+            if(anExtended && anExtend > 0.01f)
+            {
+                for(int i = 1; i <= aBorderSteps; ++i)
+                {
+                    const float t = static_cast<float>(i) / static_cast<float>(aBorderSteps);
+                    coords.push_back(aTotalSpan + anExtend * (t * t));
+                }
+            }
+            return coords;
+        }
+
+        std::shared_ptr<Model> BuildWaterMesh(Renderer& renderer, const TerrainData& t)
+        {
+            const float width = static_cast<float>(t.Width()) * t.HeightCellSize();
+            const float depth = static_cast<float>(t.Depth()) * t.HeightCellSize();
+            const bool extend = t.water.extendWater && t.water.extendRange > 0.01f;
+            const float ext = extend ? t.water.extendRange : 0.0f;
+
+            const int coreX = std::clamp(t.chunksX * 16, 32, 96);
+            const int coreZ = std::clamp(t.chunksZ * 16, 32, 96);
+            const int borderSteps = extend ? 10 : 0;
+
+            const auto xs = BuildWaterAxisCoords(width, ext, extend, coreX, borderSteps);
+            const auto zs = BuildWaterAxisCoords(depth, ext, extend, coreZ, borderSteps);
+            const int nx = static_cast<int>(xs.size());
+            const int nz = static_cast<int>(zs.size());
+
+            std::vector<Vertex> vertices;
+            vertices.reserve(static_cast<size_t>(nx) * nz);
+            for(int z = 0; z < nz; ++z)
+            {
+                for(int x = 0; x < nx; ++x)
+                {
+                    const float px = xs[static_cast<size_t>(x)];
+                    const float pz = zs[static_cast<size_t>(z)];
+                    vertices.push_back({ { px, 0.0f, pz }, { px / (std::max)(width, 1.0f), pz / (std::max)(depth, 1.0f) }, { 0.0f, 1.0f, 0.0f } });
+                }
+            }
+
+            std::vector<uint32_t> indices;
+            indices.reserve(static_cast<size_t>(nx - 1) * (nz - 1) * 6);
+            for(int z = 0; z < nz - 1; ++z)
+            {
+                for(int x = 0; x < nx - 1; ++x)
+                {
+                    const uint32_t a = static_cast<uint32_t>(z * nx + x);
+                    const uint32_t b = a + 1;
+                    const uint32_t c = a + static_cast<uint32_t>(nx);
+                    const uint32_t d = c + 1;
+                    indices.push_back(a);
+                    indices.push_back(c);
+                    indices.push_back(b);
+                    indices.push_back(b);
+                    indices.push_back(c);
+                    indices.push_back(d);
+                }
+            }
+            return MakeModel(renderer, vertices, indices);
+        }
+
+        void UpdateWaterHeightmap(Renderer& renderer, TerrainRenderCache& cache, const TerrainData& t)
+        {
+            const int srcW = t.Width();
+            const int srcD = t.Depth();
+            const int texW = (std::min)(srcW + 1, 256);
+            const int texH = (std::min)(srcD + 1, 256);
+            std::vector<float> heights(static_cast<size_t>(texW) * texH, 0.0f);
+            float minY = (std::numeric_limits<float>::max)();
+            float maxY = -(std::numeric_limits<float>::max)();
+            const float totalW = static_cast<float>(srcW) * t.HeightCellSize();
+            const float totalD = static_cast<float>(srcD) * t.HeightCellSize();
+            for(int y = 0; y < texH; ++y)
+            {
+                const float v = (texH > 1) ? static_cast<float>(y) / static_cast<float>(texH - 1) : 0.0f;
+                const float lz = v * totalD;
+                for(int x = 0; x < texW; ++x)
+                {
+                    const float u = (texW > 1) ? static_cast<float>(x) / static_cast<float>(texW - 1) : 0.0f;
+                    const float lx = u * totalW;
+                    const float h = t.Height(lx, lz);
+                    heights[static_cast<size_t>(y) * texW + x] = h;
+                    minY = (std::min)(minY, h);
+                    maxY = (std::max)(maxY, h);
+                }
+            }
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = static_cast<UINT>(texW);
+            desc.Height = static_cast<UINT>(texH);
+            desc.MipLevels = 1;
+            desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_R32_FLOAT;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            D3D11_SUBRESOURCE_DATA initData{};
+            initData.pSysMem = heights.data();
+            initData.SysMemPitch = static_cast<UINT>(texW * sizeof(float));
+            ComPtr<ID3D11Texture2D> tex;
+            DX::Check(renderer.GetDevice()->CreateTexture2D(&desc, &initData, tex.GetAddressOf()));
+            D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+            srvDesc.Format = desc.Format;
+            srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            srvDesc.Texture2D.MipLevels = 1;
+            ComPtr<ID3D11ShaderResourceView> srv;
+            DX::Check(renderer.GetDevice()->CreateShaderResourceView(tex.Get(), &srvDesc, srv.GetAddressOf()));
+            cache.waterHeightmapTex = std::move(tex);
+            cache.waterHeightmapSRV = std::move(srv);
+            cache.waterHeightRevision = t.geometryRevision;
+            cache.waterHeightChunksX = t.chunksX;
+            cache.waterHeightChunksZ = t.chunksZ;
+            cache.waterHeightCellSize = t.cellSize;
+            cache.waterMinY = (minY <= maxY) ? minY : 0.0f;
+            cache.waterMaxY = (minY <= maxY) ? maxY : 0.0f;
+        }
+    }
+
+    std::vector<TerrainWaterDraw> TerrainSystem::PrepareWater(Registry& registry, ResourceManager& resources,
+        const XMFLOAT3& eye, FXMMATRIX view, const BoundingFrustum& frustum)
+    {
+        std::vector<TerrainWaterDraw> waterDraws;
+        auto* pool = registry.GetPool<TerrainComponent>();
+        if(!pool)
+        {
+            return waterDraws;
+        }
+        using Clock = std::chrono::steady_clock;
+        static const auto start = Clock::now();
+        const float seconds = static_cast<float>(std::chrono::duration<double>(Clock::now() - start).count());
+        auto& renderer = resources.GetRenderer();
+
+        for(auto& [id, t] : pool->data)
+        {
+            if(!t.enabled || !t.water.enabled || !IsEntityActive(registry, id) || !registry.HasComponent<TransformComponent>(id))
+            {
+                continue;
+            }
+            if(!t.runtime.cache)
+            {
+                t.runtime.cache = std::make_shared<TerrainRenderCache>();
+            }
+            auto& c = *t.runtime.cache;
+            try
+            {
+                auto world = TransformSystem::GetWorldMatrix(registry, id);
+                const float det = XMVectorGetX(XMMatrixDeterminant(world));
+                if(!std::isfinite(det) || std::abs(det) < 1e-8f)
+                {
+                    continue;
+                }
+
+                // Ensure water mesh matches terrain size & extension settings.
+                if(!c.waterMesh ||
+                   c.waterChunksX != t.chunksX ||
+                   c.waterChunksZ != t.chunksZ ||
+                   c.waterCellSize != t.cellSize ||
+                   c.waterExtend != t.water.extendWater ||
+                   c.waterExtendRange != t.water.extendRange)
+                {
+                    c.waterMesh = BuildWaterMesh(renderer, t);
+                    c.waterChunksX = t.chunksX;
+                    c.waterChunksZ = t.chunksZ;
+                    c.waterCellSize = t.cellSize;
+                    c.waterExtend = t.water.extendWater;
+                    c.waterExtendRange = t.water.extendRange;
+                }
+
+                // Ensure heightmap texture stays synced for real shoreline depth & foam.
+                if(!c.waterHeightmapSRV ||
+                   c.waterHeightRevision != t.geometryRevision ||
+                   c.waterHeightChunksX != t.chunksX ||
+                   c.waterHeightChunksZ != t.chunksZ ||
+                   c.waterHeightCellSize != t.cellSize)
+                {
+                    UpdateWaterHeightmap(renderer, c, t);
+                }
+
+                if(!c.waterConstants)
+                {
+                    D3D11_BUFFER_DESC desc{};
+                    desc.ByteWidth = sizeof(TerrainWaterShaderData);
+                    desc.Usage = D3D11_USAGE_DEFAULT;
+                    desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+                    DX::Check(renderer.GetDevice()->CreateBuffer(&desc, nullptr, c.waterConstants.ReleaseAndGetAddressOf()));
+                }
+                if(!c.waterSampler)
+                {
+                    D3D11_SAMPLER_DESC sDesc{};
+                    sDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+                    sDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+                    sDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+                    sDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+                    sDesc.MaxLOD = D3D11_FLOAT32_MAX;
+                    DX::Check(renderer.GetDevice()->CreateSamplerState(&sDesc, c.waterSampler.ReleaseAndGetAddressOf()));
+                }
+
+                // Select built-in Water.hlsl or user-imported custom pixel shader.
+                const std::string wantedCustom = (t.water.style == TerrainWaterStyle::Custom) ? t.water.customShader : std::string{};
+                if(wantedCustom != c.waterLoadedCustomShader)
+                {
+                    c.waterShader.reset();
+                    c.waterCustomFailed = false;
+                }
+                if(!c.waterShader)
+                {
+                    const auto vsPath = AssetPath(L"Shaders/WaterVS.hlsl");
+                    const auto defaultPsPath = AssetPath(L"Shaders/Water.hlsl");
+                    if(!wantedCustom.empty() && !c.waterCustomFailed)
+                    {
+                        try
+                        {
+                            const auto customPsPath = resources.ResolveAssetPath(std::filesystem::u8path(wantedCustom));
+                            auto loaded = std::make_shared<Shader>();
+                            loaded->Init(&renderer);
+                            loaded->LoadVertexShader(vsPath);
+                            loaded->LoadPixelShader(customPsPath);
+                            loaded->CreateObjectConstantBuffer();
+                            c.waterShader = std::move(loaded);
+                            c.waterLoadedCustomShader = wantedCustom;
+                            c.error.clear();
+                        }
+                        catch(const std::exception& ex)
+                        {
+                            c.waterCustomFailed = true;
+                            c.waterLoadedCustomShader = wantedCustom;
+                            c.error = std::string("Water shader error: ") + ex.what();
+                            std::cerr << "[Water] " << c.error << '\n';
+                            c.waterShader = resources.LoadShader(vsPath, defaultPsPath);
+                        }
+                    }
+                    else
+                    {
+                        c.waterShader = resources.LoadShader(vsPath, defaultPsPath);
+                        c.waterLoadedCustomShader = wantedCustom;
+                    }
+                }
+
+                const float width = static_cast<float>(t.Width()) * t.HeightCellSize();
+                const float depth = static_cast<float>(t.Depth()) * t.HeightCellSize();
+                const float ext = t.water.extendWater ? t.water.extendRange : 0.0f;
+                BoundingBox localBounds(
+                    { width * 0.5f, t.water.level, depth * 0.5f },
+                    { width * 0.5f + ext, (std::max)(1.0f, t.water.waveHeight * 2.0f), depth * 0.5f + ext });
+                BoundingBox viewBounds;
+                localBounds.Transform(viewBounds, world * view);
+                if(frustum.Contains(viewBounds) == DISJOINT)
+                {
+                    continue;
+                }
+
+                TerrainWaterDraw draw;
+                draw.model = c.waterMesh;
+                draw.shader = c.waterShader;
+                XMStoreFloat4x4(&draw.world, world);
+                draw.constants = c.waterConstants;
+                draw.heightmap = c.waterHeightmapSRV;
+                draw.sampler = c.waterSampler;
+                draw.data.timeLevel = { seconds, t.water.level, static_cast<float>(t.water.style), t.water.opacity };
+                draw.data.waves = { t.water.waveHeight, t.water.waveSpeed, t.water.waveScale, t.water.foamWidth };
+                draw.data.bounds = { width, depth, c.waterMinY, c.waterMaxY };
+                draw.data.shallow = { t.water.shallowColor[0], t.water.shallowColor[1], t.water.shallowColor[2], c.waterHeightmapSRV ? 1.0f : 0.0f };
+                draw.data.deep = { t.water.deepColor[0], t.water.deepColor[1], t.water.deepColor[2], t.water.extendWater ? 1.0f : 0.0f };
+                draw.data.foam = { t.water.foamColor[0], t.water.foamColor[1], t.water.foamColor[2], t.water.extendRange };
+                draw.data.eye = { eye.x, eye.y, eye.z, 0.0f };
+                waterDraws.push_back(std::move(draw));
+            }
+            catch(const std::exception& e)
+            {
+                c.error = e.what();
+            }
+        }
+
+        // Also prepare water meshes for River and Lake Circle splines with createWater enabled.
+        auto* splinePool = registry.GetPool<TerrainSplineComponent>();
+        if(splinePool && !splinePool->data.empty())
+        {
+            struct SplineWaterCacheEntry
+            {
+                std::shared_ptr<Model> mesh;
+                std::shared_ptr<Shader> shader;
+                std::string loadedCustom;
+                bool customFailed = false;
+                ComPtr<ID3D11Buffer> constants;
+                ComPtr<ID3D11SamplerState> sampler;
+                // Signature to detect when mesh needs rebuilding.
+                int mode = -1;
+                bool followTerrain = false;
+                float width = 0.0f;
+                float waterLevelOffset = 0.0f;
+                uint64_t terrainGeoRev = 0;
+                Entity terrainId = 0;
+                std::vector<XMFLOAT3> points;
+                XMFLOAT4X4 world{};
+                float avgWaterY = 0.0f;
+                bool flatUseHeightmap = false;
+                BoundingBox localBounds{};
+            };
+            static std::map<Entity, SplineWaterCacheEntry> sSplineWaterCache;
+
+            // Prune destroyed or disabled spline entries.
+            for(auto it = sSplineWaterCache.begin(); it != sSplineWaterCache.end(); )
+            {
+                auto found = splinePool->data.find(it->first);
+                if(found == splinePool->data.end() || !found->second.enabled || !found->second.createWater ||
+                   (found->second.mode != TerrainSplineMode::River && found->second.mode != TerrainSplineMode::LakeCircle))
+                {
+                    it = sSplineWaterCache.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+
+            // Pick primary active terrain (if any) for real shoreline depth & foam heightmap.
+            Entity primaryTerrainId = 0;
+            TerrainComponent* primaryTerrain = nullptr;
+            XMMATRIX terrainWorld = XMMatrixIdentity();
+            XMMATRIX terrainInv = XMMatrixIdentity();
+            if(pool)
+            {
+                for(auto& [tId, tComp] : pool->data)
+                {
+                    if(tComp.enabled && IsEntityActive(registry, tId) && registry.HasComponent<TransformComponent>(tId))
+                    {
+                        const XMMATRIX tw = TransformSystem::GetWorldMatrix(registry, tId);
+                        const float det = XMVectorGetX(XMMatrixDeterminant(tw));
+                        if(std::isfinite(det) && std::abs(det) >= 1e-8f)
+                        {
+                            primaryTerrainId = tId;
+                            primaryTerrain = &tComp;
+                            terrainWorld = tw;
+                            terrainInv = XMMatrixInverse(nullptr, tw);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            auto evalCatmull = [](const std::vector<XMFLOAT3>& pts, size_t seg, float u, bool closed) -> XMFLOAT3
+            {
+                const size_t n = pts.size();
+                const auto& p0 = closed ? pts[(seg + n - 1) % n] : pts[seg == 0 ? 0 : seg - 1];
+                const auto& p1 = pts[seg % n];
+                const auto& p2 = closed ? pts[(seg + 1) % n] : pts[seg + 1];
+                const auto& p3 = closed ? pts[(seg + 2) % n] : pts[(seg + 2 < n) ? (seg + 2) : (n - 1)];
+                const float u2 = u * u;
+                const float u3 = u2 * u;
+                auto f = [&](float a, float b, float c, float d)
+                {
+                    return 0.5f * ((2.0f * b) + (-a + c) * u + (2.0f * a - 5.0f * b + 4.0f * c - d) * u2 + (-a + 3.0f * b - 3.0f * c + d) * u3);
+                };
+                return { f(p0.x, p1.x, p2.x, p3.x), f(p0.y, p1.y, p2.y, p3.y), f(p0.z, p1.z, p2.z, p3.z) };
+            };
+
+            for(const auto& [sId, sp] : splinePool->data)
+            {
+                if(!sp.enabled || !sp.createWater || !IsEntityActive(registry, sId) || !registry.HasComponent<TransformComponent>(sId))
+                {
+                    continue;
+                }
+                const bool isLake = (sp.mode == TerrainSplineMode::LakeCircle);
+                const bool isRiver = (sp.mode == TerrainSplineMode::River);
+                if(!isLake && !isRiver)
+                {
+                    continue;
+                }
+                if(sp.points.size() < (isLake ? 3u : 2u))
+                {
+                    continue;
+                }
+
+                const XMMATRIX spWorld = TransformSystem::GetWorldMatrix(registry, sId);
+                const bool useTerrainSpace = (primaryTerrain != nullptr);
+                const XMMATRIX toMeshSpace = useTerrainSpace ? (spWorld * terrainInv) : XMMatrixIdentity();
+                const XMMATRIX drawWorld = useTerrainSpace ? terrainWorld : spWorld;
+                XMFLOAT4X4 drawWorldF{};
+                XMStoreFloat4x4(&drawWorldF, drawWorld);
+
+                auto& entry = sSplineWaterCache[sId];
+                const uint64_t geoRev = primaryTerrain ? primaryTerrain->geometryRevision : 0;
+                const bool pointsMatch = (entry.points.size() == sp.points.size()) &&
+                    (std::memcmp(entry.points.data(), sp.points.data(), sp.points.size() * sizeof(XMFLOAT3)) == 0);
+                const bool worldMatch = (std::memcmp(&entry.world, &drawWorldF, sizeof(XMFLOAT4X4)) == 0);
+                const bool needRebuild = !entry.mesh ||
+                    entry.mode != static_cast<int>(sp.mode) ||
+                    entry.followTerrain != sp.followTerrain ||
+                    entry.width != sp.width ||
+                    entry.waterLevelOffset != sp.waterLevelOffset ||
+                    entry.terrainGeoRev != geoRev ||
+                    entry.terrainId != primaryTerrainId ||
+                    !pointsMatch ||
+                    !worldMatch;
+
+                if(needRebuild)
+                {
+                    std::vector<XMFLOAT3> line;
+                    const size_t n = sp.points.size();
+                    const size_t segCount = isLake ? n : (n - 1);
+                    constexpr int kSubdiv = 14;
+                    line.reserve(segCount * kSubdiv + 1);
+                    for(size_t seg = 0; seg < segCount; ++seg)
+                    {
+                        const int steps = (seg + 1 == segCount && !isLake) ? (kSubdiv + 1) : kSubdiv;
+                        for(int k = 0; k < steps; ++k)
+                        {
+                            const float u = static_cast<float>(k) / static_cast<float>(kSubdiv);
+                            const XMFLOAT3 pLocal = evalCatmull(sp.points, seg, u, isLake);
+                            XMFLOAT3 pMesh{};
+                            XMStoreFloat3(&pMesh, XMVector3TransformCoord(XMLoadFloat3(&pLocal), toMeshSpace));
+                            line.push_back(pMesh);
+                        }
+                    }
+
+                    if(line.size() < 2)
+                    {
+                        continue;
+                    }
+
+                    // Determine elevation & whether water surface is flat enough for real heightmap depth.
+                    float minY = (std::numeric_limits<float>::max)();
+                    float maxY = -(std::numeric_limits<float>::max)();
+                    double sumY = 0.0;
+                    for(auto& pt : line)
+                    {
+                        if(primaryTerrain && sp.followTerrain)
+                        {
+                            pt.y = primaryTerrain->Height(pt.x, pt.z) + pt.y;
+                        }
+                        minY = (std::min)(minY, pt.y);
+                        maxY = (std::max)(maxY, pt.y);
+                        sumY += pt.y;
+                    }
+                    const float avgWaterY = static_cast<float>(sumY / static_cast<double>(line.size())) + sp.waterLevelOffset;
+                    const bool flat = isLake || ((maxY - minY) < 0.30f);
+
+                    std::vector<Vertex> verts;
+                    std::vector<uint32_t> indices;
+                    float bMinX = (std::numeric_limits<float>::max)(), bMaxX = -(std::numeric_limits<float>::max)();
+                    float bMinY = (std::numeric_limits<float>::max)(), bMaxY = -(std::numeric_limits<float>::max)();
+                    float bMinZ = (std::numeric_limits<float>::max)(), bMaxZ = -(std::numeric_limits<float>::max)();
+                    auto expandBounds = [&](float x, float y, float z)
+                    {
+                        bMinX = (std::min)(bMinX, x); bMaxX = (std::max)(bMaxX, x);
+                        bMinY = (std::min)(bMinY, y); bMaxY = (std::max)(bMaxY, y);
+                        bMinZ = (std::min)(bMinZ, z); bMaxZ = (std::max)(bMaxZ, z);
+                    };
+
+                    if(isLake && line.size() >= 3)
+                    {
+                        double cx = 0.0, cz = 0.0;
+                        for(const auto& pt : line)
+                        {
+                            cx += pt.x;
+                            cz += pt.z;
+                        }
+                        const float centerX = static_cast<float>(cx / static_cast<double>(line.size()));
+                        const float centerZ = static_cast<float>(cz / static_cast<double>(line.size()));
+                        const uint32_t ringPts = static_cast<uint32_t>(line.size());
+                        constexpr int kRings = 5;
+                        constexpr float kExpand = 0.85f;
+
+                        verts.reserve(1 + static_cast<size_t>(kRings) * ringPts);
+                        verts.push_back({ { centerX, 0.0f, centerZ }, { 0.5f, 0.5f }, { 0.0f, 1.0f, 0.0f } });
+                        expandBounds(centerX, avgWaterY, centerZ);
+                        for(int r = 1; r <= kRings; ++r)
+                        {
+                            const float frac = static_cast<float>(r) / static_cast<float>(kRings);
+                            for(uint32_t i = 0; i < ringPts; ++i)
+                            {
+                                const float dx = line[i].x - centerX;
+                                const float dz = line[i].z - centerZ;
+                                const float len = std::hypot(dx, dz);
+                                const float extra = (r == kRings && len > 0.01f) ? (kExpand / len) : 0.0f;
+                                const float px = centerX + dx * (frac + extra);
+                                const float pz = centerZ + dz * (frac + extra);
+                                verts.push_back({ { px, 0.0f, pz }, { px * 0.05f, pz * 0.05f }, { 0.0f, 1.0f, 0.0f } });
+                                expandBounds(px, avgWaterY, pz);
+                            }
+                        }
+                        // Inner fan.
+                        for(uint32_t i = 0; i < ringPts; ++i)
+                        {
+                            const uint32_t next = (i + 1) % ringPts;
+                            indices.push_back(0);
+                            indices.push_back(1 + next);
+                            indices.push_back(1 + i);
+                        }
+                        // Outer concentric rings.
+                        for(int r = 1; r < kRings; ++r)
+                        {
+                            const uint32_t baseA = 1 + static_cast<uint32_t>(r - 1) * ringPts;
+                            const uint32_t baseB = 1 + static_cast<uint32_t>(r) * ringPts;
+                            for(uint32_t i = 0; i < ringPts; ++i)
+                            {
+                                const uint32_t next = (i + 1) % ringPts;
+                                indices.push_back(baseA + i);
+                                indices.push_back(baseA + next);
+                                indices.push_back(baseB + i);
+                                indices.push_back(baseA + next);
+                                indices.push_back(baseB + next);
+                                indices.push_back(baseB + i);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // River ribbon strip (slightly wider than riverbed to tuck cleanly under banks).
+                        const float halfW = (std::max)(0.4f, sp.width * 0.5f) + 0.65f;
+                        constexpr int kCols = 5;
+                        const size_t rows = line.size();
+                        verts.reserve(rows * kCols);
+                        for(size_t i = 0; i < rows; ++i)
+                        {
+                            const auto& prev = line[i > 0 ? i - 1 : 0];
+                            const auto& next = line[(i + 1 < rows) ? (i + 1) : (rows - 1)];
+                            float tx = next.x - prev.x;
+                            float tz = next.z - prev.z;
+                            const float tLen = std::hypot(tx, tz);
+                            if(tLen > 1e-5f)
+                            {
+                                tx /= tLen;
+                                tz /= tLen;
+                            }
+                            else
+                            {
+                                tx = 1.0f;
+                                tz = 0.0f;
+                            }
+                            const float sx = -tz;
+                            const float sz = tx;
+                            const float vy = flat ? 0.0f : (line[i].y + sp.waterLevelOffset);
+                            const float worldY = flat ? avgWaterY : vy;
+                            for(int cIdx = 0; cIdx < kCols; ++cIdx)
+                            {
+                                const float u = static_cast<float>(cIdx) / static_cast<float>(kCols - 1);
+                                const float sideOff = (u * 2.0f - 1.0f) * halfW;
+                                const float px = line[i].x + sx * sideOff;
+                                const float pz = line[i].z + sz * sideOff;
+                                verts.push_back({ { px, vy, pz }, { u, static_cast<float>(i) * 0.1f }, { 0.0f, 1.0f, 0.0f } });
+                                expandBounds(px, worldY, pz);
+                            }
+                        }
+                        for(size_t i = 0; i + 1 < rows; ++i)
+                        {
+                            for(int cIdx = 0; cIdx + 1 < kCols; ++cIdx)
+                            {
+                                const uint32_t a = static_cast<uint32_t>(i * kCols + cIdx);
+                                const uint32_t b = a + 1;
+                                const uint32_t c0 = a + kCols;
+                                const uint32_t d = c0 + 1;
+                                indices.push_back(a);
+                                indices.push_back(c0);
+                                indices.push_back(b);
+                                indices.push_back(b);
+                                indices.push_back(c0);
+                                indices.push_back(d);
+                            }
+                        }
+                    }
+
+                    if(!verts.empty() && !indices.empty())
+                    {
+                        entry.mesh = MakeModel(renderer, verts, indices);
+                        entry.mode = static_cast<int>(sp.mode);
+                        entry.followTerrain = sp.followTerrain;
+                        entry.width = sp.width;
+                        entry.waterLevelOffset = sp.waterLevelOffset;
+                        entry.terrainGeoRev = geoRev;
+                        entry.terrainId = primaryTerrainId;
+                        entry.points = sp.points;
+                        entry.world = drawWorldF;
+                        entry.avgWaterY = avgWaterY;
+                        entry.flatUseHeightmap = flat && (primaryTerrain != nullptr);
+                        entry.localBounds = BoundingBox(
+                            { (bMinX + bMaxX) * 0.5f, (bMinY + bMaxY) * 0.5f, (bMinZ + bMaxZ) * 0.5f },
+                            { (bMaxX - bMinX) * 0.5f + 0.5f, (bMaxY - bMinY) * 0.5f + (std::max)(1.0f, sp.waterWaveHeight * 2.0f), (bMaxZ - bMinZ) * 0.5f + 0.5f });
+                    }
+                }
+
+                if(!entry.mesh)
+                {
+                    continue;
+                }
+                if(!entry.constants)
+                {
+                    D3D11_BUFFER_DESC desc{};
+                    desc.ByteWidth = sizeof(TerrainWaterShaderData);
+                    desc.Usage = D3D11_USAGE_DEFAULT;
+                    desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+                    DX::Check(renderer.GetDevice()->CreateBuffer(&desc, nullptr, entry.constants.ReleaseAndGetAddressOf()));
+                }
+                if(!entry.sampler)
+                {
+                    D3D11_SAMPLER_DESC sDesc{};
+                    sDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+                    sDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+                    sDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+                    sDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+                    sDesc.MaxLOD = D3D11_FLOAT32_MAX;
+                    DX::Check(renderer.GetDevice()->CreateSamplerState(&sDesc, entry.sampler.ReleaseAndGetAddressOf()));
+                }
+
+                const std::string wantedCustom = (sp.waterStyle == TerrainWaterStyle::Custom) ? sp.waterCustomShader : std::string{};
+                if(wantedCustom != entry.loadedCustom)
+                {
+                    entry.shader.reset();
+                    entry.customFailed = false;
+                }
+                if(!entry.shader)
+                {
+                    const auto vsPath = AssetPath(L"Shaders/WaterVS.hlsl");
+                    const auto defaultPsPath = AssetPath(L"Shaders/Water.hlsl");
+                    if(!wantedCustom.empty() && !entry.customFailed)
+                    {
+                        try
+                        {
+                            const auto customPsPath = resources.ResolveAssetPath(std::filesystem::u8path(wantedCustom));
+                            auto loaded = std::make_shared<Shader>();
+                            loaded->Init(&renderer);
+                            loaded->LoadVertexShader(vsPath);
+                            loaded->LoadPixelShader(customPsPath);
+                            loaded->CreateObjectConstantBuffer();
+                            entry.shader = std::move(loaded);
+                            entry.loadedCustom = wantedCustom;
+                        }
+                        catch(const std::exception& ex)
+                        {
+                            entry.customFailed = true;
+                            entry.loadedCustom = wantedCustom;
+                            std::cerr << "[Spline Water] " << ex.what() << '\n';
+                            entry.shader = resources.LoadShader(vsPath, defaultPsPath);
+                        }
+                    }
+                    else
+                    {
+                        entry.shader = resources.LoadShader(vsPath, defaultPsPath);
+                        entry.loadedCustom = wantedCustom;
+                    }
+                }
+
+                BoundingBox viewBounds;
+                entry.localBounds.Transform(viewBounds, drawWorld * view);
+                if(frustum.Contains(viewBounds) == DISJOINT)
+                {
+                    continue;
+                }
+
+                ComPtr<ID3D11ShaderResourceView> hSrv;
+                float tWidth = 1.0f, tDepth = 1.0f, tMinY = 0.0f, tMaxY = 0.0f;
+                if(entry.flatUseHeightmap && primaryTerrain)
+                {
+                    if(!primaryTerrain->runtime.cache)
+                    {
+                        primaryTerrain->runtime.cache = std::make_shared<TerrainRenderCache>();
+                    }
+                    auto& tc = *primaryTerrain->runtime.cache;
+                    if(!tc.waterHeightmapSRV ||
+                       tc.waterHeightRevision != primaryTerrain->geometryRevision ||
+                       tc.waterHeightChunksX != primaryTerrain->chunksX ||
+                       tc.waterHeightChunksZ != primaryTerrain->chunksZ ||
+                       tc.waterHeightCellSize != primaryTerrain->cellSize)
+                    {
+                        UpdateWaterHeightmap(renderer, tc, *primaryTerrain);
+                    }
+                    hSrv = tc.waterHeightmapSRV;
+                    tWidth = static_cast<float>(primaryTerrain->Width()) * primaryTerrain->HeightCellSize();
+                    tDepth = static_cast<float>(primaryTerrain->Depth()) * primaryTerrain->HeightCellSize();
+                    tMinY = tc.waterMinY;
+                    tMaxY = tc.waterMaxY;
+                }
+
+                TerrainWaterDraw draw;
+                draw.model = entry.mesh;
+                draw.shader = entry.shader;
+                draw.world = drawWorldF;
+                draw.constants = entry.constants;
+                draw.heightmap = hSrv;
+                draw.sampler = entry.sampler;
+                draw.data.timeLevel = { seconds, (isLake || entry.flatUseHeightmap) ? entry.avgWaterY : 0.0f, static_cast<float>(sp.waterStyle), sp.waterOpacity };
+                draw.data.waves = { sp.waterWaveHeight, sp.waterWaveSpeed, sp.waterWaveScale, sp.waterFoamWidth };
+                draw.data.bounds = { tWidth, tDepth, tMinY, tMaxY };
+                draw.data.shallow = { sp.waterShallowColor[0], sp.waterShallowColor[1], sp.waterShallowColor[2], hSrv ? 1.0f : 0.0f };
+                draw.data.deep = { sp.waterDeepColor[0], sp.waterDeepColor[1], sp.waterDeepColor[2], 0.0f };
+                draw.data.foam = { sp.waterFoamColor[0], sp.waterFoamColor[1], sp.waterFoamColor[2], 0.0f };
+                draw.data.eye = { eye.x, eye.y, eye.z, 0.0f };
+                waterDraws.push_back(std::move(draw));
+            }
+        }
+        return waterDraws;
+    }
+
+    void TerrainSystem::DrawWater(const std::vector<TerrainWaterDraw>& draws,
+        ID3D11DeviceContext* context,
+        FXMMATRIX viewProjection,
+        ID3D11RasterizerState* doubleSidedRaster)
+    {
+        if(!context || draws.empty())
+        {
+            return;
+        }
+        if(doubleSidedRaster)
+        {
+            context->RSSetState(doubleSidedRaster);
+        }
+        for(const auto& d : draws)
+        {
+            if(!d.model || !d.shader || !d.constants)
+            {
+                continue;
+            }
+            const auto world = XMLoadFloat4x4(&d.world);
+            d.shader->Use();
+            d.shader->UpdateObjectBuffer(world, world * viewProjection);
+            context->UpdateSubresource(d.constants.Get(), 0, nullptr, &d.data, 0, 0);
+            context->VSSetConstantBuffers(4, 1, d.constants.GetAddressOf());
+            context->PSSetConstantBuffers(4, 1, d.constants.GetAddressOf());
+            if(d.heightmap)
+            {
+                ID3D11ShaderResourceView* srv = d.heightmap.Get();
+                context->PSSetShaderResources(8, 1, &srv);
+            }
+            if(d.sampler)
+            {
+                ID3D11SamplerState* smp = d.sampler.Get();
+                context->PSSetSamplers(0, 1, &smp);
+            }
+            d.model->Render();
+            ID3D11ShaderResourceView* nullSrv = nullptr;
+            context->PSSetShaderResources(8, 1, &nullSrv);
+            ID3D11Buffer* nullBuf = nullptr;
+            context->VSSetConstantBuffers(4, 1, &nullBuf);
+            context->PSSetConstantBuffers(4, 1, &nullBuf);
+        }
+    }
+
     void TerrainSystem::Draw(const std::vector<TerrainDraw>& draws,Shader& standard,FXMMATRIX vp,const XMFLOAT3& eye,
         ID3D11RasterizerState* normalRaster,ID3D11RasterizerState* cutoutRaster)
     {
@@ -824,6 +1608,188 @@ namespace CrashOut
             }
         }
         return hit;
+    }
+    std::vector<TerrainObjectFootprint> TerrainSystem::BuildTerrainObjectFootprints(
+        const Registry& registry, uint64_t terrainEntity)
+    {
+        std::vector<TerrainObjectFootprint> footprints;
+        const auto* objPool = registry.GetPool<TerrainObjectComponent>();
+        const Entity tEntity = static_cast<Entity>(terrainEntity);
+        if(!objPool || !registry.HasComponent<TransformComponent>(tEntity))
+        {
+            return footprints;
+        }
+        const XMMATRIX terrainWorld = TransformSystem::GetWorldMatrix(const_cast<Registry&>(registry), tEntity);
+        const float det = XMVectorGetX(XMMatrixDeterminant(terrainWorld));
+        if(!std::isfinite(det) || std::abs(det) < 1e-8f)
+        {
+            return footprints;
+        }
+        const XMMATRIX terrainInv = XMMatrixInverse(nullptr, terrainWorld);
+
+        for(const auto& [oEntity, obj] : objPool->data)
+        {
+            if(!obj.enabled || !IsEntityActive(registry, oEntity) || !registry.HasComponent<TransformComponent>(oEntity))
+            {
+                continue;
+            }
+            const XMMATRIX objWorld = TransformSystem::GetWorldMatrix(const_cast<Registry&>(registry), oEntity);
+            const XMMATRIX objInTerrain = objWorld * terrainInv;
+            XMVECTOR scaleVec, rotVec, posVec;
+            if(!XMMatrixDecompose(&scaleVec, &rotVec, &posVec, objInTerrain))
+            {
+                continue;
+            }
+            XMFLOAT3 scale{};
+            XMStoreFloat3(&scale, scaleVec);
+            const float hx = std::abs(obj.halfExtents.x * scale.x);
+            const float hz = std::abs(obj.halfExtents.z * scale.z);
+            if(hx <= 0.0f || hz <= 0.0f)
+            {
+                continue;
+            }
+            const XMVECTOR localBase = XMVectorSet(
+                obj.localOffset.x,
+                obj.localOffset.y - obj.halfExtents.y,
+                obj.localOffset.z,
+                1.0f);
+            const XMVECTOR terrainBase = XMVector3TransformCoord(localBase, objInTerrain);
+            const XMVECTOR rightVec = XMVector3TransformNormal(XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), objInTerrain);
+            XMFLOAT3 basePos{};
+            XMFLOAT3 right{};
+            XMStoreFloat3(&basePos, terrainBase);
+            XMStoreFloat3(&right, rightVec);
+
+            TerrainObjectFootprint fp;
+            fp.centerX = basePos.x;
+            fp.centerZ = basePos.z;
+            fp.targetHeight = basePos.y + obj.heightOffset;
+            fp.halfWidth = hx;
+            fp.halfDepth = hz;
+            fp.rightX = right.x;
+            fp.rightZ = right.z;
+            fp.blendRadius = (std::max)(0.0f, obj.blendRadius);
+            fp.clearFoliage = obj.clearFoliage;
+            footprints.push_back(fp);
+        }
+        return footprints;
+    }
+    bool TerrainSystem::ApplyTerrainObjects(Registry& registry, uint64_t terrainEntity)
+    {
+        auto* terrainPool = registry.GetPool<TerrainComponent>();
+        if(!terrainPool || terrainPool->data.empty())
+        {
+            return false;
+        }
+        bool anyChanged = false;
+        for(auto& [tEntity, terrain] : terrainPool->data)
+        {
+            if(terrainEntity != 0 && static_cast<uint64_t>(tEntity) != terrainEntity)
+            {
+                continue;
+            }
+            if(!terrain.enabled || !IsEntityActive(registry, tEntity))
+            {
+                continue;
+            }
+            auto footprints = BuildTerrainObjectFootprints(registry, static_cast<uint64_t>(tEntity));
+            if((!footprints.empty() || !terrain.objectBaseHeights.empty()) && terrain.ApplyFootprints(footprints))
+            {
+                anyChanged = true;
+            }
+        }
+        return anyChanged;
+    }
+    std::vector<TerrainSplineData> TerrainSystem::BuildTerrainSplineData(
+        const Registry& registry, uint64_t terrainEntity)
+    {
+        std::vector<TerrainSplineData> out;
+        const auto* splinePool = registry.GetPool<TerrainSplineComponent>();
+        const Entity tEntity = static_cast<Entity>(terrainEntity);
+        if(!splinePool || !registry.HasComponent<TransformComponent>(tEntity))
+        {
+            return out;
+        }
+        const XMMATRIX terrainWorld = TransformSystem::GetWorldMatrix(const_cast<Registry&>(registry), tEntity);
+        const float det = XMVectorGetX(XMMatrixDeterminant(terrainWorld));
+        if(!std::isfinite(det) || std::abs(det) < 1e-8f)
+        {
+            return out;
+        }
+        const XMMATRIX terrainInv = XMMatrixInverse(nullptr, terrainWorld);
+
+        for(const auto& [sEntity, sp] : splinePool->data)
+        {
+            if(!sp.enabled || !IsEntityActive(registry, sEntity) || sp.points.size() < 2 || !registry.HasComponent<TransformComponent>(sEntity))
+            {
+                continue;
+            }
+            const XMMATRIX spWorld = TransformSystem::GetWorldMatrix(const_cast<Registry&>(registry), sEntity);
+            const XMMATRIX spToTerrain = spWorld * terrainInv;
+            TerrainSplineData data;
+            data.mode = static_cast<int>(sp.mode);
+            data.followTerrain = sp.followTerrain;
+            data.width = sp.width;
+            data.blendWidth = sp.blendWidth;
+            data.clearFoliage = sp.clearFoliage;
+            data.riverDepth = sp.riverDepth;
+            data.riverBankSlope = sp.riverBankSlope;
+            data.riverBedNoise = sp.riverBedNoise;
+            data.riverPaintLayer = sp.riverPaintLayer;
+            data.roadHeightOffset = sp.roadHeightOffset;
+            data.roadFlatMargin = sp.roadFlatMargin;
+            data.roadBlendSteepness = sp.roadBlendSteepness;
+            data.roadPaintLayer = sp.roadPaintLayer;
+            data.roadFoliageMinDistance = sp.roadFoliageMinDistance;
+            data.roadFoliageEdgeNoise = sp.roadFoliageEdgeNoise;
+            data.roadFoliageFalloffDistance = sp.roadFoliageFalloffDistance;
+            data.mountainHeight = sp.mountainHeight;
+            data.mountainRidgeSharpness = sp.mountainRidgeSharpness;
+            data.mountainNoiseStrength = sp.mountainNoiseStrength;
+            data.mountainNoiseFrequency = sp.mountainNoiseFrequency;
+            data.mountainPaintLayer = sp.mountainPaintLayer;
+            data.mountainSeed = sp.mountainSeed;
+            data.lakeDepth = sp.lakeDepth;
+            data.lakeBankSlope = sp.lakeBankSlope;
+            data.lakeBedNoise = sp.lakeBedNoise;
+            data.lakePaintLayer = sp.lakePaintLayer;
+            data.points.reserve(sp.points.size());
+            for(const auto& p : sp.points)
+            {
+                XMFLOAT3 localP{};
+                XMStoreFloat3(&localP, XMVector3TransformCoord(XMLoadFloat3(&p), spToTerrain));
+                data.points.push_back({ localP.x, localP.y, localP.z });
+            }
+            out.push_back(std::move(data));
+        }
+        return out;
+    }
+    bool TerrainSystem::ApplyTerrainSplines(Registry& registry, uint64_t terrainEntity, bool aRefreshFoliage)
+    {
+        auto* terrainPool = registry.GetPool<TerrainComponent>();
+        if(!terrainPool || terrainPool->data.empty())
+        {
+            return false;
+        }
+        bool anyChanged = false;
+        for(auto& [tEntity, terrain] : terrainPool->data)
+        {
+            if(terrainEntity != 0 && static_cast<uint64_t>(tEntity) != terrainEntity)
+            {
+                continue;
+            }
+            if(!terrain.enabled || !IsEntityActive(registry, tEntity))
+            {
+                continue;
+            }
+            auto splines = BuildTerrainSplineData(registry, static_cast<uint64_t>(tEntity));
+            if((!splines.empty() || !terrain.splineBaseHeights.empty() || !terrain.splineBasePaint.empty()) &&
+               terrain.ApplySplines(splines, aRefreshFoliage))
+            {
+                anyChanged = true;
+            }
+        }
+        return anyChanged;
     }
     size_t TerrainSystem::LoadedChunks(const TerrainComponent& t){return t.runtime.cache?t.runtime.cache->chunks.size():0;}
     const std::string& TerrainSystem::Error(const TerrainComponent& t){static const std::string empty;return t.runtime.cache?t.runtime.cache->error:empty;}

@@ -21,7 +21,7 @@ void TextureSampler::CreateSamplerState()
 	desc.MinLOD = 0;
 	desc.MaxLOD = 1000.0f;
 
-	DX::Check(device->CreateSamplerState(&desc, m_SamplerState.GetAddressOf()));
+	DX::Check(device->CreateSamplerState(&desc, mySamplerState.GetAddressOf()));
 }
 
 void TextureSampler::Use()
@@ -29,7 +29,7 @@ void TextureSampler::Use()
 	ID3D11DeviceContext* context = myRenderer->GetContext();
 
 	const int sampler_slot = 0;
-	context->PSSetSamplers(sampler_slot, 1, m_SamplerState.GetAddressOf());
+	context->PSSetSamplers(sampler_slot, 1, mySamplerState.GetAddressOf());
 }
 
 

@@ -22,7 +22,7 @@ namespace CrashOut
         struct Instance
         {
             DirectX::XMFLOAT3 center;
-            float size;
+            DirectX::XMFLOAT2 size;
             DirectX::XMFLOAT4 color;
             float rotation, textured;
         };

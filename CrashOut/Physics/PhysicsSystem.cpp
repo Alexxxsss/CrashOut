@@ -10,22 +10,22 @@ PhysicsSystem::PhysicsSystem()
 {
     b3WorldDef worldDef = b3DefaultWorldDef();
     worldDef.gravity = { 0.0f, -9.81f, 0.0f };
-    m_worldId = b3CreateWorld(&worldDef);
+    myWorldId = b3CreateWorld(&worldDef);
 }
 
 PhysicsSystem::~PhysicsSystem()
 {
-    if (b3World_IsValid(m_worldId))
+    if (b3World_IsValid(myWorldId))
     {
-        b3DestroyWorld(m_worldId);
-        m_worldId = b3_nullWorldId;
+        b3DestroyWorld(myWorldId);
+        myWorldId = b3_nullWorldId;
     }
 }
 
 void PhysicsSystem::CreateBoxCollider(TransformComponent& transform, BoxColliderComponent& collider)
 {
     if (collider.isInitialized ||
-        !b3World_IsValid(m_worldId))
+        !b3World_IsValid(myWorldId))
     {
         return;
     }
@@ -75,7 +75,7 @@ void PhysicsSystem::CreateBoxCollider(TransformComponent& transform, BoxCollider
 
     bodyDef.rotation.s = transform.rotation.w;
 
-    collider.bodyId = b3CreateBody(m_worldId, &bodyDef);
+    collider.bodyId = b3CreateBody(myWorldId, &bodyDef);
 
     if (!b3Body_IsValid(collider.bodyId))
         return;
@@ -121,16 +121,16 @@ void PhysicsSystem::CreateBoxCollider(TransformComponent& transform, BoxCollider
 void PhysicsSystem::UpdateTransforms(Registry& ecsRegistry, float timeStep)
 {
     CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Physics);
-    m_CollisionEvents.clear();
+    myCollisionEvents.clear();
 
-    if (!b3World_IsValid(m_worldId))
+    if (!b3World_IsValid(myWorldId))
         return;
 
     EnsureBodies(ecsRegistry);
 
     SyncECSToPhysics(ecsRegistry);
 
-    b3World_Step(m_worldId, timeStep, 4);
+    b3World_Step(myWorldId, timeStep, 4);
 
     SyncPhysicsToECS(ecsRegistry);
 
@@ -143,7 +143,7 @@ void PhysicsSystem::DestroyBoxCollider(BoxColliderComponent& collider)
 {
     if (b3Shape_IsValid(collider.shapeId))
     {
-        m_RetiredShapes.push_back(
+        myRetiredShapes.push_back(
             b3StoreShapeId(collider.shapeId)
         );
     }
@@ -161,7 +161,7 @@ void PhysicsSystem::DestroyBoxCollider(BoxColliderComponent& collider)
 
 void PhysicsSystem::EnsureBodies(Registry& registry)
 {
-    if (!b3World_IsValid(m_worldId)) return;
+    if (!b3World_IsValid(myWorldId)) return;
     auto* pool = registry.GetPool<BoxColliderComponent>();
 
     if (pool) for (auto& [entity, collider] : pool->data)
@@ -169,8 +169,14 @@ void PhysicsSystem::EnsureBodies(Registry& registry)
         auto* transform =
             registry.GetComponent<TransformComponent>(entity);
 
-        if (!transform)
+        if (!transform || !collider.enabled || !IsEntityActive(registry, entity))
+        {
+            if (collider.isInitialized)
+            {
+                DestroyBoxCollider(collider);
+            }
             continue;
+        }
 
         if (!collider.isInitialized)
         {
@@ -179,7 +185,7 @@ void PhysicsSystem::EnsureBodies(Registry& registry)
 
         if (b3Shape_IsValid(collider.shapeId))
         {
-            m_ShapeOwners[b3StoreShapeId(collider.shapeId)] = entity;
+            myShapeOwners[b3StoreShapeId(collider.shapeId)] = entity;
         }
     }
 
@@ -252,18 +258,18 @@ namespace
 
 void PhysicsSystem::DestroyStandaloneBoxCollider(Entity entity)
 {
-    auto it = m_StandaloneBoxes.find(entity);
-    if (it == m_StandaloneBoxes.end()) return;
+    auto it = myStandaloneBoxes.find(entity);
+    if (it == myStandaloneBoxes.end()) return;
     auto& state = it->second;
     if (b3StoreShapeId(state.shapeId) != b3StoreShapeId(b3_nullShapeId))
-        m_RetiredShapes.push_back(b3StoreShapeId(state.shapeId));
+        myRetiredShapes.push_back(b3StoreShapeId(state.shapeId));
 
     if (state.ownsBody && b3Body_IsValid(state.bodyId))
         b3DestroyBody(state.bodyId);
     else if (b3Shape_IsValid(state.shapeId))
         b3DestroyShape(state.shapeId, true);
 
-    m_StandaloneBoxes.erase(it);
+    myStandaloneBoxes.erase(it);
 }
 
 void PhysicsSystem::EnsureStandaloneBoxes(Registry& registry)
@@ -272,10 +278,11 @@ void PhysicsSystem::EnsureStandaloneBoxes(Registry& registry)
     using CrashOut::TransformSystem;
 
     // Also support callers that use Registry directly without Scene callbacks.
-    for (auto it = m_StandaloneBoxes.begin(); it != m_StandaloneBoxes.end();)
+    for (auto it = myStandaloneBoxes.begin(); it != myStandaloneBoxes.end();)
     {
         Entity entity = it++->first;
-        if (!registry.HasComponent<StandaloneBoxColliderComponent>(entity) ||
+        const auto* col = registry.GetComponent<StandaloneBoxColliderComponent>(entity);
+        if (!col || !col->enabled || !IsEntityActive(registry, entity) ||
             !registry.HasComponent<TransformComponent>(entity))
             DestroyStandaloneBoxCollider(entity);
     }
@@ -285,7 +292,9 @@ void PhysicsSystem::EnsureStandaloneBoxes(Registry& registry)
 
     for (const auto& [entity, collider] : pool->data)
     {
-        if (!registry.HasComponent<TransformComponent>(entity)) continue;
+        if (!collider.enabled || !IsEntityActive(registry, entity) ||
+            !registry.HasComponent<TransformComponent>(entity))
+            continue;
         const auto& h = collider.halfExtents;
         if (!std::isfinite(h.x) || !std::isfinite(h.y) || !std::isfinite(h.z) ||
             h.x <= 0 || h.y <= 0 || h.z <= 0)
@@ -367,8 +376,8 @@ void PhysicsSystem::EnsureStandaloneBoxes(Registry& registry)
             continue;
         }
 
-        auto it = m_StandaloneBoxes.find(entity);
-        if (it != m_StandaloneBoxes.end())
+        auto it = myStandaloneBoxes.find(entity);
+        if (it != myStandaloneBoxes.end())
         {
             const auto& state = it->second;
             if (!b3Body_IsValid(state.bodyId) || !b3Shape_IsValid(state.shapeId) ||
@@ -376,11 +385,11 @@ void PhysicsSystem::EnsureStandaloneBoxes(Registry& registry)
                 (owner && b3StoreBodyId(state.bodyId) != b3StoreBodyId(ownerBody)))
             {
                 DestroyStandaloneBoxCollider(entity);
-                it = m_StandaloneBoxes.end();
+                it = myStandaloneBoxes.end();
             }
         }
 
-        if (it == m_StandaloneBoxes.end())
+        if (it == myStandaloneBoxes.end())
         {
             StandaloneBoxState state;
             state.ownsBody = owner == 0;
@@ -392,7 +401,7 @@ void PhysicsSystem::EnsureStandaloneBoxes(Registry& registry)
                 def.type = b3_staticBody;
                 def.position = position;
                 def.rotation = rotation;
-                state.bodyId = b3CreateBody(m_worldId, &def);
+                state.bodyId = b3CreateBody(myWorldId, &def);
             }
             if (!b3Body_IsValid(state.bodyId)) continue;
 
@@ -413,8 +422,8 @@ void PhysicsSystem::EnsureStandaloneBoxes(Registry& registry)
                 continue;
             }
             state.geometry = key;
-            m_ShapeOwners[b3StoreShapeId(state.shapeId)] = entity;
-            it = m_StandaloneBoxes.emplace(entity, state).first;
+            myShapeOwners[b3StoreShapeId(state.shapeId)] = entity;
+            it = myStandaloneBoxes.emplace(entity, state).first;
         }
         else
         {
@@ -510,7 +519,7 @@ void PhysicsSystem::SyncPhysicsToECS(Registry& registry)
             rotation.s
         };
     }
-    for(const auto& [entity,state]:m_AdditionalColliders)
+    for(const auto& [entity,state]:myAdditionalColliders)
     {
         if(state.kind!=ColliderKind::Sphere || !b3Body_IsValid(state.bodyId) ||
             b3Body_GetType(state.bodyId)!=b3_dynamicBody) continue;
@@ -598,21 +607,21 @@ void PhysicsSystem::CollectCollisionEvents()
         b3ShapeId shapeB,
         CollisionEventType type)
         {
-            auto a = m_ShapeOwners.find(
+            auto a = myShapeOwners.find(
                 b3StoreShapeId(shapeA)
             );
 
-            auto b = m_ShapeOwners.find(
+            auto b = myShapeOwners.find(
                 b3StoreShapeId(shapeB)
             );
 
-            if (a == m_ShapeOwners.end() ||
-                b == m_ShapeOwners.end())
+            if (a == myShapeOwners.end() ||
+                b == myShapeOwners.end())
             {
                 return;
             }
 
-            m_CollisionEvents.push_back({
+            myCollisionEvents.push_back({
                 a->second,
                 b->second,
                 type
@@ -621,7 +630,7 @@ void PhysicsSystem::CollectCollisionEvents()
 
     // Regular collision events
     b3ContactEvents contacts =
-        b3World_GetContactEvents(m_worldId);
+        b3World_GetContactEvents(myWorldId);
 
     for (int i = 0; i < contacts.beginCount; i++)
     {
@@ -647,7 +656,7 @@ void PhysicsSystem::CollectCollisionEvents()
 
     // Sensor events
     b3SensorEvents sensors =
-        b3World_GetSensorEvents(m_worldId);
+        b3World_GetSensorEvents(myWorldId);
 
     for (int i = 0; i < sensors.beginCount; i++)
     {
@@ -672,12 +681,12 @@ void PhysicsSystem::CollectCollisionEvents()
     }
 
     // Remove retired shape mappings
-    for (uint64_t shape : m_RetiredShapes)
+    for (uint64_t shape : myRetiredShapes)
     {
-        m_ShapeOwners.erase(shape);
+        myShapeOwners.erase(shape);
     }
 
-    m_RetiredShapes.clear();
+    myRetiredShapes.clear();
 }
 
 
@@ -813,5 +822,5 @@ bool PhysicsSystem::SetAngularVelocity(
 
 b3Counters PhysicsSystem::GetCounters() const
 {
-    return b3World_IsValid(m_worldId) ? b3World_GetCounters(m_worldId) : b3Counters{};
+    return b3World_IsValid(myWorldId) ? b3World_GetCounters(myWorldId) : b3Counters{};
 }

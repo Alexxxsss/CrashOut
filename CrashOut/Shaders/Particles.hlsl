@@ -9,7 +9,7 @@ SamplerState particleSampler : register(s0);
 struct Instance
 {
     float3 center : POSITION; // View space.
-    float size : SIZE;
+    float2 size : SIZE;
     float4 color : COLOR;
     float rotation : ROTATION;
     float textured : TEXTURED;
@@ -31,11 +31,12 @@ Varyings VSMain(Instance particle, uint vertex : SV_VertexID)
         float2(-0.5, -0.5), float2( 0.5,  0.5), float2( 0.5, -0.5)
     };
     float2 corner = corners[vertex];
+    float2 scaled = corner * particle.size;
     float s, c;
     sincos(particle.rotation, s, c);
-    float2 offset = float2(c*corner.x-s*corner.y, s*corner.x+c*corner.y);
+    float2 offset = float2(c*scaled.x-s*scaled.y, s*scaled.x+c*scaled.y);
     Varyings output;
-    output.position = mul(float4(particle.center + float3(offset*particle.size, 0), 1), projection);
+    output.position = mul(float4(particle.center + float3(offset, 0), 1), projection);
     output.uv = float2(corner.x+0.5, 0.5-corner.y);
     output.color = particle.color;
     output.textured = particle.textured;

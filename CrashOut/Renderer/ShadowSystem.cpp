@@ -10,6 +10,7 @@
 #include <limits>
 #include "DXError.h"
 #include "../Core/AssetPath.h"
+#include "../Core/AssetPack.h"
 #include "../Ecs/Registry.h"
 #include "../Ecs/Components.h"
 
@@ -156,25 +157,11 @@ void ShadowSystem::Init(Renderer& renderer, UINT resolution)
         "Create shadow pixel constant buffer");
 
     const auto shaderPath = CrashOut::AssetPath(L"Shaders/ShadowDepth.hlsl");
-    ComPtr<ID3DBlob> compiled;
-    ComPtr<ID3DBlob> errors;
     UINT flags = D3DCOMPILE_ENABLE_STRICTNESS;
 #ifdef _DEBUG
     flags |= D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
 #endif
-    HRESULT hr = D3DCompileFromFile(
-        shaderPath.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
-        "main", "vs_5_0", flags, 0,
-        compiled.GetAddressOf(), errors.GetAddressOf());
-    if (FAILED(hr))
-    {
-        const std::string detail = errors
-            ? std::string(static_cast<const char*>(errors->GetBufferPointer()),
-                errors->GetBufferSize())
-            : "No compiler output";
-        throw std::runtime_error(
-            "Failed to compile Shaders/ShadowDepth.hlsl: " + detail);
-    }
+    ComPtr<ID3DBlob> compiled = CrashOut::AssetPack::LoadOrCompileShader(shaderPath, "main", "vs_5_0", flags);
 
     DX::Check(device->CreateVertexShader(
         compiled->GetBufferPointer(), compiled->GetBufferSize(),
@@ -190,17 +177,8 @@ void ShadowSystem::Init(Renderer& renderer, UINT resolution)
         compiled->GetBufferPointer(),compiled->GetBufferSize(),myInputLayout.ReleaseAndGetAddressOf()),
         "Create shadow vertex layout");
 
-    compiled.Reset(); errors.Reset();
     const auto cutoutPath=CrashOut::AssetPath(L"Shaders/ShadowCutout.hlsl");
-    hr=D3DCompileFromFile(cutoutPath.c_str(),nullptr,D3D_COMPILE_STANDARD_FILE_INCLUDE,
-        "main","ps_5_0",flags,0,compiled.GetAddressOf(),errors.GetAddressOf());
-    if(FAILED(hr))
-    {
-        const std::string detail=errors
-            ? std::string(static_cast<const char*>(errors->GetBufferPointer()),errors->GetBufferSize())
-            : "No compiler output";
-        throw std::runtime_error("Failed to compile Shaders/ShadowCutout.hlsl: "+detail);
-    }
+    compiled = CrashOut::AssetPack::LoadOrCompileShader(cutoutPath, "main", "ps_5_0", flags);
     DX::Check(device->CreatePixelShader(compiled->GetBufferPointer(),compiled->GetBufferSize(),
         nullptr,myCutoutPS.ReleaseAndGetAddressOf()),"Create masked shadow pixel shader");
 }
@@ -219,7 +197,7 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
     const DirectionalLightComponent* sun = nullptr;
     for (const auto& [entity, light] : lightPool->data)
     {
-        if (light.enabled)
+        if (light.enabled && IsEntityActive(registry, entity))
         {
             sun = &light;
             break;
@@ -302,7 +280,7 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
         hi.z=(std::max)(hi.z,box.Center.z+box.Extents.z);
     };
     if(meshPool) for(const auto& [entity,mesh]:meshPool->data)
-        if(mesh.model && mesh.castShadows && registry.HasComponent<TransformComponent>(entity))
+        if(mesh.enabled && IsEntityActive(registry, entity) && mesh.model && mesh.castShadows && registry.HasComponent<TransformComponent>(entity))
             includeCaster(mesh.model->GetBounds(),CrashOut::TransformSystem::GetWorldMatrix(registry,entity));
     for(const auto& item:terrain)
     {
@@ -378,7 +356,7 @@ void ShadowSystem::RenderDepth(Registry& registry, const std::vector<CrashOut::T
 
         if(meshPool) for (const auto& [entity, mesh] : meshPool->data)
         {
-            if (!mesh.model || !mesh.castShadows)
+            if (!mesh.enabled || !IsEntityActive(registry, entity) || !mesh.model || !mesh.castShadows)
                 continue;
             const auto* material=registry.GetComponent<MaterialComponent>(entity);
 

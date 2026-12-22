@@ -1,6 +1,7 @@
 #include "Core/Profiler.h"
 
 #include "Model.h"
+#include "Core/Debug.h"
 #include "GpuSkinning.h"
 #include "Renderer.h"
 #include "Material.h"
@@ -8,6 +9,8 @@
 #include "Ecs/Components.h"
 #include "Animation/FbxImport.h"
 #include "Core/AssetPath.h"
+#include "Core/AssetPack.h"
+#include <sstream>
 #include <cctype>
 #include <limits>
 
@@ -50,7 +53,8 @@ void Model::CreateProcedural(const std::vector<Vertex>& vertices,const std::vect
 
 void Model::Create(const std::string& path)
 {
-    if (!std::filesystem::is_regular_file(path))
+    const bool inPack = CrashOut::AssetPack::Contains(std::filesystem::u8path(path));
+    if (!inPack && !std::filesystem::is_regular_file(path))
     {
         throw std::runtime_error(
             "Model file does not exist: " + path
@@ -76,15 +80,24 @@ void Model::Create(const std::string& path)
     if (!baseDir.empty())
         baseDir += "/";
 
-    bool success = tinyobj::LoadObj(
-        &attrib,
-        &shapes,
-        &materials,
-        &error,
-        path.c_str(),
-        baseDir.c_str(),
-        true
-    );
+    bool success = false;
+    if (auto objText = CrashOut::AssetPack::ReadText(std::filesystem::u8path(path)))
+    {
+        std::istringstream objStream(*objText);
+        success = tinyobj::LoadObj(&attrib, &shapes, &materials, &error, &objStream, nullptr, true);
+    }
+    else
+    {
+        success = tinyobj::LoadObj(
+            &attrib,
+            &shapes,
+            &materials,
+            &error,
+            path.c_str(),
+            baseDir.c_str(),
+            true
+        );
+    }
 
     if (!success)
     {
@@ -300,7 +313,11 @@ void Model::CreateFbx(const std::string& path)
                 }
                 catch(const std::exception& e)
                 {
-                    std::cerr << "[FBX] " << t.name << ": " << e.what() << '\n';
+                    static constexpr const char* kSlotNames[] = { "Albedo", "Normal", "Roughness", "Metallic", "AO", "Emissive" };
+                    const char* slotName = (i < 6) ? kSlotNames[i] : "Texture";
+                    CrashOut::Debug::LogWarning(
+                        path + " | Material '" + source.name + "' | Slot '" + slotName + "' | Texture '" + t.name + "': " + e.what(),
+                        "FBX");
                 }
             }
             material->textures[i]=it->second;

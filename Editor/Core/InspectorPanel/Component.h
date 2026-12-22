@@ -1,16 +1,15 @@
 #pragma once
-#include <EditorVector.h>
 #include <string>
 #include <iostream>
 #include <vector>
-#include <CrashOut/Scene/SceneSerializer.h>
-#include <CrashOut/Scene/Scene.h>
+#include "CrashOut/Scene/SceneSerializer.h"
+#include "CrashOut/Scene/Scene.h"
 #include <typeindex>
 
 class Inspector;
 
 // Returns true when an edit has completed. Caller controls saving.
-bool DrawPostProcessSettings(PostProcessSettings& settings);
+bool DrawPostProcessSettings(PostProcessSettings& settings, bool aShowEnabled = true);
 class Component
 {
 public:

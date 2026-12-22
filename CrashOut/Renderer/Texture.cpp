@@ -1,4 +1,5 @@
 #include "Texture.h"
+#include "Core/AssetPack.h"
 #include "Renderer.h"
 #include <filesystem>
 #include <DDSTextureLoader.h>
@@ -13,6 +14,12 @@ void Texture::Load(
     const std::wstring& aPath, bool linear)
 {
     const std::filesystem::path path(aPath);
+    std::vector<uint8_t> packedBytes;
+    if (CrashOut::AssetPack::ReadBytes(path, packedBytes))
+    {
+        LoadMemory(aRenderer, packedBytes, linear);
+        return;
+    }
 
     if (!std::filesystem::is_regular_file(path))
     {

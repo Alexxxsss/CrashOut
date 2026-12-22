@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/Application.h"
 #include "UI/UIImGui.h"
+#include "UI/SplashPlayerImGui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
 #include <stdexcept>
@@ -29,7 +30,7 @@ public:
         window->SetMessageObserver([](HWND hwnd,UINT m,WPARAM w,LPARAM l)
         { ImGui_ImplWin32_WndProcHandler(hwnd,m,w,l); });
     }
-    void Draw(CrashOut::Application& app)
+    void Draw(CrashOut::Application& app, CrashOut::SplashPlayer* splash = nullptr)
     {
         if(!context) return;
         ImGui::SetCurrentContext(context);
@@ -37,18 +38,25 @@ public:
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
         const ImVec2 size=ImGui::GetIO().DisplaySize;
-        ImGui::SetNextWindowPos({0,0});
-        ImGui::SetNextWindowSize(size);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
-        if(ImGui::Begin("##GameUI",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
-            ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar|
-            ImGuiWindowFlags_NoScrollWithMouse|ImGuiWindowFlags_NoBringToFrontOnFocus))
+        if(splash && splash->IsActive())
         {
-            ImGui::Dummy(size);
-            CrashOut::UI::DrawCanvases(app.GetScene().GetRegistry(),app.GetResourceManager(),{0,0},size,true);
+            CrashOut::UI::DrawSplashOverlay(*splash, app.GetResourceManager(), {0,0}, size);
         }
-        ImGui::End();
-        ImGui::PopStyleVar();
+        else
+        {
+            ImGui::SetNextWindowPos({0,0});
+            ImGui::SetNextWindowSize(size);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
+            if(ImGui::Begin("##GameUI",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
+                ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar|
+                ImGuiWindowFlags_NoScrollWithMouse|ImGuiWindowFlags_NoBringToFrontOnFocus))
+            {
+                ImGui::Dummy(size);
+                CrashOut::UI::DrawCanvases(app.GetScene().GetRegistry(),app.GetResourceManager(),{0,0},size,true);
+            }
+            ImGui::End();
+            ImGui::PopStyleVar();
+        }
         ImGui::Render();
         auto& renderer=app.GetRenderer();
         auto* target=renderer.GetRenderTargetView();

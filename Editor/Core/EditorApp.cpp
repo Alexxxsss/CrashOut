@@ -2,12 +2,12 @@
 #include <iostream>
 #include <string>
 #include "EditorWindow.h"
-#include <CrashOut/Renderer/Renderer.h>
-#include <CrashOut/Core/Engine.h>
-#include "imgui.h"
-#include "imgui_impl_win32.h"
-#include "imgui_impl_dx11.h"
-#include"InspectorPanel/Inspector.h"
+#include "CrashOut/Renderer/Renderer.h"
+#include "CrashOut/Core/Engine.h"
+#include <imgui.h>
+#include <imgui_impl_win32.h>
+#include <imgui_impl_dx11.h>
+#include "InspectorPanel/Inspector.h"
 #include "AssetDragDrop.h"
 #include "HierarchyPanel/Hierarchy.h"
 #include "Scene/Scene.h"
@@ -16,73 +16,37 @@
 #include "Resources/ResourceManager.h"
 #include "Core/AssetPath.h"
 #include "Renderer/SceneRenderTarget.h"
-#include "Resources/ResourceManager.h"
 #include "Renderer/Texture.h"
-#include "Core/AssetPath.h"
 #include "EditorApp.h"
+#include "EditorTheme.h"
 #include "EditorScenePath.h"
+#include "CrashOut/Core/Debug.h"
+#include <fstream>
+#include <cstdio>
 #include "Scripting/ScriptBuildManager.h"
 #include "Scripting/ScriptGenerator.h"
 #include "Scripting/ScriptSource.h"
-#include <string>
 #include <cwctype>
 #include <algorithm>
 
 namespace
 {
-    float ToolbarCheckboxWidth(const char* label)
-    {
-        return ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+
-            ImGui::CalcTextSize(label).x;
-    }
-
-    float ToolbarSaveIndicatorSpace()
-    {
-        return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x * 2.f;
-    }
-
     // Keep controls on the same row when there is room, but let a narrow
     // docked toolbar wrap instead of clipping the later controls.
     void ToolbarInline(float nextWidth)
     {
-        ImGui::SameLine();
-        if (ImGui::GetContentRegionAvail().x<nextWidth+ToolbarSaveIndicatorSpace())
-            ImGui::NewLine();
-    }
-
-    void ToolbarStatDivider()
-    {
-        const float gap=ImGui::GetStyle().ItemSpacing.x*2.f;
-        const float statWidth=ImGui::CalcTextSize("Stat").x+
-            ImGui::GetStyle().FramePadding.x*2.f;
-        ImGui::SameLine(0,gap);
-        if (ImGui::GetContentRegionAvail().x<statWidth+gap+1.f+ToolbarSaveIndicatorSpace())
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::GetContentRegionAvail().x < nextWidth)
         {
             ImGui::NewLine();
-            return;
         }
-        ImGui::Dummy(ImVec2(1.f,ImGui::GetFrameHeight()));
-        const auto min=ImGui::GetItemRectMin();
-        const auto max=ImGui::GetItemRectMax();
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(min.x,min.y+2.f),
-            ImVec2(min.x,max.y-2.f),ImGui::GetColorU32(ImGuiCol_Separator));
-        ImGui::SameLine(0,gap);
-    }
-
-    void ToolbarRule()
-    {
-        // Short dividers group the transform, build-status and scene rows.
-        const float width=(std::min)(ImGui::GetContentRegionAvail().x,ImGui::GetFontSize()*28.f);
-        if (width<=0.f) return;
-        const auto start=ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddLine(start,ImVec2(start.x+width,start.y),
-            ImGui::GetColorU32(ImGuiCol_Separator));
-        ImGui::Dummy(ImVec2(width,1.f));
     }
 }
 
 int EditorApp::Init()
 {
+	CrashOut::Debug::InstallStreamRedirectors();
+	CrashOut::Debug::Log("CrashOut Editor initialized.", "Editor");
 
 	editorWindow.StartUpWindow(1280, 720, L"CrashOut");
 	HWND hwnd = editorWindow.GetHwnd();
@@ -112,7 +76,7 @@ int EditorApp::Init()
 
 
 	
-	resterState.Init(&renderer);
+	myRasterState.Init(&renderer);
 	
 	
 
@@ -161,7 +125,8 @@ int EditorApp::Init()
 	io->ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 	//io->ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
 
-	ImGui::StyleColorsDark();
+	EditorTheme::LoadFonts();
+	EditorTheme::ApplyCrashOutTheme();
 	ImGui_ImplWin32_Init(hwnd);
 	ImGui_ImplDX11_Init(device, context);
 
@@ -212,6 +177,10 @@ void EditorApp::StartPlay()
     try
     {
         sceneView.Finish(*scene, document);
+        if (myConsolePanel.ClearOnPlay())
+        {
+            CrashOut::Debug::Clear();
+        }
         // Discard edit-scene particles, but retain per-emitter preview checkboxes
         // so preview resumes on return to Edit mode.
         CrashOut::UpdateParticlePreviews(scene->GetRegistry(), 0, false);
@@ -239,13 +208,19 @@ void EditorApp::RequestPlay()
 
 void EditorApp::DrawPlayOptions()
 {
-    ImGui::Checkbox("Build and reload on start", &buildAndReloadOnStart);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("Build GameScripts and reload the DLL before entering Play.");
-    ToolbarInline(ToolbarCheckboxWidth("Start in fullscreen"));
-    ImGui::Checkbox("Start in fullscreen", &startInFullscreen);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("Maximize the game preview inside the editor while playing. Uncheck to restore the normal layout.");
+    EditorTheme::IconToggleButton(
+        "##AutoBuildToggle",
+        EditorTheme::IconKind::Build,
+        "Auto-Build",
+        buildAndReloadOnStart,
+        "Build GameScripts and reload the DLL before entering Play.");
+    ToolbarInline(96.0f);
+    EditorTheme::IconToggleButton(
+        "##FullscreenToggle",
+        EditorTheme::IconKind::Fullscreen,
+        "Maximize",
+        startInFullscreen,
+        "Maximize the game preview inside the editor while playing. Uncheck to restore the normal layout.");
 }
 
 void EditorApp::StepSceneEdit(bool redo)
@@ -412,12 +387,33 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 	}
 
 	renderer.BeginFrame(0.1f, 0.2f, 0.4f, 1.0f);
-	resterState.Use();
+	myRasterState.Use();
 
 
 	ImGui_ImplDX11_NewFrame();
 	ImGui_ImplWin32_NewFrame();
 	ImGui::NewFrame();
+
+	// While a background save owns the scene/document read lock, keep pumping
+	// frames at 60 FPS with only the animated loading popup (zero data races).
+	if (EditorTheme::IsSceneLocked())
+	{
+		if (ImGuiViewport* vp = ImGui::GetMainViewport())
+		{
+			ImGui::GetBackgroundDrawList(vp)->AddRectFilled(
+				vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y),
+				IM_COL32(22, 22, 22, 255));
+		}
+		EditorTheme::DrawBusyOverlay();
+		ImGui::Render();
+		auto* rtv = renderer.GetRenderTargetView();
+		context->OMSetRenderTargets(1, &rtv, nullptr);
+		ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+		renderer.EndFrame();
+		profilerPanel.EndFrame();
+		EditorTheme::StepBusyTaskAfterPresent();
+		return 0;
+	}
 
 
 
@@ -442,14 +438,51 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
             {
                 scriptBuildStatus=std::string("Reload failed: ")+e.what();
                 if (startAfterReload) scriptBuildStatus+=" (Play cancelled.)";
+                CrashOut::Debug::LogError(scriptBuildStatus, "Scripts");
+                myConsolePanel.OpenAndFocus();
+            }
+            if (reloaded)
+            {
+                CrashOut::Debug::Log("Scripts compiled and reloaded successfully.", "Build");
             }
             if (reloaded && startAfterReload) StartPlay();
         }
         else
         {
             scriptBuildStatus=startAfterReload?
-                "Compilation failed. Play cancelled. Check ScriptBuild.log.":
-                "Compilation failed. Check ScriptBuild.log.";
+                "Compilation failed. Play cancelled. See Console.":
+                "Compilation failed. See Console.";
+            CrashOut::Debug::LogError(scriptBuildStatus, "Build");
+            std::ifstream logFile(scriptBuildManager.GetLogPath());
+            std::string line;
+            size_t reported = 0;
+            while (std::getline(logFile, line) && reported < 80)
+            {
+                while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
+                {
+                    line.pop_back();
+                }
+                if (line.empty())
+                {
+                    continue;
+                }
+                const bool isError = line.find("error ") != std::string::npos ||
+                    line.find("fatal error") != std::string::npos ||
+                    line.find("FAILED:") != std::string::npos ||
+                    line.find("LNK") != std::string::npos;
+                const bool isWarn = line.find("warning ") != std::string::npos;
+                if (isError)
+                {
+                    CrashOut::Debug::LogError(line, "Build");
+                    ++reported;
+                }
+                else if (isWarn)
+                {
+                    CrashOut::Debug::LogWarning(line, "Build");
+                    ++reported;
+                }
+            }
+            myConsolePanel.OpenAndFocus();
         }
     }
 
@@ -518,133 +551,287 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
             }
             ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu("Window"))
+        {
+            if (ImGui::MenuItem("Console", nullptr, myConsolePanel.IsOpen()))
+            {
+                myConsolePanel.Toggle();
+            }
+            if (ImGui::MenuItem("Profiler"))
+            {
+                profilerPanel.Toggle();
+            }
+            ImGui::EndMenu();
+        }
         ImGui::EndMainMenuBar();
     }
 	ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
-	// Toolbar.
-    const bool toolbarVisible = ImGui::Begin("Toolbar");
-    const auto toolbarStart = ImGui::GetCursorScreenPos();
-    const float toolbarWidth = ImGui::GetContentRegionAvail().x;
-    const float saveRadius = ImGui::GetFrameHeight() * .34f;
-    const ImVec2 saveCenter(toolbarStart.x + toolbarWidth - saveRadius -
-        ImGui::GetStyle().ItemSpacing.x * 2.f,
-        toolbarStart.y + ImGui::GetScrollY() + ImGui::GetFrameHeight() * .5f);
+	// Toolbar (Unity / Unreal-inspired horizontal icon bar).
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
+    const bool toolbarVisible = ImGui::Begin("Toolbar", nullptr,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    if (toolbarVisible)
+    {
+        const auto toolbarStart = ImGui::GetCursorScreenPos();
+        const float toolbarWidth = ImGui::GetContentRegionAvail().x;
+        const float rowHeight = 26.0f;
 
-    // Play / Stop. A checked build option queues Play until reload succeeds.
-    if (playAfterScriptBuild)
-    {
-        if (ImGui::Button("Cancel Play"))
-        {
-            // Let the compiler finish normally; only cancel the queued launch.
-            playAfterScriptBuild=false;
-            scriptBuildStatus="Play cancelled. Finishing script build...";
-        }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-            ImGui::SetTooltip("Cancel entering Play; the script build will still finish and reload.");
-    }
-    else if (!runtime.IsPlaying())
-    {
-        ImGui::BeginDisabled(document.IsPrefab() || !CanEditAssets());
-        if (ImGui::Button("Play")) RequestPlay();
+        // 1. Transform tool group (Move / Rotate / Scale).
+        ImGui::BeginDisabled(!CanEditAssets() || useGameCamera);
+        sceneView.DrawToolbar();
         ImGui::EndDisabled();
-    }
-    else if (ImGui::Button("Stop")) runtime.Stop();
 
-    ToolbarInline(ToolbarCheckboxWidth("Game Camera"));
-    ImGui::Checkbox("Game Camera", &useGameCamera);
-    ToolbarInline(ToolbarCheckboxWidth("Gizmos"));
-    ImGui::Checkbox("Gizmos", &useGizmos);
-    ToolbarInline(ToolbarCheckboxWidth("Build and reload on start"));
-    DrawPlayOptions();
-    ToolbarStatDivider();
-    if (ImGui::Button("Stat")) profilerPanel.Toggle();
+        EditorTheme::VerticalDivider(rowHeight);
 
-    // Transform modes live in the main Toolbar, not inside the Scene viewport.
-    ImGui::BeginDisabled(!CanEditAssets() || useGameCamera);
-    sceneView.DrawToolbar();
-    ImGui::EndDisabled();
-
-    if (gameBuildPanel.IsBuilding())
-        ImGui::TextDisabled("Building game...");
-	ToolbarRule();
-
-	if (scriptBuildManager.IsBuilding())
-	{
-		ImGui::TextColored(
-			ImVec4(1.0f, 0.8f, 0.2f, 1.0f),
-			"%s", playAfterScriptBuild ? "Building scripts before Play..." : "Building scripts..."
-		);
-	}
-	else
-	{
-		ImGui::TextWrapped(
-			"%s",
-			scriptBuildStatus.c_str()
-		);
-	}
-
-    ToolbarRule();
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s: %s", document.IsPrefab() ? "Prefab Mode" : "Scene",
-        EditorPathText(document.path.filename()).c_str());
-    if (document.IsPrefab())
-    {
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!CanEditAssets());
-        if (ImGui::Button("Save & Back to Scene")) ReturnToScene();
-        ImGui::EndDisabled();
-    }
-    if (!document.status.empty())
-        ImGui::TextWrapped("%s", document.status.c_str());
-
-    // Make it easy to select the exact profile the preview camera is reading.
-    if (useGameCamera && !runtime.IsPlaying())
-    {
-        const Entity camera = scene->GetPrimaryCamera();
-        auto* lens = scene->GetRegistry().GetComponent<CameraComponent>(camera);
-        if (!lens)
-            ImGui::TextDisabled("Game Camera: no primary Camera selected.");
-        else
+        // 2. Play / Stop / Cancel transport group.
+        if (playAfterScriptBuild)
         {
-            Entity source = scene->GetPostProcessSource(camera);
-            if (!lens->postFx) ImGui::TextDisabled("Game Camera Post FX: off");
-            else if (!source) ImGui::TextDisabled("Game Camera Post FX: using defaults");
-            else
+            if (EditorTheme::IconButton("##ToolbarCancelPlay", EditorTheme::IconKind::Cancel, "Cancel",
+                    true, EditorTheme::Colors::WARNING_AMBER, IM_COL32(24, 24, 28, 255), rowHeight,
+                    "Cancel entering Play; the script build will still finish and reload."))
             {
-                const auto* name = scene->GetRegistry().GetComponent<NameComponent>(source);
-                ImGui::TextDisabled("Game Camera Post FX: %s (#%u)",
-                    name ? name->name.c_str() : "Entity", static_cast<unsigned>(source));
+                playAfterScriptBuild = false;
+                scriptBuildStatus = "Play cancelled. Finishing script build...";
             }
-            ImGui::BeginDisabled(!CanEditAssets());
-            if (ImGui::Button("Edit Active Post FX"))
+        }
+        else if (!runtime.IsPlaying())
+        {
+            ImGui::BeginDisabled(document.IsPrefab() || !CanEditAssets());
+            if (EditorTheme::IconButton("##ToolbarPlay", EditorTheme::IconKind::Play, "Play",
+                    false, EditorTheme::Colors::PLAY_GREEN, IM_COL32(94, 214, 134, 255), rowHeight,
+                    document.IsPrefab() ? "Exit Prefab Mode to enter Play." : "Enter Play Mode"))
             {
-                if (lens->postFx && !source)
-                {
-                    scene->GetRegistry().AddComponent<PostProcessComponent>(camera);
-                    source = camera;
-                    document.RecordEntityEdit(*scene,camera);
-                }
-                selectedEntity = lens->postFx && source ? source : camera;
-                assetBrowser.ClearSelection();
+                RequestPlay();
             }
             ImGui::EndDisabled();
         }
-    }
-    if ((useGameCamera || runtime.IsPlaying()) && !postProcess.GetError().empty())
-        ImGui::TextWrapped("Post FX renderer error (restart editor after fixing): %s",
-            postProcess.GetError().c_str());
+        else
+        {
+            if (EditorTheme::IconButton("##ToolbarStop", EditorTheme::IconKind::Stop, "Stop",
+                    true, EditorTheme::Colors::STOP_RED, IM_COL32(255, 255, 255, 255), rowHeight,
+                    "Stop Play Mode and return to editing"))
+            {
+                runtime.Stop();
+            }
+        }
 
-    // The right edge is fixed regardless of how the toolbar controls wrap.
-    if (toolbarVisible && toolbarWidth >= ToolbarSaveIndicatorSpace())
-    {
+        ImGui::SameLine(0.0f, 4.0f);
+        DrawPlayOptions();
+
+        EditorTheme::VerticalDivider(rowHeight);
+
+        // 3. View & diagnostics toggles.
+        EditorTheme::IconToggleButton("##ToolbarGameCam", EditorTheme::IconKind::Camera, "Game Cam",
+            useGameCamera, "Preview through the primary Game Camera instead of the Scene Editor camera.", rowHeight);
+        ImGui::SameLine(0.0f, 4.0f);
+        EditorTheme::IconToggleButton("##ToolbarGizmos", EditorTheme::IconKind::Gizmos, "Gizmos",
+            useGizmos, "Toggle collider and debug gizmos in the Scene view.", rowHeight);
+        ImGui::SameLine(0.0f, 4.0f);
+        bool profilerOpen = false;
+        if (EditorTheme::IconButton("##ToolbarStat", EditorTheme::IconKind::Stats, "Stat",
+                profilerOpen, EditorTheme::Colors::ACCENT_SOFT, 0, rowHeight,
+                "Toggle the Frame Profiler / Statistics window."))
+        {
+            profilerPanel.Toggle();
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        {
+            size_t cInfo = 0, cWarn = 0, cErr = 0;
+            CrashOut::Debug::GetCounts(cInfo, cWarn, cErr);
+            char consoleLabel[40] = "Console";
+            ImVec4 consoleBg = EditorTheme::Colors::ACCENT_SOFT;
+            ImU32 consoleIconCol = 0;
+            if (cErr > 0)
+            {
+                std::snprintf(consoleLabel, sizeof(consoleLabel), "Console (%zu)", cErr);
+                consoleBg = EditorTheme::Colors::STOP_RED;
+                consoleIconCol = IM_COL32(255, 110, 110, 255);
+            }
+            else if (cWarn > 0)
+            {
+                std::snprintf(consoleLabel, sizeof(consoleLabel), "Console (%zu)", cWarn);
+                consoleBg = ImVec4(0.45f, 0.31f, 0.10f, 0.90f);
+                consoleIconCol = IM_COL32(236, 174, 62, 255);
+            }
+            if (EditorTheme::IconButton("##ToolbarConsole", EditorTheme::IconKind::Console, consoleLabel,
+                    myConsolePanel.IsOpen(), consoleBg, consoleIconCol, rowHeight,
+                    "Toggle the Console / Debug Log window."))
+            {
+                myConsolePanel.Toggle();
+            }
+        }
+
+        // 4. Scene / Prefab badge + Saved indicator pinned to the right edge when space allows.
+        const std::string docName = EditorPathText(document.path.filename());
+        const char* modeLabel = document.IsPrefab() ? "Prefab" : "Scene";
+        const std::string badgeText = std::string(modeLabel) + ": " + docName;
         const bool unsaved = document.IsDirty() || sceneView.HasPendingChanges();
-        const ImU32 color = unsaved ? IM_COL32(232, 55, 55, 255) : IM_COL32(50, 200, 80, 255);
-        ImGui::GetWindowDrawList()->AddCircleFilled(saveCenter, saveRadius, color, 24);
-        if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(
-                ImVec2(saveCenter.x - saveRadius, saveCenter.y - saveRadius),
-                ImVec2(saveCenter.x + saveRadius, saveCenter.y + saveRadius)))
-            ImGui::SetTooltip("%s", unsaved ? "Unsaved changes - Ctrl+S to save" : "All changes saved");
+        const float saveWidth = unsaved ? 68.0f : 56.0f;
+        const float badgeWidth = 24.0f + ImGui::CalcTextSize(badgeText.c_str()).x + 12.0f;
+        const float prefabBackWidth = document.IsPrefab() ? (ImGui::CalcTextSize("Save & Back").x + 28.0f) : 0.0f;
+        const float rightClusterWidth = badgeWidth + saveWidth + prefabBackWidth + 14.0f;
+
+        const bool sameRowRight = ImGui::GetContentRegionAvail().x >= rightClusterWidth + 16.0f;
+        if (sameRowRight)
+        {
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - rightClusterWidth);
+        }
+        else
+        {
+            ImGui::Spacing();
+        }
+
+        // Scene/Prefab pill badge.
+        {
+            const ImVec2 pillPos = ImGui::GetCursorScreenPos();
+            const ImVec2 pillMax(pillPos.x + badgeWidth, pillPos.y + rowHeight);
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImU32 pillBg = IM_COL32(38, 38, 38, 255);
+            const ImU32 pillBorder = IM_COL32(68, 68, 68, 190);
+            draw->AddRectFilled(pillPos, pillMax, pillBg, 3.0f);
+            draw->AddRect(pillPos, pillMax, pillBorder, 3.0f);
+            const ImU32 iconCol = EditorTheme::Colors::ICON;
+            EditorTheme::DrawIcon(draw,
+                ImVec2(pillPos.x + 6.0f, pillPos.y + (rowHeight - 14.0f) * 0.5f),
+                ImVec2(pillPos.x + 20.0f, pillPos.y + (rowHeight + 14.0f) * 0.5f),
+                document.IsPrefab() ? EditorTheme::IconKind::Prefab : EditorTheme::IconKind::Scene,
+                iconCol);
+            const ImVec2 ts = ImGui::CalcTextSize(badgeText.c_str());
+            draw->AddText(ImVec2(pillPos.x + 26.0f, pillPos.y + (rowHeight - ts.y) * 0.5f),
+                ImGui::GetColorU32(EditorTheme::Colors::TEXT_PRIMARY), badgeText.c_str());
+            ImGui::Dummy(ImVec2(badgeWidth, rowHeight));
+        }
+
+        if (document.IsPrefab())
+        {
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::BeginDisabled(!CanEditAssets());
+            if (EditorTheme::IconButton("##PrefabBack", EditorTheme::IconKind::Scene, "Save & Back",
+                    true, EditorTheme::Colors::ACCENT, 0, rowHeight,
+                    "Save this prefab and return to the scene."))
+            {
+                ReturnToScene();
+            }
+            ImGui::EndDisabled();
+        }
+
+        // Save status pill (dot + label).
+        ImGui::SameLine(0.0f, 6.0f);
+        {
+            const ImVec2 dotPos = ImGui::GetCursorScreenPos();
+            const ImVec2 dotMax(dotPos.x + saveWidth, dotPos.y + rowHeight);
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImU32 statusCol = unsaved ? IM_COL32(236, 98, 66, 255) : IM_COL32(72, 196, 112, 255);
+            const ImU32 statusBg = unsaved ? IM_COL32(68, 34, 28, 220) : IM_COL32(30, 56, 38, 220);
+            const char* statusText = unsaved ? "Unsaved" : "Saved";
+            draw->AddRectFilled(dotPos, dotMax, statusBg, 3.0f);
+            draw->AddRect(dotPos, dotMax, (statusCol & 0x00FFFFFF) | 0x88000000, 3.0f);
+            draw->AddCircleFilled(ImVec2(dotPos.x + 11.0f, dotPos.y + rowHeight * 0.5f), 4.0f, statusCol, 16);
+            const ImVec2 ts = ImGui::CalcTextSize(statusText);
+            draw->AddText(ImVec2(dotPos.x + 19.0f, dotPos.y + (rowHeight - ts.y) * 0.5f),
+                IM_COL32(224, 224, 224, 255), statusText);
+            ImGui::Dummy(ImVec2(saveWidth, rowHeight));
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            {
+                ImGui::SetTooltip("%s", unsaved ? "Unsaved changes - Ctrl+S to save" : "All changes saved");
+            }
+        }
+
+        // 5. Compact status strip (only shows extra height when building or reporting messages).
+        const bool isBuilding = scriptBuildManager.IsBuilding() || gameBuildPanel.IsBuilding();
+        const bool hasNonReadyScriptStatus = !scriptBuildStatus.empty() && scriptBuildStatus != "Ready";
+        const bool hasDocStatus = !document.status.empty();
+        const bool hasPostFxError = (useGameCamera || runtime.IsPlaying()) && !postProcess.GetError().empty();
+        const bool showGameCamBar = useGameCamera && !runtime.IsPlaying();
+
+        if (isBuilding || hasNonReadyScriptStatus || hasDocStatus || hasPostFxError || showGameCamBar)
+        {
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            const ImVec2 lineStart = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddLine(lineStart, ImVec2(toolbarStart.x + toolbarWidth, lineStart.y),
+                ImGui::GetColorU32(EditorTheme::Colors::BORDER_SUBTLE));
+            ImGui::Dummy(ImVec2(0.0f, 3.0f));
+        }
+
+        if (isBuilding)
+        {
+            const char* buildMsg = gameBuildPanel.IsBuilding()
+                ? "Building standalone game..."
+                : (playAfterScriptBuild ? "Compiling scripts before Play..." : "Compiling GameScripts...");
+            ImGui::TextColored(EditorTheme::Colors::WARNING_AMBER, "%s", buildMsg);
+            ImGui::SameLine(0.0f, 10.0f);
+            const float progress = std::fmod(static_cast<float>(ImGui::GetTime()) * 0.85f, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, EditorTheme::Colors::WARNING_AMBER);
+            ImGui::ProgressBar(progress, ImVec2((std::min)(180.0f, ImGui::GetContentRegionAvail().x), 8.0f), "");
+            ImGui::PopStyleColor();
+        }
+        else if (hasNonReadyScriptStatus)
+        {
+            const bool isError = scriptBuildStatus.find("fail") != std::string::npos ||
+                scriptBuildStatus.find("Fail") != std::string::npos ||
+                scriptBuildStatus.find("error") != std::string::npos;
+            ImGui::TextColored(isError ? EditorTheme::Colors::STOP_RED : EditorTheme::Colors::TEXT_MUTED,
+                "%s", scriptBuildStatus.c_str());
+        }
+
+        if (hasDocStatus)
+        {
+            ImGui::TextColored(EditorTheme::Colors::TEXT_MUTED, "%s", document.status.c_str());
+        }
+
+        // Compact Post FX helper strip when previewing through Game Camera in Edit Mode.
+        if (showGameCamBar)
+        {
+            const Entity camera = scene->GetPrimaryCamera();
+            auto* lens = scene->GetRegistry().GetComponent<CameraComponent>(camera);
+            if (!lens)
+            {
+                ImGui::TextDisabled("Game Camera: no primary Camera selected.");
+            }
+            else
+            {
+                Entity source = scene->GetPostProcessSource(camera);
+                if (!lens->postFx)
+                {
+                    ImGui::TextDisabled("Post FX: off");
+                }
+                else if (!source)
+                {
+                    ImGui::TextDisabled("Post FX: using defaults");
+                }
+                else
+                {
+                    const auto* name = scene->GetRegistry().GetComponent<NameComponent>(source);
+                    ImGui::TextDisabled("Post FX: %s (#%u)",
+                        name ? name->name.c_str() : "Entity", static_cast<unsigned>(source));
+                }
+                ImGui::SameLine(0.0f, 8.0f);
+                ImGui::BeginDisabled(!CanEditAssets());
+                if (EditorTheme::IconButton("##EditActivePostFx", EditorTheme::IconKind::PostFX,
+                        "Edit Active Post FX", false, EditorTheme::Colors::ACCENT, 0, 22.0f,
+                        "Select the Post Processing profile read by the primary Game Camera."))
+                {
+                    if (lens->postFx && !source)
+                    {
+                        scene->GetRegistry().AddComponent<PostProcessComponent>(camera);
+                        source = camera;
+                        document.RecordEntityEdit(*scene, camera);
+                    }
+                    selectedEntity = lens->postFx && source ? source : camera;
+                    assetBrowser.ClearSelection();
+                }
+                ImGui::EndDisabled();
+            }
+        }
+        if (hasPostFxError)
+        {
+            ImGui::TextColored(EditorTheme::Colors::STOP_RED,
+                "Post FX renderer error (restart editor after fixing): %s",
+                postProcess.GetError().c_str());
+        }
     }
 	ImGui::End();
 
@@ -828,12 +1015,14 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
         {
             // Defer Stop until after this frame's runtime reference is no
             // longer used by the game image/renderer.
-            stopFromFullscreen=ImGui::Button("Stop");
-            ToolbarInline(ToolbarCheckboxWidth("Build and reload on start"));
+            stopFromFullscreen = EditorTheme::IconButton("##FullscreenStop", EditorTheme::IconKind::Stop,
+                "Stop", true, EditorTheme::Colors::STOP_RED, IM_COL32(255, 255, 255, 255), 26.0f,
+                "Stop Play Mode");
+            ImGui::SameLine(0.0f, 6.0f);
             DrawPlayOptions();
-            ToolbarInline(ImGui::CalcTextSize("Play Mode").x);
+            EditorTheme::VerticalDivider(26.0f);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("Play Mode");
+            ImGui::TextColored(EditorTheme::Colors::PLAY_GREEN, "PLAY MODE");
             ImGui::Separator();
         }
     }
@@ -852,7 +1041,7 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 
 		sceneTarget.Resize(renderer, width, height);
 
-		resterState.Use();
+		myRasterState.Use();
 
 		editorCamera.UpdateAspectRatio(width, height);
 
@@ -977,10 +1166,22 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 
     // Execute only once, after both the hierarchy and the viewport are finished
     // drawing. Undo/redo apply only the affected commands in the live scene.
-    if (CanEditAssets() && !animationGraph.IsFocused() && !uiEditor.IsFocused() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
+    if (CanEditAssets() && !EditorTheme::IsBusy() && !animationGraph.IsFocused() && !uiEditor.IsFocused() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
     {
         sceneView.Finish(*scene, document);
-        document.Save(*scene);
+        const bool isPrefab = document.IsPrefab();
+        EditorTheme::RunAsyncBusy(
+            isPrefab ? "Saving Prefab..." : "Saving Scene...",
+            "Saving scene data and terrain maps to disk...",
+            [this]()
+            {
+                if (scene)
+                {
+                    document.Save(*scene);
+                }
+            },
+            nullptr,
+            true); // lockScene: main thread draws only the spinning popup until done
     }
 
     const auto& input = ImGui::GetIO();
@@ -1012,9 +1213,16 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 
     profilerPanel.CaptureScene(runtime.IsPlaying() ? runtime.GetScene() : *scene, resources, runtime.IsPlaying());
     profilerPanel.Draw();
+    myConsolePanel.Draw();
     if (fullscreenGame &&
         !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel))
         ImGui::SetWindowFocus("Game Fullscreen###CrashOutFullscreenGame");
+
+    EditorTheme::DrawBusyOverlay();
+    if (EditorTheme::IsBusy())
+    {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
+    }
 
     {
         Scope timing(Stage::ImGuiRender);
@@ -1031,13 +1239,13 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
         }
     }
     profilerPanel.FinishGpu(context);
-	//Resized();
 
     {
         Scope timing(Stage::Present);
         renderer.EndFrame();
     }
     profilerPanel.EndFrame();
+    EditorTheme::StepBusyTaskAfterPresent();
 	
 
 	
@@ -1050,6 +1258,7 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 
 void EditorApp::Shutdown()
 {
+    EditorTheme::WaitForBusyTask();
     if (scene) sceneView.Finish(*scene, document);
 	runtime.Stop();
 
@@ -1059,6 +1268,7 @@ void EditorApp::Shutdown()
 	ImGui_ImplWin32_Shutdown();
 	CrashOut::UI::ClearFontCache();
 	ImGui::DestroyContext();
+	CrashOut::Debug::UninstallStreamRedirectors();
 }
 
 void EditorApp::OnResize(UINT width, UINT height)

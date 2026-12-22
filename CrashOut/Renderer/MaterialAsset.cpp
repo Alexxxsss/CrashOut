@@ -1,4 +1,5 @@
 #include "MaterialAsset.h"
+#include "Core/AssetPack.h"
 #include <External/nlohmann/json.hpp>
 #include <windows.h>
 #include <fstream>
@@ -33,9 +34,17 @@ void MaterialAsset::Validate() const
 }
 MaterialAsset MaterialAsset::Load(const fs::path& path)
 {
-    std::ifstream f(path);
-    if (!f) throw std::runtime_error("Cannot open material: " + path.string());
-    auto j = Json::parse(f);
+    Json j;
+    if (auto packed = CrashOut::AssetPack::ReadText(path))
+    {
+        j = Json::parse(*packed);
+    }
+    else
+    {
+        std::ifstream f(path);
+        if (!f) throw std::runtime_error("Cannot open material: " + path.string());
+        j = Json::parse(f);
+    }
     if (j.value("version",0) != 1) throw std::runtime_error("Unsupported material version.");
     MaterialAsset a;
     a.albedo=j.value("albedo",a.albedo); a.normal=j.value("normal",a.normal);

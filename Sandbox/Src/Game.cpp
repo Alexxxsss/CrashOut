@@ -1,7 +1,5 @@
 #include "../Runtime/RuntimeUI.h"
-#include "Game.h" 
 #include "Core/EngineEntry.h" 
-#include "Core/Vector.h" 
 #include "Core/AssetPath.h"
 #include <iostream>
 #include <DirectXMath.h>
@@ -16,13 +14,13 @@
 class SandboxApp : public CrashOut::Application
 {
     RuntimeUI myUI;
-    Camera camera;
+    Camera myCamera;
     GizmoSystem myGizmoSystem;
     Camera myGameCamera;
-    std::shared_ptr<Material> defaultMaterial;
-    Entity entity1 = 0;
-    Entity entity2 = 0;
-    Entity floor = 0;
+    std::shared_ptr<Material> myDefaultMaterial;
+    Entity myEntity1 = 0;
+    Entity myEntity2 = 0;
+    Entity myFloor = 0;
 
 public:
     SandboxApp() = default;
@@ -32,15 +30,15 @@ public:
     void OnStart() override
     {
         ApplyProjectSettings(CrashOut::ProjectSettings::Load(CrashOut::AssetPath(L"ProjectSettings.json")));
-        camera.Init(GetWindowWidth(), GetWindowHeight());
+        myCamera.Init(GetWindowWidth(), GetWindowHeight());
         myGizmoSystem.Init(&GetRenderer());
         auto& resources = GetResourceManager();
         auto defaultTexture = resources.LoadTexture(CrashOut::AssetPath(L"Assets/Textures/PrototypeTexture.png").wstring());
-        defaultMaterial = resources.CreateMaterial("DefaultMaterial", defaultTexture);
+        myDefaultMaterial = resources.CreateMaterial("DefaultMaterial", defaultTexture);
         
-        entity1 = GetScene().FindEntityByName("Player");
-        entity2 = GetScene().FindEntityByName("Cube");
-        floor = GetScene().FindEntityByName("Floor");
+        myEntity1 = GetScene().FindEntityByName("Player");
+        myEntity2 = GetScene().FindEntityByName("Cube");
+        myFloor = GetScene().FindEntityByName("Floor");
         LoadGameScripts(
             CrashOut::AssetPath(L"GameScripts.dll")
         );
@@ -98,14 +96,14 @@ public:
 
         if (input->IsKeyPressed('E'))
         {
-            DestroyEntity(floor);
+            DestroyEntity(myFloor);
         }
 
         if (input->IsKeyPressed('T'))
         {
             auto* transform =
                 registry.GetComponent<TransformComponent>(
-                    floor
+                    myFloor
                 );
 
             if (transform)
@@ -150,7 +148,7 @@ public:
 
         physics.SetHorizontalVelocity(
             registry,
-            entity1,
+            myEntity1,
             x * movementSpeed,
             z * movementSpeed
         );
@@ -159,13 +157,13 @@ public:
         {
             physics.SetAngularVelocity(
                 registry,
-                entity1,
+                myEntity1,
                 { 0.0f, 2.5f, 0.0f }
             );
 
             physics.SetAngularVelocity(
                 registry,
-                entity2,
+                myEntity2,
                 { 5.0f, 0.0f, 2.5f }
             );
         }
@@ -175,7 +173,7 @@ public:
 
             auto* transform =
                 registry.GetComponent<TransformComponent>(
-                    floor
+                    myFloor
                 );
 
             if (transform)
@@ -192,11 +190,13 @@ public:
 
     void OnRender() override
     {
-        Camera* view = &camera;
+        Camera* view = &myCamera;
         if (IsPlaying() && GetScene().BuildPrimaryCamera(myGameCamera,
             GetWindowWidth(), GetWindowHeight()))
+        {
             view = &myGameCamera;
-        RenderScene(*view, *defaultMaterial);
+        }
+        RenderScene(*view, *myDefaultMaterial);
         myUI.Draw(*this);
     }
 
@@ -206,7 +206,7 @@ public:
         {
         case CollisionEventType::Begin:
         {
-            if (event.entityA == entity1 || event.entityB == entity1)
+            if (event.entityA == myEntity1 || event.entityB == myEntity1)
             {
                 std::cout << "Player Enter Collider!\n";
             }
@@ -214,7 +214,7 @@ public:
         }
         case CollisionEventType::End:
         {
-            if (event.entityA == entity1 || event.entityB == entity1)
+            if (event.entityA == myEntity1 || event.entityB == myEntity1)
             {
                 std::cout << "Player Exit Collider!\n";
             }
@@ -234,14 +234,14 @@ public:
 
     void OnResize(UINT width, UINT height) override
     {
-        camera.UpdateAspectRatio(width, height);
+        myCamera.UpdateAspectRatio(width, height);
     }
 
     void OnShutdown() override
     {
         myUI.Shutdown();
         StopPlay();
-        defaultMaterial.reset();
+        myDefaultMaterial.reset();
     }
 };
 

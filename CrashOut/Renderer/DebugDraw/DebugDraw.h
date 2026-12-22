@@ -5,10 +5,6 @@
 #include <DirectXColors.h>
 #include <DirectXCollision.h>
 
-
-#include <DirectXColors.h>
-#include <DirectXCollision.h>
-
 void XM_CALLCONV Draw(DirectX::PrimitiveBatch<DirectX::VertexPositionColor>* batch,
 	const DirectX::BoundingSphere& sphere,
 	DirectX::FXMVECTOR color = DirectX::Colors::White);

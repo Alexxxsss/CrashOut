@@ -42,6 +42,8 @@ void RenderSystem::Render(
     BoundingFrustum::CreateFromMatrix(frustum, projection);
     auto terrain = resources ? myTerrainSystem.Prepare(aRegistry,*resources,eye,view,frustum) :
         std::vector<CrashOut::TerrainDraw>{};
+    auto waterDraws = resources ? myTerrainSystem.PrepareWater(aRegistry,*resources,eye,view,frustum) :
+        std::vector<CrashOut::TerrainWaterDraw>{};
 
     {
         CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Shadows);
@@ -71,7 +73,7 @@ void RenderSystem::Render(
     std::size_t culled = 0, skipped = 0;
     if (meshPool) for (auto& [entity, mesh] : meshPool->data)
     {
-        if (!mesh.model || !aRegistry.GetComponent<TransformComponent>(entity))
+        if (!mesh.enabled || !IsEntityActive(aRegistry, entity) || !mesh.model || !aRegistry.GetComponent<TransformComponent>(entity))
         {
             ++skipped;
             continue;
@@ -140,7 +142,7 @@ void RenderSystem::Render(
         CrashOut::TerrainSystem::Draw(terrain,aShader,viewProjection,eye,oldRaster.Get(),myCutoutRaster.Get());
         for (const auto& item:opaque) draw(item);
     }
-    if (!transparent.empty())
+    if (!transparent.empty() || !waterDraws.empty())
     {
         CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::Transparent);
         if (!myTransparentBlend || !myTransparentDepth)
@@ -160,10 +162,19 @@ void RenderSystem::Render(
             depth.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;
             DX::Check(device->CreateDepthStencilState(&depth,myTransparentDepth.ReleaseAndGetAddressOf()));
         }
-        std::stable_sort(transparent.begin(),transparent.end(),[](const auto& a,const auto& b){ return a.z>b.z; });
         context->OMSetBlendState(myTransparentBlend.Get(),nullptr,0xffffffff);
         context->OMSetDepthStencilState(myTransparentDepth.Get(),0);
-        for (const auto& item:transparent) draw(item);
+        if (!waterDraws.empty())
+        {
+            CrashOut::TerrainSystem::DrawWater(waterDraws,context,viewProjection,myCutoutRaster.Get());
+            boundShader = nullptr;
+            boundMaterial = nullptr;
+        }
+        if (!transparent.empty())
+        {
+            std::stable_sort(transparent.begin(),transparent.end(),[](const auto& a,const auto& b){ return a.z>b.z; });
+            for (const auto& item:transparent) draw(item);
+        }
     }
     const bool drewParticles = myParticleRenderer.Render(aRegistry, aCamera, context, resources);
     context->RSSetState(oldRaster.Get());

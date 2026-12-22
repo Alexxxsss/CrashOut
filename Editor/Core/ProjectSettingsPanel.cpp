@@ -5,6 +5,7 @@
 #include "Renderer/Camera.h"
 #include "imgui.h"
 #include <commdlg.h>
+#include <cstdio>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
@@ -54,6 +55,41 @@ namespace
         fs::copy_file(file, dest);
         return EditorPathText(fs::path(L"Assets/Skyboxes") / dest.filename());
     }
+
+    std::optional<fs::path> BrowseSplashAsset(HWND owner)
+    {
+        wchar_t filename[32768]{};
+        auto dir = (EditorProjectRoot() / L"Assets").wstring();
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = owner;
+        dialog.lpstrFile = filename;
+        dialog.nMaxFile = static_cast<DWORD>(std::size(filename));
+        dialog.lpstrInitialDir = dir.c_str();
+        dialog.lpstrFilter = L"Splash screens (*.png;*.mp4)\0*.png;*.mp4\0PNG images (*.png)\0*.png\0MP4 videos (*.mp4)\0*.mp4\0";
+        dialog.lpstrTitle = L"Add Splash Screen";
+        dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+        if (GetOpenFileNameW(&dialog)) return fs::path(filename);
+        if (CommDlgExtendedError()) throw std::runtime_error("Splash screen file dialog failed.");
+        return std::nullopt;
+    }
+
+    std::string ImportSplashAsset(const fs::path& source)
+    {
+        const auto root = fs::canonical(EditorProjectRoot());
+        const auto assets = fs::canonical(root / L"Assets");
+        const auto file = fs::canonical(source);
+        auto relative = file.lexically_relative(assets);
+        if (!relative.empty() && !relative.has_root_path() && *relative.begin() != L"..")
+            return EditorPathText(fs::path(L"Assets") / relative);
+        const auto folder = assets / L"Splashes";
+        fs::create_directories(folder);
+        auto dest = folder / file.filename();
+        for (int i = 1; fs::exists(dest); ++i)
+            dest = folder / (file.stem().wstring() + L"_" + std::to_wstring(i) + file.extension().wstring());
+        fs::copy_file(file, dest);
+        return EditorPathText(fs::path(L"Assets/Splashes") / dest.filename());
+    }
 }
 
 void ProjectSettingsPanel::Init(Renderer& renderer)
@@ -99,6 +135,142 @@ void ProjectSettingsPanel::Draw(HWND owner, Renderer& renderer, bool disabled)
         ImGui::Checkbox("Resizable Window", &myDraft.resizable);
         ImGui::EndDisabled();
         ImGui::TextWrapped("Display options apply when launching a standalone game, not to the editor window.");
+
+        ImGui::SeparatorText("Splash Screens");
+        static int sEditingSplash = -1;
+        static bool sOpenSplashModal = false;
+        ImGui::DragFloat("Time Between Screens", &myDraft.splashGapSeconds, 0.05f, 0.0f, 10.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::ColorEdit3("Between Screen Color", myDraft.splashGapColor.data());
+
+        if (ImGui::Button("Add Splash Screen (.png / .mp4)..."))
+        {
+            try
+            {
+                if (auto picked = BrowseSplashAsset(owner))
+                {
+                    CrashOut::SplashScreenItem item;
+                    item.assetPath = ImportSplashAsset(*picked);
+                    myDraft.splashScreens.push_back(std::move(item));
+                    myStatus = "Splash screen added; click Save & Apply.";
+                }
+            }
+            catch (const std::exception& e)
+            {
+                myStatus = e.what();
+            }
+        }
+        if (auto dropped = AcceptAsset({ L".png", L".mp4" }))
+        {
+            CrashOut::SplashScreenItem item;
+            item.assetPath = *dropped;
+            myDraft.splashScreens.push_back(std::move(item));
+            myStatus = "Splash screen added; click Save & Apply.";
+        }
+        ImGui::TextDisabled("Right-click a splash screen below to edit its settings, reorder, or remove it.");
+
+        if (ImGui::BeginChild("##SplashList", ImVec2(0, 140), true))
+        {
+            int removeIndex = -1;
+            int moveFrom = -1;
+            int moveTo = -1;
+            for (int i = 0; i < static_cast<int>(myDraft.splashScreens.size()); ++i)
+            {
+                const auto& item = myDraft.splashScreens[static_cast<size_t>(i)];
+                const bool isVideo = item.IsVideo();
+                const std::string filename = EditorPathText(fs::u8path(item.assetPath).filename());
+                char rowLabel[256] = {};
+                if (isVideo)
+                {
+                    std::snprintf(rowLabel, sizeof(rowLabel), "[MP4] %s  (%.2fx)", filename.c_str(), item.playbackSpeed);
+                }
+                else
+                {
+                    std::snprintf(rowLabel, sizeof(rowLabel), "[PNG] %s  (%.1fs | fade %.1f/%.1fs)",
+                        filename.c_str(), item.duration, item.fadeIn, item.fadeOut);
+                }
+                ImGui::PushID(i);
+                ImGui::Selectable(rowLabel, sEditingSplash == i);
+                if (ImGui::BeginPopupContextItem("##SplashItemMenu"))
+                {
+                    if (ImGui::MenuItem("Settings..."))
+                    {
+                        sEditingSplash = i;
+                        sOpenSplashModal = true;
+                    }
+                    if (ImGui::MenuItem("Move Up", nullptr, false, i > 0))
+                    {
+                        moveFrom = i;
+                        moveTo = i - 1;
+                    }
+                    if (ImGui::MenuItem("Move Down", nullptr, false, i + 1 < static_cast<int>(myDraft.splashScreens.size())))
+                    {
+                        moveFrom = i;
+                        moveTo = i + 1;
+                    }
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Remove"))
+                    {
+                        removeIndex = i;
+                    }
+                    ImGui::EndPopup();
+                }
+                ImGui::PopID();
+            }
+            if (myDraft.splashScreens.empty())
+            {
+                ImGui::TextDisabled("No splash screens added.");
+            }
+            if (moveFrom >= 0 && moveTo >= 0)
+            {
+                std::swap(myDraft.splashScreens[static_cast<size_t>(moveFrom)], myDraft.splashScreens[static_cast<size_t>(moveTo)]);
+                if (sEditingSplash == moveFrom) sEditingSplash = moveTo;
+            }
+            if (removeIndex >= 0)
+            {
+                myDraft.splashScreens.erase(myDraft.splashScreens.begin() + removeIndex);
+                if (sEditingSplash == removeIndex) sEditingSplash = -1;
+                else if (sEditingSplash > removeIndex) --sEditingSplash;
+            }
+        }
+        ImGui::EndChild();
+
+        if (sOpenSplashModal)
+        {
+            ImGui::OpenPopup("Splash Screen Settings");
+            sOpenSplashModal = false;
+        }
+        if (ImGui::BeginPopupModal("Splash Screen Settings", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            if (sEditingSplash >= 0 && sEditingSplash < static_cast<int>(myDraft.splashScreens.size()))
+            {
+                auto& item = myDraft.splashScreens[static_cast<size_t>(sEditingSplash)];
+                ImGui::TextUnformatted(item.assetPath.c_str());
+                ImGui::Separator();
+                if (item.IsVideo())
+                {
+                    ImGui::TextDisabled("MP4 Video Options");
+                    ImGui::SliderFloat("Playback Speed", &item.playbackSpeed, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::ColorEdit3("Base Color", item.baseColor.data());
+                    ImGui::Checkbox("Skippable (Space / Enter / Esc)", &item.skippable);
+                }
+                else
+                {
+                    ImGui::TextDisabled("PNG Image Options");
+                    ImGui::DragFloat("Duration", &item.duration, 0.1f, 0.1f, 60.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::DragFloat("Fade In", &item.fadeIn, 0.05f, 0.0f, 15.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::DragFloat("Fade Out", &item.fadeOut, 0.05f, 0.0f, 15.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::ColorEdit3("Base Color", item.baseColor.data());
+                    ImGui::Checkbox("Skippable (Space / Enter / Esc)", &item.skippable);
+                }
+            }
+            ImGui::Spacing();
+            if (ImGui::Button("Done", ImVec2(100, 0)))
+            {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+
         ImGui::Separator();
         if (ImGui::Button("Save & Apply"))
         {

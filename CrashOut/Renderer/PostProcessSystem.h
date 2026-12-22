@@ -28,9 +28,9 @@ private:
 
     void Init(ID3D11Device*);
     SceneRenderTarget myScene;
-    Surface myBloom[2], myVolume, myLuma, myExposure[2], myLdr;
+    Surface myBloom[2], myVolume[2], myLuma, myExposure[2], myLdr;
     ComPtr<ID3D11VertexShader> myVS;
-    ComPtr<ID3D11PixelShader> myExtract, myBlur, myLumaPS, myAdapt, myVolumePS, myComposite, myFinish;
+    ComPtr<ID3D11PixelShader> myExtract, myBlur, myLumaPS, myAdapt, myVolumePS, myVolumeBlurPS, myComposite, myFinish;
     ComPtr<ID3D11Buffer> myConstants;
     ComPtr<ID3D11RasterizerState> myRaster;
     ComPtr<ID3D11DepthStencilState> myDepth;

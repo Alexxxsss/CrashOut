@@ -45,6 +45,10 @@ target_link_libraries(CrashOut PUBLIC
     d3dcompiler
     dxgi
     ole32
+    cabinet
+    mfplat
+    mfreadwrite
+    mfuuid
 )
 # FBX import. Override FETCHCONTENT_SOURCE_DIR_ASSIMP to use a local Assimp checkout.
 include(FetchContent)

@@ -3,7 +3,9 @@
 #include "DXError.h"
 #include "Texture.h"
 #include "Core/AssetPath.h"
+#include "Core/AssetPack.h"
 #include "Core/Profiler.h"
+#include "Ecs/Components.h"
 #include "Ecs/Registry.h"
 #include "Particles/ParticleSystemComponent.h"
 #include "Particles/ParticleTexturePath.h"
@@ -29,14 +31,7 @@ namespace CrashOut
         ComPtr<ID3DBlob> CompileParticleShader(const char* entry, const char* target)
         {
             const auto path = AssetPath(L"Shaders/Particles.hlsl");
-            ComPtr<ID3DBlob> blob, errors;
-            const HRESULT result = D3DCompileFromFile(path.c_str(), nullptr,
-                D3D_COMPILE_STANDARD_FILE_INCLUDE, entry, target,
-                D3DCOMPILE_ENABLE_STRICTNESS, 0, blob.GetAddressOf(), errors.GetAddressOf());
-            if (FAILED(result))
-                DX::Check(result, std::string("Particle shader compilation failed: ") +
-                    (errors ? static_cast<const char*>(errors->GetBufferPointer()) : entry));
-            return blob;
+            return AssetPack::LoadOrCompileShader(path, entry, target, D3DCOMPILE_ENABLE_STRICTNESS);
         }
 
         float Lerp(float a, float b, float t) { return a+(b-a)*t; }
@@ -57,7 +52,7 @@ namespace CrashOut
 
         const D3D11_INPUT_ELEMENT_DESC elements[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Instance, center), D3D11_INPUT_PER_INSTANCE_DATA, 1},
-            {"SIZE", 0, DXGI_FORMAT_R32_FLOAT, 0, offsetof(Instance, size), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+            {"SIZE", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Instance, size), D3D11_INPUT_PER_INSTANCE_DATA, 1},
             {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(Instance, color), D3D11_INPUT_PER_INSTANCE_DATA, 1},
             {"ROTATION", 0, DXGI_FORMAT_R32_FLOAT, 0, offsetof(Instance, rotation), D3D11_INPUT_PER_INSTANCE_DATA, 1},
             {"TEXTURED", 0, DXGI_FORMAT_R32_FLOAT, 0, offsetof(Instance, textured), D3D11_INPUT_PER_INSTANCE_DATA, 1}
@@ -129,7 +124,8 @@ namespace CrashOut
 
         for (auto& [entity, emitter] : pool->data)
         {
-            if (!emitter.enabled || !emitter.IsValid() || emitter.runtime.particles.empty()) continue;
+            if (!emitter.enabled || !IsEntityActive(registry, entity) ||
+                !emitter.IsValid() || emitter.runtime.particles.empty()) continue;
             auto& state = emitter.runtime;
             if (resources && state.loadedTexturePath != emitter.texturePath)
             {
@@ -152,19 +148,58 @@ namespace CrashOut
             for (const auto& p : state.particles)
             {
                 const float t = std::clamp(p.age/p.lifetime, 0.0f, 1.0f);
-                const float size = Lerp(emitter.startSize, emitter.endSize, t);
+                float baseSize = Lerp(emitter.startSize, emitter.endSize, t);
+                switch (emitter.sizeCurve)
+                {
+                case ParticleSizeCurve::EaseIn:
+                {
+                    baseSize = Lerp(emitter.startSize, emitter.endSize, t * t);
+                    break;
+                }
+                case ParticleSizeCurve::EaseOut:
+                {
+                    const float inv = 1.0f - t;
+                    baseSize = Lerp(emitter.startSize, emitter.endSize, 1.0f - inv * inv);
+                    break;
+                }
+                case ParticleSizeCurve::SmoothStep:
+                {
+                    baseSize = Lerp(emitter.startSize, emitter.endSize, t * t * (3.0f - 2.0f * t));
+                    break;
+                }
+                case ParticleSizeCurve::GrowAndShrink:
+                {
+                    baseSize = (std::max)(emitter.startSize, emitter.endSize) * std::sin(t * 3.14159265359f);
+                    break;
+                }
+                case ParticleSizeCurve::PopInShrinkOut:
+                {
+                    const float pop = (std::min)(1.0f, t / 0.15f);
+                    baseSize = (std::max)(emitter.startSize, emitter.endSize) * pop * (1.0f - t);
+                    break;
+                }
+                case ParticleSizeCurve::Linear:
+                default:
+                {
+                    break;
+                }
+                }
+                const float size = baseSize * emitter.sizeMultiplier * p.sizeScale;
+                const float sizeX = size * emitter.sizeScaleX;
+                const float sizeY = size * emitter.sizeScaleY;
                 const float alpha = Lerp(emitter.startColor.a, emitter.endColor.a, t);
-                if (size <= 0 || alpha <= 0) continue;
+                if ((sizeX <= 0 && sizeY <= 0) || alpha <= 0) continue;
                 XMFLOAT3 center;
                 XMStoreFloat3(&center, XMVector3TransformCoord(
                     XMVectorSet(p.position.x, p.position.y, p.position.z, 1), view));
                 if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z))
                     continue;
-                if (!frustum.Intersects(BoundingSphere(center, size*0.707107f))) continue;
+                const float cullRadius = std::hypot(sizeX, sizeY) * 0.5f;
+                if (!frustum.Intersects(BoundingSphere(center, cullRadius))) continue;
                 const XMFLOAT4 color{Lerp(emitter.startColor.r, emitter.endColor.r, t),
                     Lerp(emitter.startColor.g, emitter.endColor.g, t),
                     Lerp(emitter.startColor.b, emitter.endColor.b, t), alpha};
-                myDraws.push_back({{center, size, color, p.rotation, texture ? 1.0f : 0.0f},
+                myDraws.push_back({{center, {sizeX, sizeY}, color, p.rotation, texture ? 1.0f : 0.0f},
                     texture, emitter.additive});
             }
         }

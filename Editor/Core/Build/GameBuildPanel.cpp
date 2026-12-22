@@ -1,7 +1,14 @@
 #include "GameBuildPanel.h"
 #include "EditorDocument.h"
+#include "EditorTheme.h"
+#include "Core/AssetPack.h"
 #include "Core/ProjectSettings.h"
+#include "Renderer/MaterialAsset.h"
 #include "imgui.h"
+#include <d3dcompiler.h>
+#include <cwctype>
+#include <sstream>
+#include <unordered_set>
 
 #include <shobjidl.h>
 #include <wrl/client.h>
@@ -324,6 +331,11 @@ void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, EditorDocume
             catch (const std::exception& e) { myStatus = e.what(); }
         }
         ImGui::Spacing();
+        ImGui::Checkbox("Pack & compress assets (game.pak)", &myPackAssets);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        {
+            ImGui::SetTooltip("Compiles shaders to bytecode, compresses (XPRESS_HUFF), obfuscates,\nand packs Assets, Scenes, and Shaders into a single game.pak file.");
+        }
         ImGui::TextWrapped("Build uses saved scenes. Use an empty folder.");
         if (document.IsDirty()) ImGui::TextColored(ImVec4(1.f,.3f,.3f,1.f), "Save the current scene with Ctrl+S before building.");
         ImGui::BeginDisabled(document.IsDirty() || myStartScene.empty() || myOutputFolder.empty() || myGameName[0] == '\0');
@@ -366,7 +378,6 @@ void GameBuildPanel::Update()
     try
     {
         ExportFiles();
-        myStatus = "Export complete: " + Utf8(myOutputFolder / GameExecutableName(myGameName.data()));
     }
     catch (const std::exception& e)
     {
@@ -390,13 +401,169 @@ void GameBuildPanel::ExportFiles()
     {
         if (line.empty()) continue;
         const auto source = fs::u8path(line);
-        const auto destination = source.filename() == L"GameRuntime.exe"
-            ? executable : myOutputFolder / source.filename();
+        const auto fname = source.filename().wstring();
+        const auto destination = fname == L"GameRuntime.exe"
+            ? executable
+            : (fname == L"GameScriptsd.dll" ? myOutputFolder / L"GameScripts.dll" : myOutputFolder / fname);
         fs::copy_file(source, destination, fs::copy_options::overwrite_existing);
     }
     if (files.bad()) throw std::runtime_error("Cannot read export manifest.");
     if (!fs::is_regular_file(executable)) throw std::runtime_error("GameRuntime.exe missing from export manifest.");
     if (icon) EmbedIcon(executable, *icon);
+
+    if (myPackAssets)
+    {
+        const fs::path packPath = myOutputFolder / "game.pak";
+        const std::string startSceneLine = Utf8(myStartScene) + "\n";
+        auto statusPtr = &myStatus;
+        auto execPath = executable;
+        auto stats = std::make_shared<CrashOut::AssetPack::PackWriter::Stats>();
+        auto errorMsg = std::make_shared<std::string>();
+
+        EditorTheme::RunAsyncBusy(
+            "Packing Game Assets...",
+            "Compiling shaders, compressing, and building game.pak...",
+            [packPath, startSceneLine, stats, errorMsg]()
+            {
+                try
+                {
+                    CrashOut::AssetPack::PackWriter writer;
+                    std::unordered_set<std::string> customVS;
+                    std::unordered_set<std::string> customPS;
+
+                    auto addFolder = [&](const fs::path& aRoot, const std::string& aPrefix, bool aSkipRawHlsl)
+                    {
+                        if (!fs::is_directory(aRoot))
+                        {
+                            return;
+                        }
+                        for (const auto& entry : fs::recursive_directory_iterator(aRoot))
+                        {
+                            if (!entry.is_regular_file())
+                            {
+                                continue;
+                            }
+                            const auto& filePath = entry.path();
+                            auto ext = filePath.extension().wstring();
+                            std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                            if (aSkipRawHlsl && (ext == L".hlsl" || ext == L".hlsli"))
+                            {
+                                if (ext == L".hlsl")
+                                {
+                                    const auto rel = Utf8(filePath.lexically_relative(aRoot));
+                                    if (rel.rfind("Terrain/Water/", 0) == 0)
+                                    {
+                                        customPS.insert(aPrefix + "/" + rel);
+                                    }
+                                }
+                                continue;
+                            }
+                            const auto rel = Utf8(filePath.lexically_relative(aRoot));
+                            const std::string logical = aPrefix + "/" + rel;
+                            writer.AddFile(logical, filePath);
+
+                            if (ext == L".material")
+                            {
+                                try
+                                {
+                                    const auto mat = MaterialAsset::Load(filePath);
+                                    if (!mat.vertexShader.empty()) customVS.insert(mat.vertexShader);
+                                    if (!mat.pixelShader.empty()) customPS.insert(mat.pixelShader);
+                                }
+                                catch (...) {}
+                            }
+                        }
+                    };
+
+                    addFolder(AssetsFolder, "Assets", true);
+                    addFolder(SceneFolder, "Scenes", false);
+
+                    // Compile all engine shaders into binary DXBC bytecode inside game.pak.
+                    const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+                    auto addShader = [&](const char* aFile, const char* anEntry, const char* aTarget)
+                    {
+                        const std::string rel = std::string("Shaders/") + aFile;
+                        writer.AddCompiledShader(ShadersFolder / aFile, rel, anEntry, aTarget, flags);
+                    };
+
+                    addShader("Vertex.hlsl", "main", "vs_5_0");
+                    addShader("Pixel.hlsl", "main", "ps_5_0");
+                    addShader("TerrainVS.hlsl", "main", "vs_5_0");
+                    addShader("Terrain.hlsl", "main", "ps_5_0");
+                    addShader("TerrainFoliage.hlsl", "main", "ps_5_0");
+                    addShader("TerrainFoliageInstancedVS.hlsl", "main", "vs_5_0");
+                    addShader("TerrainFoliageInstancedPS.hlsl", "main", "ps_5_0");
+                    addShader("WaterVS.hlsl", "main", "vs_5_0");
+                    addShader("Water.hlsl", "main", "ps_5_0");
+                    addShader("ShadowDepth.hlsl", "main", "vs_5_0");
+                    addShader("ShadowCutout.hlsl", "main", "ps_5_0");
+                    addShader("Skinning.hlsl", "main", "cs_5_0");
+                    addShader("Particles.hlsl", "VSMain", "vs_5_0");
+                    addShader("Particles.hlsl", "PSMain", "ps_5_0");
+                    addShader("Skybox.hlsl", "VSMain", "vs_5_0");
+                    addShader("Skybox.hlsl", "PSCube", "ps_5_0");
+                    addShader("Skybox.hlsl", "PSPanorama", "ps_5_0");
+                    addShader("PostProcess.hlsl", "FullscreenVS", "vs_5_0");
+                    addShader("PostProcess.hlsl", "ExtractBloom", "ps_5_0");
+                    addShader("PostProcess.hlsl", "BlurBloom", "ps_5_0");
+                    addShader("PostProcess.hlsl", "LogLuminance", "ps_5_0");
+                    addShader("PostProcess.hlsl", "AdaptExposure", "ps_5_0");
+                    addShader("PostProcess.hlsl", "Volumetric", "ps_5_0");
+                    addShader("PostProcess.hlsl", "BlurVolume", "ps_5_0");
+                    addShader("PostProcess.hlsl", "Composite", "ps_5_0");
+                    addShader("PostProcess.hlsl", "Finish", "ps_5_0");
+
+                    for (const auto& vsPath : customVS)
+                    {
+                        writer.AddCompiledShader(ProjectRoot / "Sandbox" / fs::u8path(vsPath), vsPath, "main", "vs_5_0", flags);
+                    }
+                    for (const auto& psPath : customPS)
+                    {
+                        writer.AddCompiledShader(ProjectRoot / "Sandbox" / fs::u8path(psPath), psPath, "main", "ps_5_0", flags);
+                    }
+
+                    const auto settingsPath = ProjectRoot / "Sandbox" / "ProjectSettings.json";
+                    if (fs::is_regular_file(settingsPath))
+                    {
+                        writer.AddFile("ProjectSettings.json", settingsPath);
+                    }
+                    else
+                    {
+                        const std::string defaults = "{\"version\":1}\n";
+                        writer.AddBytes("ProjectSettings.json", defaults.data(), defaults.size());
+                    }
+                    writer.AddBytes("StartScene.txt", startSceneLine.data(), startSceneLine.size());
+
+                    *stats = writer.Write(packPath);
+                }
+                catch (const std::exception& e)
+                {
+                    *errorMsg = e.what();
+                }
+            },
+            [statusPtr, execPath, stats, errorMsg]()
+            {
+                if (!errorMsg->empty())
+                {
+                    *statusPtr = "Pack failed: " + *errorMsg;
+                    return;
+                }
+                const double rawMB = static_cast<double>(stats->rawBytes) / (1024.0 * 1024.0);
+                const double packMB = static_cast<double>(stats->packBytes) / (1024.0 * 1024.0);
+                const int pct = stats->rawBytes > 0
+                    ? static_cast<int>(100.0 * (1.0 - static_cast<double>(stats->packBytes) / static_cast<double>(stats->rawBytes)))
+                    : 0;
+                std::ostringstream oss;
+                oss.precision(2);
+                oss << std::fixed
+                    << "Export complete: " << Utf8(execPath)
+                    << " | game.pak: " << stats->entryCount << " entries, "
+                    << packMB << " MB (from " << rawMB << " MB, " << pct << "% saved)";
+                *statusPtr = oss.str();
+            });
+        return;
+    }
+
     for (const auto& source : {AssetsFolder, SceneFolder, ShadersFolder})
         fs::copy(source, myOutputFolder / source.filename(), fs::copy_options::recursive);
 
@@ -406,4 +573,5 @@ void GameBuildPanel::ExportFiles()
     config << Utf8(myStartScene) << '\n';
     config.close();
     if (!config) throw std::runtime_error("Cannot write StartScene.txt.");
+    myStatus = "Export complete: " + Utf8(executable);
 }

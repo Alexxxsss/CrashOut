@@ -29,8 +29,8 @@
   "roughness": 0.6499999761581421,
   "roughness_map": "",
   "tile_size": [
-    1.600000023841858,
-    1.600000023841858
+    1.0,
+    1.0
   ],
   "transparent": false,
   "unlit": false,

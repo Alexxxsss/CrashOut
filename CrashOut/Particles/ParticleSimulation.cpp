@@ -28,6 +28,7 @@ namespace CrashOut
             p.position = Add(p.position, Add(Scale(p.velocity, dt),
                 Scale(acceleration, 0.5f*dt*dt)));
             p.velocity = Add(p.velocity, Scale(acceleration, dt));
+            p.rotation += p.angularVelocity * dt;
             p.age += dt;
         }
     }
@@ -86,12 +87,90 @@ namespace CrashOut
             };
             const auto v = Add(emitter.startVelocity,
                 {randomOffset(), randomOffset(), randomOffset()});
+            ParticleVec3 localOffset{0, 0, 0};
+            switch (emitter.spawnShape)
+            {
+            case ParticleSpawnShape::Square:
+            {
+                const float hx = emitter.spawnBoxExtents.x;
+                const float hy = emitter.spawnBoxExtents.y;
+                const float hz = emitter.spawnBoxExtents.z;
+                localOffset.x = (2.0f * Random01(state.randomState) - 1.0f) * hx;
+                localOffset.y = (2.0f * Random01(state.randomState) - 1.0f) * hy;
+                localOffset.z = (2.0f * Random01(state.randomState) - 1.0f) * hz;
+                if (emitter.spawnOnSurface)
+                {
+                    // Pick an edge/face on whichever axes have non-zero extent.
+                    if (hy > 0.0f)
+                    {
+                        const int axis = static_cast<int>(Random01(state.randomState) * 3.0f) % 3;
+                        const float sign = Random01(state.randomState) < 0.5f ? -1.0f : 1.0f;
+                        if (axis == 0) localOffset.x = sign * hx;
+                        else if (axis == 1) localOffset.y = sign * hy;
+                        else localOffset.z = sign * hz;
+                    }
+                    else
+                    {
+                        const int axis = Random01(state.randomState) < 0.5f ? 0 : 1;
+                        const float sign = Random01(state.randomState) < 0.5f ? -1.0f : 1.0f;
+                        if (axis == 0) localOffset.x = sign * hx;
+                        else localOffset.z = sign * hz;
+                    }
+                }
+                break;
+            }
+            case ParticleSpawnShape::Sphere:
+            {
+                constexpr float kTwoPi = 6.28318530718f;
+                const float z = 2.0f * Random01(state.randomState) - 1.0f;
+                const float phi = Random01(state.randomState) * kTwoPi;
+                const float xy = std::sqrt((std::max)(0.0f, 1.0f - z * z));
+                const float r = emitter.spawnOnSurface
+                    ? emitter.spawnRadius
+                    : emitter.spawnRadius * std::cbrt(Random01(state.randomState));
+                localOffset = {
+                    std::cos(phi) * xy * r,
+                    z * r,
+                    std::sin(phi) * xy * r
+                };
+                break;
+            }
+            case ParticleSpawnShape::Point:
+            default:
+            {
+                break;
+            }
+            }
             Particle p;
-            p.position = frame.position;
+            p.position = Add(frame.position,
+                Add(Add(Scale(frame.right, localOffset.x), Scale(frame.up, localOffset.y)),
+                    Scale(frame.forward, localOffset.z)));
             p.velocity = Add(Add(Scale(frame.right,v.x), Scale(frame.up,v.y)),
                 Scale(frame.forward,v.z));
             p.lifetime = emitter.lifetime;
-            p.rotation = emitter.randomRotation ? Random01(state.randomState)*6.28318530718f : 0;
+            constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+            if (emitter.randomRotation)
+            {
+                const float lo = (std::min)(emitter.randomRotationMin, emitter.randomRotationMax);
+                const float hi = (std::max)(emitter.randomRotationMin, emitter.randomRotationMax);
+                p.rotation = (lo + (hi - lo) * Random01(state.randomState)) * kDegToRad;
+            }
+            else
+            {
+                p.rotation = emitter.startRotation * kDegToRad;
+            }
+            const float spinRand = (2.0f * Random01(state.randomState) - 1.0f) * emitter.rotationSpeedRandom;
+            p.angularVelocity = (emitter.rotationSpeed + spinRand) * kDegToRad;
+            if (emitter.randomSize)
+            {
+                const float lo = (std::min)(emitter.randomSizeMin, emitter.randomSizeMax);
+                const float hi = (std::max)(emitter.randomSizeMin, emitter.randomSizeMax);
+                p.sizeScale = lo + (hi - lo) * Random01(state.randomState);
+            }
+            else
+            {
+                p.sizeScale = 1.0f;
+            }
             Integrate(p, emitter.acceleration, age);
             particles.push_back(p);
         };

@@ -1,4 +1,5 @@
 #include "FbxImport.h"
+#include "Core/AssetPack.h"
 #include <assimp/Importer.hpp>
 #include <assimp/scene.h>
 #include <assimp/postprocess.h>
@@ -22,7 +23,16 @@ namespace CrashOut
             const std::string path(utf8.begin(),utf8.end());
             unsigned flags=aiProcess_ConvertToLeftHanded;
             if(mesh) flags|=aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_ValidateDataStructure;
-            const auto* scene=importer.ReadFile(path,flags);
+            const aiScene* scene=nullptr;
+            std::vector<uint8_t> packedBytes;
+            if(AssetPack::ReadBytes(file,packedBytes))
+            {
+                scene=importer.ReadFileFromMemory(packedBytes.data(),packedBytes.size(),flags,"fbx");
+            }
+            else
+            {
+                scene=importer.ReadFile(path,flags);
+            }
             if(!scene || !scene->mRootNode)
                 throw std::runtime_error("FBX import failed: "+path+" ("+importer.GetErrorString()+")");
             return *scene;

@@ -203,7 +203,7 @@ namespace CrashOut
         for (Entity entity : GetEntities())
         {
             auto* camera = myRegistry.GetComponent<CameraComponent>(entity);
-            if (camera && camera->primary) return entity;
+            if (camera && camera->primary && camera->enabled && IsEntityActive(myRegistry, entity)) return entity;
         }
         return 0;
     }
@@ -211,11 +211,12 @@ namespace CrashOut
     Entity Scene::GetPostProcessSource(Entity cameraEntity) const
     {
         if (!myRegistry.HasComponent<CameraComponent>(cameraEntity)) return 0;
-        if (myRegistry.HasComponent<PostProcessComponent>(cameraEntity)) return cameraEntity;
+        if (const auto* pp = myRegistry.GetComponent<PostProcessComponent>(cameraEntity))
+            if (IsEntityActive(myRegistry, cameraEntity)) return cameraEntity;
         Entity source = 0;
         if (const auto* pool = myRegistry.GetPool<PostProcessComponent>())
             for (const auto& [id, profile] : pool->data)
-                if (!myRegistry.HasComponent<CameraComponent>(id) && (!source || id < source))
+                if (IsEntityActive(myRegistry, id) && !myRegistry.HasComponent<CameraComponent>(id) && (!source || id < source))
                     source = id;
         return source;
     }

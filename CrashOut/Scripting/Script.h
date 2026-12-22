@@ -5,6 +5,7 @@
 #include <set>
 #include "Scene/SceneSerializer.h"
 #include "Core/AssetPath.h"
+#include "Core/Debug.h"
 
 namespace CrashOut
 {
@@ -85,6 +86,21 @@ namespace CrashOut
         void DestroySelf()
         {
             DestroyEntity(myEntity);
+        }
+
+        void Log(const std::string& aMessage) const
+        {
+            Debug::Log(aMessage, "Script");
+        }
+
+        void LogWarning(const std::string& aMessage) const
+        {
+            Debug::LogWarning(aMessage, "Script");
+        }
+
+        void LogError(const std::string& aMessage) const
+        {
+            Debug::LogError(aMessage, "Script");
         }
 
     private:

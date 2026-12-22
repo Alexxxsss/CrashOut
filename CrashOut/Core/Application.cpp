@@ -3,8 +3,8 @@
 #include <DirectXMath.h> 
 #include <windows.h>
 #include "Window.h"
-#include <DirectXMath.h> 
 #include "AssetPath.h"
+#include "AssetPack.h"
 #include "../Scene/SceneSerializer.h"
 #include <algorithm>
 using namespace DirectX;
@@ -14,6 +14,16 @@ namespace CrashOut
 
     Application::Application()
     {
+        // Mount game.pak before any subsystem compiles shaders or loads assets.
+        const auto packPath = AssetPath(L"game.pak");
+        if (!AssetPack::IsMounted() && std::filesystem::is_regular_file(packPath))
+        {
+            if (!AssetPack::Mount(packPath))
+            {
+                throw std::runtime_error("Failed to mount game.pak");
+            }
+        }
+
         if (!myWindow.StartUpWindow(myScreenWidth, myScreenHeight, L"DirectX 11 Engine"))
         {
             throw std::runtime_error("Window initialization failed");
@@ -28,9 +38,6 @@ namespace CrashOut
         myShadowSystem.Init(myRenderer);
         myShadowSystem.SetFocus({ 0.0f, 0.0f, 0.0f });
         myShadowSystem.SetCoverage(90.0f, 90.0f);
-
-        //myRenderer.CreateDepthBuffer(GetWindowWidth(), GetWindowHeight());
-        //myRenderer.CreateDepthStencilState();
 
         myShader = myResourceManager.LoadShader(
             AssetPath(L"Shaders/Vertex.hlsl"),

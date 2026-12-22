@@ -30,6 +30,8 @@ namespace CrashOut
     // single base/fallback, 1..8 are rules, and 9..16 are paint textures.
     constexpr int TerrainMaxBaseRules = 8;
     constexpr int TerrainMaxPaintTextures = 8;
+    constexpr int TerrainMaxModifiers = 32;
+    constexpr size_t TerrainMaxPlants = 250000;
     constexpr int TerrainPaintSlot = 1 + TerrainMaxBaseRules;
     constexpr int TerrainGroundTextureCount = TerrainPaintSlot + TerrainMaxPaintTextures;
     constexpr int TerrainGroundWeightGroups = (TerrainGroundTextureCount + 3) / 4;
@@ -65,6 +67,11 @@ namespace CrashOut
         std::array<float,TerrainMaxPaintTextures> paintWeights{}; // remainder is automatic base
         bool operator==(const TerrainSample&) const = default;
     };
+    enum class TerrainFoliagePlaceMode
+    {
+        Height,
+        HeightAndSteepness
+    };
     struct TerrainPlantSpecies
     {
         int kind=0;
@@ -75,6 +82,12 @@ namespace CrashOut
         float groundBlend=0, alphaCutoff=.45f;
         float windInfluence=.5f; // 0 = rigid, 1 = full terrain wind
         float minScale=.8f, maxScale=1.2f, spacing=1, width=1, height=1, yOffset=0;
+        bool autoPlace=false;
+        TerrainFoliagePlaceMode autoPlaceMode=TerrainFoliagePlaceMode::HeightAndSteepness;
+        float autoMinHeight=-256.f, autoMaxHeight=256.f;
+        float autoMinSteepness=0.f, autoMaxSteepness=90.f; // degrees from horizontal
+        float autoDensity=.5f; // 0..1 probability per candidate grid cell
+        uint32_t autoSeed=1337u;
         bool operator==(const TerrainPlantSpecies&) const = default;
     };
     struct TerrainPlant
@@ -100,6 +113,152 @@ namespace CrashOut
         float minPlantScale = .8f, maxPlantScale = 1.2f;
         const TerrainBrushMask* mask = nullptr;
     };
+    enum class TerrainModifierType
+    {
+        FbmNoise,
+        RidgedMountains,
+        BillowHills,
+        Terrace,
+        IslandFalloff,
+        Valley,
+        Plateau,
+        Caldera,
+        ConstantOffset,
+        Count
+    };
+    enum class TerrainModifierBlend
+    {
+        Add,
+        Subtract,
+        Multiply,
+        Max,
+        Min,
+        Replace,
+        Count
+    };
+    enum class TerrainTemplate
+    {
+        Islands,
+        Continents,
+        Valley,
+        AlpineMountains,
+        RollingHills,
+        CanyonMesas,
+        VolcanicCaldera,
+        SandDunes,
+        FlatPlains,
+        Count
+    };
+    struct TerrainRoadSettings
+    {
+        bool enabled = false;
+        int count = 2;              // 1..8 meandering paths
+        float width = 3.5f;         // flat roadbed width (local units)
+        float blendWidth = 2.5f;    // smooth shoulder ramp width
+        float curviness = 0.28f;    // 0..1 lateral meander strength
+        float heightOffset = 0.05f; // offset relative to smoothed centerline
+        int paintLayer = -1;        // paint texture index (-1 = height only)
+        bool clearFoliage = true;       // clear auto-placed foliage on roads
+        float foliageMinDistance = 0.8f;// min distance from road edge before foliage starts
+        float foliageEdgeNoise = 1.5f;  // organic noise variation on the clearance edge
+        float foliageFalloffDistance = 3.0f; // distance over which foliage density fades in
+        uint32_t seed = 2026u;
+        bool operator==(const TerrainRoadSettings&) const = default;
+    };
+    struct TerrainRoadSystem
+    {
+        std::string name{};
+        int count = 2;
+        float width = 3.5f;
+        float blendWidth = 2.5f;
+        float curviness = 0.28f;
+        float heightOffset = 0.05f;
+        int paintLayer = -1;
+        bool clearFoliage = true;
+        float foliageMinDistance = 0.8f;
+        float foliageEdgeNoise = 1.5f;
+        float foliageFalloffDistance = 3.0f;
+        uint32_t seed = 2026u;
+        bool operator==(const TerrainRoadSystem&) const = default;
+    };
+    constexpr int TerrainMaxRoadSystems = 32;
+    struct TerrainObjectFootprint
+    {
+        float centerX = 0.0f, centerZ = 0.0f;
+        float targetHeight = 0.0f;
+        float halfWidth = 2.0f, halfDepth = 2.0f;
+        float rightX = 1.0f, rightZ = 0.0f;
+        float blendRadius = 4.0f;
+        bool clearFoliage = true;
+    };
+    struct TerrainSplinePoint
+    {
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+    };
+    struct TerrainSplineData
+    {
+        int mode = 1; // 0 = River, 1 = Road, 2 = MountainRange, 3 = LakeCircle
+        bool followTerrain = true;
+        std::vector<TerrainSplinePoint> points;
+        float width = 4.0f;
+        float blendWidth = 4.0f;
+        bool clearFoliage = true;
+        // River
+        float riverDepth = 3.0f;
+        float riverBankSlope = 1.6f;
+        float riverBedNoise = 0.25f;
+        int riverPaintLayer = -1;
+        // Road
+        float roadHeightOffset = 0.05f;
+        float roadFlatMargin = 1.5f;
+        float roadBlendSteepness = 1.0f;
+        int roadPaintLayer = -1;
+        float roadFoliageMinDistance = 0.8f;
+        float roadFoliageEdgeNoise = 1.5f;
+        float roadFoliageFalloffDistance = 3.0f;
+        // Mountain range
+        float mountainHeight = 18.0f;
+        float mountainRidgeSharpness = 1.4f;
+        float mountainNoiseStrength = 0.45f;
+        float mountainNoiseFrequency = 0.08f;
+        int mountainPaintLayer = -1;
+        uint32_t mountainSeed = 1337u;
+        // Lake Circle (closed loop)
+        float lakeDepth = 5.0f;
+        float lakeBankSlope = 1.35f;
+        float lakeBedNoise = 0.35f;
+        int lakePaintLayer = -1;
+    };
+    struct TerrainModifier
+    {
+        bool enabled = true;
+        std::string name{};
+        TerrainModifierType type = TerrainModifierType::FbmNoise;
+        TerrainModifierBlend blend = TerrainModifierBlend::Add;
+        float strength = 12.0f;
+        float frequency = 0.02f;
+        int octaves = 5;
+        float lacunarity = 2.0f;
+        float gain = 0.5f;
+        float parameterA = 0.5f;
+        float parameterB = 0.35f;
+        uint32_t seed = 1337u;
+        bool operator==(const TerrainModifier&) const = default;
+    };
+    struct TerrainGeneratorSettings
+    {
+        float baseHeight = 0.0f;
+        float heightScale = 1.0f;
+        uint32_t seed = 1337u;
+        std::vector<TerrainModifier> modifiers;
+        bool operator==(const TerrainGeneratorSettings&) const = default;
+    };
+    const char* TerrainModifierTypeName(TerrainModifierType aType);
+    const char* TerrainModifierBlendName(TerrainModifierBlend aBlend);
+    const char* TerrainTemplateName(TerrainTemplate aTemplate);
+    const char* TerrainTemplateDescription(TerrainTemplate aTemplate);
+    TerrainGeneratorSettings BuildTerrainTemplate(TerrainTemplate aTemplate, uint32_t aSeed = 1337u);
+
     struct TerrainWind
     {
         bool enabled=true;
@@ -109,6 +268,33 @@ namespace CrashOut
         bool IsValid() const;
         bool operator==(const TerrainWind&) const = default;
     };
+    enum class TerrainWaterStyle : int
+    {
+        Stylized = 0,
+        Realistic = 1,
+        CelShaded = 2,
+        Custom = 3
+    };
+    struct TerrainWaterSettings
+    {
+        bool enabled = false;
+        float level = 0.0f;
+        bool extendWater = false;
+        float extendRange = 200.0f;
+        TerrainWaterStyle style = TerrainWaterStyle::Stylized;
+        std::string customShader;
+        float waveHeight = 0.18f;
+        float waveSpeed = 1.0f;
+        float waveScale = 0.25f;
+        float opacity = 0.86f;
+        float foamWidth = 1.35f;
+        std::array<float, 3> shallowColor{ 0.18f, 0.72f, 0.78f };
+        std::array<float, 3> deepColor{ 0.04f, 0.22f, 0.42f };
+        std::array<float, 3> foamColor{ 0.94f, 0.97f, 1.0f };
+        bool IsValid() const;
+        bool operator==(const TerrainWaterSettings&) const = default;
+    };
+    const char* TerrainWaterStyleName(TerrainWaterStyle aStyle);
     struct TerrainSettings
     {
         int chunksX = 4, chunksZ = 4;
@@ -119,6 +305,7 @@ namespace CrashOut
         float lodDistance = 48, textureTiling = 8;
         float foliageDistance = 60, treeDistance = 150;
         TerrainWind wind;
+        TerrainWaterSettings water;
         std::array<std::string,4> layers;
         std::array<std::array<float,2>,4> layerTileSizes{};
         bool textureListsEnabled = false;
@@ -128,6 +315,11 @@ namespace CrashOut
         std::array<std::string,3> plantAssets;
         std::array<std::string,3> plantTextures;
         std::string brushAsset;
+        bool autoGenerate = false;
+        bool enabled = true;
+        TerrainGeneratorSettings generator;
+        TerrainRoadSettings roads;
+        std::vector<TerrainRoadSystem> roadSystems;
         bool operator==(const TerrainSettings&) const = default;
     };
 
@@ -176,6 +368,20 @@ namespace CrashOut
         }
     };
 
+    struct TerrainHeightmapImport
+    {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        std::vector<float> values; // row-major normalized [0..1] elevations
+        float sizeX = 256.0f;      // target local X size (Z preserves aspect ratio)
+        float minHeight = -4.0f;   // height mapped to 0.0
+        float maxHeight = 36.0f;   // height mapped to 1.0
+        bool autoSmooth = true;    // smooths low-quality / 8-bit stepped heightmaps
+        int smoothPasses = 2;      // 1..6 separable Gaussian passes
+        bool autoChunk = true;     // auto-picks chunksX, chunksZ, and cellSize
+        bool flipX = false;        // mirror heightmap horizontally (X axis)
+        bool flipY = true;         // mirror heightmap vertically (image top -> +Z)
+    };
     struct TerrainData : TerrainSettings
     {
         // Resolution changes resample authored maps while retaining physical dimensions.
@@ -200,10 +406,41 @@ namespace CrashOut
         int AddSpecies(const TerrainPlantSpecies& type);
         bool EditSpecies(int index,const TerrainPlantSpecies& type);
         bool RemoveSpecies(int index);
+        void RebuildAutoFoliage(int speciesIndex=-1);
+        void GenerateTerrain();
+        void GenerateRoads();
+        int AddRoadSystem(const TerrainRoadSystem& aSystem);
+        bool RemoveRoadSystem(int aIndex);
+        void ClearRoadSystems();
+        void RebuildRoadSystems();
+        bool ApplyFootprints(const std::vector<TerrainObjectFootprint>& aFootprints);
+        bool ApplySplines(const std::vector<TerrainSplineData>& aSplines, bool aRefreshFoliage = true);
+        void BakeGeneratedTerrain();
+        bool ApplyTerrainTemplate(TerrainTemplate aTemplate);
+        void ImportHeightmap(const TerrainHeightmapImport& anImport);
+        static std::vector<float> BuildEarthHeightmap(uint32_t aWidth = 512, uint32_t aHeight = 256);
+        static void ComputeAutoChunking(
+            float aSizeX,
+            uint32_t aSrcWidth,
+            uint32_t aSrcHeight,
+            int& outChunksX,
+            int& outChunksZ,
+            float& outCellSize);
         void MigrateLegacySpecies();
         // Combined when both resolutions match; otherwise samples stores only
         // height and textureSamples stores paint on its independent lattice.
         std::map<int,TerrainSample> samples, textureSamples;
+        // Sparse backups taken before applying generated road systems so removing
+        // or clearing road systems restores the exact underlying terrain.
+        std::map<int,float> roadBaseHeights;
+        std::map<int,std::array<float,TerrainMaxPaintTextures>> roadBasePaint;
+        // Sparse backup taken before applying TerrainObject footprints so moving,
+        // resizing, disabling, or deleting a house restores its old ground.
+        std::map<int,float> objectBaseHeights;
+        // Sparse backup taken before applying TerrainSpline components so editing,
+        // moving, disabling, or deleting a spline restores its old ground & paint.
+        std::map<int,float> splineBaseHeights;
+        std::map<int,std::array<float,TerrainMaxPaintTextures>> splineBasePaint;
         std::map<int,TerrainSample>& PaintSamples() { return SeparateTextureMap()?textureSamples:samples; }
         const std::map<int,TerrainSample>& PaintSamples() const { return SeparateTextureMap()?textureSamples:samples; }
         std::vector<TerrainPlant> plants;
@@ -258,6 +495,9 @@ namespace CrashOut
     private:
         // Inclusive global sample bounds, split into resident chunk-local boxes.
         void MarkSurfaceSamples(int left,int top,int right,int bottom);
+        void ApplySingleRoadSystem(const TerrainRoadSystem& aSystem,bool aRecordBase);
+        void RestoreRoadBase();
+        void RestoreObjectBase();
         int AutomaticBaseSlotAt(int x,int z,float sampleHeight) const;
         TerrainGroundWeights SurfaceWeightsForSample(const TerrainSample& sample,int x,int z,int baseSlot) const;
         std::map<int,TerrainSurfaceRegion> surfaceDirtyRegions;

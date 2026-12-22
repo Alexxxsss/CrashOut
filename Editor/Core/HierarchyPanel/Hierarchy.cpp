@@ -135,7 +135,16 @@ void Hierarchy::DrawEntityNode(CrashOut::Scene& scene, Entity entity, Entity& se
             if (parent == entity) { ImGui::SetNextItemOpen(true, ImGuiCond_Always); break; }
     }
 
-    const bool opened = ImGui::TreeNodeEx((void*)(intptr_t)entity, flags, "%s", name->name.c_str());
+    const bool activeInHierarchy = IsEntityActive(registry, entity);
+    if (!activeInHierarchy)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.46f, 0.46f, 0.46f, 1.0f));
+    }
+    const bool opened = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(entity)), flags, "%s", name->name.c_str());
+    if (!activeInHierarchy)
+    {
+        ImGui::PopStyleColor();
+    }
     if (myRevealSelection && selectedEntity == entity) ImGui::SetScrollHereY(0.5f);
     if ((ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) ||
         ImGui::IsItemClicked(ImGuiMouseButton_Right))
@@ -240,19 +249,27 @@ void Hierarchy::ExecuteAction(CrashOut::Scene& scene, Entity& selectedEntity, In
         {
         case Action::CreateRoot:
         case Action::CreateChild:
-            if (action == Action::CreateChild && !exists) break;
+        {
+            if (action == Action::CreateChild && !exists)
+            {
+                break;
+            }
             myCreateParent = action == Action::CreateChild ? entity : root;
             std::memcpy(myCreateBuffer, "New Entity", sizeof("New Entity"));
             ImGui::OpenPopup("Create Entity");
             break;
+        }
         case Action::AddComponent:
+        {
             if (exists)
             {
                 selectedEntity = entity;
                 inspector.RequestAddComponent(entity);
             }
             break;
+        }
         case Action::Rename:
+        {
             if (const auto* name = registry.GetComponent<NameComponent>(entity))
             {
                 myRenameEntity = entity;
@@ -262,22 +279,29 @@ void Hierarchy::ExecuteAction(CrashOut::Scene& scene, Entity& selectedEntity, In
                 ImGui::OpenPopup("Rename Entity");
             }
             break;
+        }
         case Action::Delete:
+        {
             if (exists && !protectedRoot)
             {
                 myDeleteEntity = entity;
                 ImGui::OpenPopup("Delete Entity");
             }
             break;
+        }
         case Action::Unparent:
+        {
             if (exists && !protectedRoot && scene.GetParent(entity) != root)
             {
                 if (!scene.SetParent(entity, root, true))
+                {
                     throw std::runtime_error("Could not unparent entity.");
+                }
                 selectedEntity = entity;
                 SaveHierarchy(scene,entity);
             }
             break;
+        }
         case Action::Copy:
         case Action::Paste:
         case Action::Duplicate:
@@ -287,10 +311,16 @@ void Hierarchy::ExecuteAction(CrashOut::Scene& scene, Entity& selectedEntity, In
             const bool performed = PerformClipboardAction(action == Action::Copy ? ClipboardAction::Copy :
                 action == Action::Paste ? ClipboardAction::Paste : ClipboardAction::Duplicate,
                 scene, target, inspector);
-            if (performed && action != Action::Copy) selectedEntity = target;
+            if (performed && action != Action::Copy)
+            {
+                selectedEntity = target;
+            }
             break;
         }
-        default: break;
+        default:
+        {
+            break;
+        }
         }
     }
     catch (const std::exception& e) { myDocument.status = std::string("Hierarchy: ") + e.what(); }

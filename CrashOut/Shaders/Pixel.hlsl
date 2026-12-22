@@ -2,29 +2,27 @@
 
 float SampleSunShadow(float3 worldPosition)
 {
-    if (cShadowSettings.x < 0.5f)
-        return 1.0f;
-
-    float4 lightClip = mul(float4(worldPosition, 1.0f), cShadowViewProjection);
-    if (lightClip.w <= 0.0f)
-        return 1.0f;
-
-    float3 projected = lightClip.xyz / lightClip.w;
-    float2 uv = float2(projected.x * 0.5f + 0.5f,
-                       0.5f - projected.y * 0.5f);
-
-    // Outside the shadow camera = treat as lit, not black.
-    if (uv.x < 0.0f || uv.x > 1.0f ||
-        uv.y < 0.0f || uv.y > 1.0f ||
-        projected.z < 0.0f || projected.z > 1.0f)
-        return 1.0f;
-
-    // Comparison sampler does the depth test and filters 4 neighbors (PCF).
-    float shadow = gShadowMap.SampleCmpLevelZero(
-        gShadowSampler, uv, projected.z - cShadowSettings.y);
-    // Fade at the edge instead of exposing a hard rectangular cutoff.
-    float edge = min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
-    return lerp(1.0,shadow,smoothstep(0.0,0.04,edge));
+    float result = 1.0f;
+    if (cShadowSettings.x >= 0.5f)
+    {
+        float4 lightClip = mul(float4(worldPosition, 1.0f), cShadowViewProjection);
+        if (lightClip.w > 0.0f)
+        {
+            float3 projected = lightClip.xyz / lightClip.w;
+            float2 uv = float2(projected.x * 0.5f + 0.5f,
+                               0.5f - projected.y * 0.5f);
+            if (uv.x >= 0.0f && uv.x <= 1.0f &&
+                uv.y >= 0.0f && uv.y <= 1.0f &&
+                projected.z >= 0.0f && projected.z <= 1.0f)
+            {
+                float shadow = gShadowMap.SampleCmpLevelZero(
+                    gShadowSampler, uv, projected.z - cShadowSettings.y);
+                float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+                result = lerp(1.0, shadow, smoothstep(0.0, 0.04, edge));
+            }
+        }
+    }
+    return result;
 }
 
 float3 SurfaceLight(float3 n, float3 l, float3 v, float3 base, float roughness, float metallic)

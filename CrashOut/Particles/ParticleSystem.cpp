@@ -32,7 +32,8 @@ namespace CrashOut
         if (!pool) return;
         for (auto& [entity, emitter] : pool->data)
         {
-            if (!emitter.enabled || !registry.HasComponent<TransformComponent>(entity)) continue;
+            if (!emitter.enabled || !IsEntityActive(registry, entity) ||
+                !registry.HasComponent<TransformComponent>(entity)) continue;
             AdvanceParticles(emitter, GetEmitterFrame(registry, entity), deltaTime, entity);
         }
     }
@@ -46,6 +47,7 @@ namespace CrashOut
             // Skip hierarchy queries for disabled emitters, and clear anything
             // previously previewed when the emitter checkbox is turned off.
             if (!enabled || !emitter.IsPreviewEnabled() || !emitter.enabled ||
+                !IsEntityActive(registry, entity) ||
                 !registry.HasComponent<TransformComponent>(entity))
                 AdvanceParticlePreview(emitter, {}, deltaTime, entity, false);
             else

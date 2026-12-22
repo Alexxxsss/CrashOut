@@ -88,6 +88,18 @@ namespace CrashOut
 
         if (!std::filesystem::is_regular_file(source))
         {
+            // Debug builds emit GameScriptsd.dll due to CMake's DEBUG_POSTFIX.
+            if (source.filename() == L"GameScripts.dll")
+            {
+                const auto debugAlt = source.parent_path() / L"GameScriptsd.dll";
+                if (std::filesystem::is_regular_file(debugAlt))
+                {
+                    source = debugAlt;
+                }
+            }
+        }
+        if (!std::filesystem::is_regular_file(source))
+        {
             throw std::runtime_error(
                 "GameScripts DLL not found: "
                 + source.string()

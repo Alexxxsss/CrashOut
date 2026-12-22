@@ -6,53 +6,64 @@ bool CommonUtilities::InputHandler::UpdateEvents(UINT aMessage, WPARAM aWParam, 
 	switch (aMessage)
 	{
 	case WM_KEYDOWN:
+	{
 		if (aWParam < 256)
 		{
 			myInputState[aWParam] = true;
 			return true;
 		}
 		break;
-
+	}
 	case WM_KEYUP:
+	{
 		if (aWParam < 256)
 		{
 			myInputState[aWParam] = false;
 			return true;
 		}
 		break;
-
+	}
 	case WM_LBUTTONDOWN:
+	{
 		myInputState[VK_LBUTTON] = true;
 		return true;
-
+	}
 	case WM_LBUTTONUP:
+	{
 		myInputState[VK_LBUTTON] = false;
 		return true;
-
+	}
 	case WM_RBUTTONDOWN:
+	{
 		myInputState[VK_RBUTTON] = true;
 		return true;
-
+	}
 	case WM_RBUTTONUP:
+	{
 		myInputState[VK_RBUTTON] = false;
 		return true;
-
+	}
 	case WM_MBUTTONDOWN:
+	{
 		myInputState[VK_MBUTTON] = true;
 		return true;
-
+	}
 	case WM_MBUTTONUP:
+	{
 		myInputState[VK_MBUTTON] = false;
 		return true;
-
+	}
 	case WM_MOUSEWHEEL:
+	{
 		myInputWheelDelta += GET_WHEEL_DELTA_WPARAM(aWParam);
 		return true;
-
+	}
 	case WM_MOUSEMOVE:
+	{
 		myInputMousePos.x = GET_X_LPARAM(aLParam);
 		myInputMousePos.y = GET_Y_LPARAM(aLParam);
 		return true;
+	}
 	}
 
 	return false;

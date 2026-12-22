@@ -1,5 +1,5 @@
 #include "EditorDocument.h"
-#include <CrashOut/Core/AssetPath.h>
+#include "CrashOut/Core/AssetPath.h"
 #include <stdexcept>
 #include <utility>
 #include <algorithm>

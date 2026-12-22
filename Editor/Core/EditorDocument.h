@@ -2,7 +2,7 @@
 
 #include "EditorScenePath.h"
 #include "EditorCommands.h"
-#include <CrashOut/Scene/SceneSerializer.h>
+#include "CrashOut/Scene/SceneSerializer.h"
 #include <string>
 #include <deque>
 #include <map>
@@ -33,6 +33,18 @@ public:
         EditorHistory::TerrainEditScope scope, const std::unordered_set<int>* changedSamples);
     bool RecordSettings(const CrashOut::Scene& scene);
     bool RecordEdit(const CrashOut::Scene& scene);
+    uint64_t CurrentRevision() const { return currentRevision; }
+    void MarkSaved(uint64_t aRevision, const std::string& aFileName)
+    {
+        savedRevision = aRevision;
+        saveFailed = false;
+        status = "Saved: " + aFileName;
+    }
+    void MarkSaveFailed(const std::string& aError)
+    {
+        saveFailed = true;
+        status = "Save failed: " + aError;
+    }
 
     void ResetHistory(const CrashOut::Scene& scene);
     bool CanUndo() const { return !undo.empty(); }

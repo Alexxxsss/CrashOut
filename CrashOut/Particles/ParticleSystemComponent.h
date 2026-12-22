@@ -25,6 +25,8 @@ namespace CrashOut
     };
 
     enum class ParticleEmissionMode { Continuous, Burst, Pulsed };
+    enum class ParticleSpawnShape { Point, Square, Sphere };
+    enum class ParticleSizeCurve { Linear, EaseIn, EaseOut, SmoothStep, GrowAndShrink, PopInShrinkOut };
 
     struct ParticleSettings
     {
@@ -40,6 +42,12 @@ namespace CrashOut
         float emissionRate = 40.0f; // Particles per second.
         int burstCount = 0; // Extra particles when a continuous emitter starts.
 
+        // Spawn shape (emitter-local space).
+        ParticleSpawnShape spawnShape = ParticleSpawnShape::Point;
+        ParticleVec3 spawnBoxExtents{1.0f, 0.0f, 1.0f}; // Half-extents for Square / Box (Y=0 = flat square).
+        float spawnRadius = 1.0f; // Radius for Sphere.
+        bool spawnOnSurface = false; // Spawn on the outer shell/edges instead of volume.
+
         // Burst emits one batch; Pulsed emits batches at a fixed interval.
         int burstSize = 32; // Particles per batch in Burst/Pulsed modes.
         float burstDelay = 0.0f; // Seconds before the first batch.
@@ -53,9 +61,21 @@ namespace CrashOut
         ParticleVec3 acceleration{0, -0.5f, 0}; // World-space, units/sec^2.
         float startSize = 0.18f; // Full billboard width in world units.
         float endSize = 0.45f;
+        float sizeMultiplier = 1.0f; // Global scale multiplier.
+        float sizeScaleX = 1.0f;     // Horizontal (width) multiplier.
+        float sizeScaleY = 1.0f;     // Vertical (height) multiplier.
+        ParticleSizeCurve sizeCurve = ParticleSizeCurve::Linear;
+        bool randomSize = false;
+        float randomSizeMin = 0.7f; // Per-particle random scale multiplier min.
+        float randomSizeMax = 1.3f; // Per-particle random scale multiplier max.
         ParticleColor startColor{1, 0.75f, 0.3f, 1};
         ParticleColor endColor{1, 0.2f, 0.05f, 0};
         bool randomRotation = true;
+        float startRotation = 0.0f;        // Degrees (used when randomRotation is false).
+        float randomRotationMin = 0.0f;    // Degrees (used when randomRotation is true).
+        float randomRotationMax = 360.0f;  // Degrees (used when randomRotation is true).
+        float rotationSpeed = 0.0f;        // Degrees/sec spin speed.
+        float rotationSpeedRandom = 0.0f;  // Degrees/sec random +/- spin variance.
         bool additive = false;
         std::string texturePath; // Assets-relative; empty = soft procedural disc.
 
@@ -77,6 +97,13 @@ namespace CrashOut
             return (emissionMode == ParticleEmissionMode::Continuous ||
                     emissionMode == ParticleEmissionMode::Burst ||
                     emissionMode == ParticleEmissionMode::Pulsed) &&
+                (spawnShape == ParticleSpawnShape::Point ||
+                 spawnShape == ParticleSpawnShape::Square ||
+                 spawnShape == ParticleSpawnShape::Sphere) &&
+                range(spawnBoxExtents.x, 0, 10000) &&
+                range(spawnBoxExtents.y, 0, 10000) &&
+                range(spawnBoxExtents.z, 0, 10000) &&
+                range(spawnRadius, 0, 10000) &&
                 maxParticles >= 1 && maxParticles <= MaxCapacity &&
                 burstCount >= 0 && burstCount <= MaxCapacity &&
                 burstSize >= 1 && burstSize <= MaxCapacity &&
@@ -86,6 +113,20 @@ namespace CrashOut
                 range(lifetime, 0.01f, 3600) && vec(startVelocity) &&
                 range(velocitySpread, 0, 10000) && vec(acceleration) &&
                 range(startSize, 0, 10000) && range(endSize, 0, 10000) &&
+                range(sizeMultiplier, 0, 100) &&
+                range(sizeScaleX, 0, 100) && range(sizeScaleY, 0, 100) &&
+                (sizeCurve == ParticleSizeCurve::Linear ||
+                 sizeCurve == ParticleSizeCurve::EaseIn ||
+                 sizeCurve == ParticleSizeCurve::EaseOut ||
+                 sizeCurve == ParticleSizeCurve::SmoothStep ||
+                 sizeCurve == ParticleSizeCurve::GrowAndShrink ||
+                 sizeCurve == ParticleSizeCurve::PopInShrinkOut) &&
+                range(randomSizeMin, 0, 100) && range(randomSizeMax, 0, 100) &&
+                range(startRotation, -3600, 3600) &&
+                range(randomRotationMin, -3600, 3600) &&
+                range(randomRotationMax, -3600, 3600) &&
+                range(rotationSpeed, -3600, 3600) &&
+                range(rotationSpeedRandom, 0, 3600) &&
                 color(startColor) && color(endColor);
         }
     };
@@ -93,7 +134,7 @@ namespace CrashOut
     struct Particle
     {
         ParticleVec3 position, velocity;
-        float age = 0, lifetime = 1, rotation = 0;
+        float age = 0, lifetime = 1, rotation = 0, angularVelocity = 0, sizeScale = 1.0f;
     };
 
     struct ParticleRuntime

@@ -26,6 +26,7 @@ private:
     std::filesystem::path pendingPath, myActivePath, myReturnScenePath;
     std::string dialogError;
     char nameBuffer[128]{};
+    char myAssetSearch[256]{};
     void DrawCreateMenu(const std::filesystem::path& directory, bool canEdit, int category,
         std::optional<Request>& request, bool& openDialog);
     std::string FolderColorKey(const std::filesystem::path& path) const;

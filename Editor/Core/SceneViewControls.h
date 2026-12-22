@@ -1,6 +1,6 @@
 #pragma once
 #include <DirectXMath.h>
-#include <Ecs/Registry.h>
+#include "Ecs/Registry.h"
 #include "imgui.h"
 #include "Terrain/TerrainData.h"
 #include <optional>
@@ -15,7 +15,7 @@ class SceneViewControls
 {
 public:
     void DrawToolbar();
-    bool HasPendingChanges() const { return changed || paintChanged; }
+    bool HasPendingChanges() const { return changed || paintChanged || splinePointChanged; }
     std::optional<std::pair<Entity,size_t>> PickMaterialTarget(CrashOut::Scene& scene, Camera& camera,
         ImVec2 min, ImVec2 max, ImVec2 mouse) const;
     void Update(CrashOut::Scene& scene, Camera& camera, EditorDocument& document,
@@ -54,4 +54,13 @@ private:
     std::unordered_set<int> paintSampleKeys;
     uint32_t paintSeed=1;
     std::optional<DirectX::XMFLOAT2> lastPaintPoint;
+
+    // Interactive Scene View editing for TerrainSplineComponent control points.
+    Entity selectedSplineEntity = 0;
+    int selectedSplinePoint = -1;
+    bool draggingSplinePoint = false;
+    bool splinePointChanged = false;
+    bool splinePointPlaneDrag = false;
+    DirectX::XMFLOAT3 startSplinePointLocal{};
+    double lastSplineAutoUpdate = 0.0;
 };

@@ -35,7 +35,7 @@ namespace CrashOut
                     std::cerr<<"Animator "<<entity<<": "<<e.what()<<'\n';
                 }
             }
-            if(!a.enabled || !a.playbackError.empty()) continue;
+            if(!a.enabled || !IsEntityActive(registry, entity) || !a.playbackError.empty()) continue;
             auto speed=std::isfinite(a.speed) && a.speed>=0?a.speed:0.f;
             a.player.Update(mesh->model->GetSkeleton(),mesh->model->GetAnimations(),a.graph.get(),dt*speed);
         }
@@ -43,7 +43,7 @@ namespace CrashOut
     const Pose* GetAnimationPose(const Registry& registry,Entity entity,const MeshComponent& mesh)
     {
         auto* a=registry.GetComponent<AnimatorComponent>(entity);
-        if(!a || !a->enabled || !a->playbackError.empty() || !mesh.model || a->posedModel.lock()!=mesh.model) return nullptr;
+        if(!a || !a->enabled || !IsEntityActive(registry, entity) || !a->playbackError.empty() || !mesh.model || a->posedModel.lock()!=mesh.model) return nullptr;
         const auto& pose=a->player.GetPose();
         return pose.empty()?nullptr:&pose;
     }

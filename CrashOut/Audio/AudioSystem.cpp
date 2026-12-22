@@ -1,5 +1,7 @@
 #include "Core/Profiler.h"
 #include "AudioSystem.h"
+#include "Core/AssetPack.h"
+#include <cstring>
 #include "Scene/Scene.h"
 #include "Ecs/TransformSystem.h"
 #include "Resources/ResourceManager.h"
@@ -129,6 +131,13 @@ namespace CrashOut
         for (auto& [entity, a] : pool->data)
         {
             using Command = AudioSourceComponent::Command;
+            if (!a.enabled || !IsEntityActive(registry, entity))
+            {
+                state.voices.erase(entity);
+                a.myCommand = Command::None;
+                a.myPlaying = a.myPaused = false;
+                continue;
+            }
             auto command = a.myCommand;
             a.myCommand = Command::None;
             if (!a.mySeen)
@@ -179,7 +188,48 @@ namespace CrashOut
                     for (const auto& part : relative)
                         if (part == "..") throw std::runtime_error("Audio asset path escapes root");
                     auto path = resources.ResolveAssetPath(relative);
-                    voice.effect = std::make_unique<SoundEffect>(state.engine.get(), path.c_str());
+                    std::vector<uint8_t> packedWav;
+                    if (AssetPack::ReadBytes(path, packedWav))
+                    {
+                        auto readU32 = [&](size_t off) -> uint32_t {
+                            uint32_t v = 0;
+                            if (off + 4 <= packedWav.size()) std::memcpy(&v, packedWav.data() + off, 4);
+                            return v;
+                        };
+                        if (packedWav.size() < 44 || std::memcmp(packedWav.data(), "RIFF", 4) != 0 ||
+                            std::memcmp(packedWav.data() + 8, "WAVE", 4) != 0)
+                            throw std::runtime_error("Invalid packed WAV audio: " + a.assetPath);
+                        size_t pos = 12;
+                        size_t fmtOff = 0, fmtSize = 0, dataOff = 0, dataSize = 0;
+                        while (pos + 8 <= packedWav.size())
+                        {
+                            const uint32_t chunkSize = readU32(pos + 4);
+                            if (std::memcmp(packedWav.data() + pos, "fmt ", 4) == 0)
+                            {
+                                fmtOff = pos + 8;
+                                fmtSize = chunkSize;
+                            }
+                            else if (std::memcmp(packedWav.data() + pos, "data", 4) == 0)
+                            {
+                                dataOff = pos + 8;
+                                dataSize = chunkSize;
+                            }
+                            pos += 8 + chunkSize + (chunkSize & 1u);
+                        }
+                        if (!fmtOff || fmtSize < sizeof(PCMWAVEFORMAT) || !dataOff ||
+                            fmtOff + fmtSize > packedWav.size() || dataOff + dataSize > packedWav.size())
+                            throw std::runtime_error("Incomplete packed WAV chunks: " + a.assetPath);
+                        auto owned = std::make_unique<uint8_t[]>(packedWav.size());
+                        std::memcpy(owned.get(), packedWav.data(), packedWav.size());
+                        const auto* wfx = reinterpret_cast<const WAVEFORMATEX*>(owned.get() + fmtOff);
+                        const uint8_t* startAudio = owned.get() + dataOff;
+                        voice.effect = std::make_unique<SoundEffect>(
+                            state.engine.get(), owned, wfx, startAudio, dataSize);
+                    }
+                    else
+                    {
+                        voice.effect = std::make_unique<SoundEffect>(state.engine.get(), path.c_str());
+                    }
                     voice.instance = voice.effect->CreateInstance(a.spatial3D
                         ? SoundEffectInstance_Use3D : SoundEffectInstance_Default);
                     found = state.voices.emplace(entity, std::move(voice)).first;
@@ -200,14 +250,34 @@ namespace CrashOut
                 switch (command)
                 {
                 case Command::Play:
+                {
                     instance.Stop(true);
                     instance.Play(a.loop);
-                    if (pauseAfterRestart) instance.Pause();
+                    if (pauseAfterRestart)
+                    {
+                        instance.Pause();
+                    }
                     break;
-                case Command::Stop: instance.Stop(true); break;
-                case Command::Pause: instance.Pause(); break;
-                case Command::Resume: instance.Resume(); break;
-                default: break;
+                }
+                case Command::Stop:
+                {
+                    instance.Stop(true);
+                    break;
+                }
+                case Command::Pause:
+                {
+                    instance.Pause();
+                    break;
+                }
+                case Command::Resume:
+                {
+                    instance.Resume();
+                    break;
+                }
+                default:
+                {
+                    break;
+                }
                 }
 
                 if (a.spatial3D && instance.GetState() != STOPPED &&

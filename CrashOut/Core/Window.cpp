@@ -1,6 +1,6 @@
 #include "Window.h"
 #include <iostream>
-#include <Input/InputSystem.h>
+#include "Input/InputSystem.h"
 #include <memory>
 
 LRESULT CALLBACK Window::WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -63,11 +63,13 @@ LRESULT Window::HandleMessage(
     }
 
     case WM_DESTROY:
+    {
         std::cout << "Window is closing..."
             << std::endl;
 
         PostQuitMessage(0);
         return 0;
+    }
     case WM_KILLFOCUS:
     {
         if (myInputHandler)

@@ -71,44 +71,59 @@ b3BodyId PhysicsSystem::GetColliderBody(const Registry& registry,Entity entity) 
 {
     if(const auto* box=registry.GetComponent<BoxColliderComponent>(entity); box && b3Body_IsValid(box->bodyId))
         return box->bodyId;
-    auto it=m_AdditionalColliders.find(entity);
-    return it!=m_AdditionalColliders.end()?it->second.bodyId:b3_nullBodyId;
+    auto it=myAdditionalColliders.find(entity);
+    return it!=myAdditionalColliders.end()?it->second.bodyId:b3_nullBodyId;
 }
 
 b3ShapeId PhysicsSystem::GetColliderShape(const Registry& registry,Entity entity) const
 {
     if(const auto* box=registry.GetComponent<BoxColliderComponent>(entity); box && b3Shape_IsValid(box->shapeId))
         return box->shapeId;
-    auto it=m_AdditionalColliders.find(entity);
-    return it!=m_AdditionalColliders.end()?it->second.shapeId:b3_nullShapeId;
+    auto it=myAdditionalColliders.find(entity);
+    return it!=myAdditionalColliders.end()?it->second.shapeId:b3_nullShapeId;
 }
 
 void PhysicsSystem::DestroyAdditionalCollider(Entity entity)
 {
-    auto it=m_AdditionalColliders.find(entity);
-    if(it==m_AdditionalColliders.end()) return;
+    auto it=myAdditionalColliders.find(entity);
+    if(it==myAdditionalColliders.end()) return;
     auto& state=it->second;
     if(b3StoreShapeId(state.shapeId)!=b3StoreShapeId(b3_nullShapeId))
-        m_RetiredShapes.push_back(b3StoreShapeId(state.shapeId));
+        myRetiredShapes.push_back(b3StoreShapeId(state.shapeId));
     if(b3Body_IsValid(state.bodyId))
     {
         WakeContacts(state.bodyId);
         b3DestroyBody(state.bodyId);
     }
     // Erasing releases native mesh/heightfield memory only after body destruction.
-    m_AdditionalColliders.erase(it);
+    myAdditionalColliders.erase(it);
 }
 
 void PhysicsSystem::EnsureAdditionalColliders(Registry& registry)
 {
     // Handle direct Registry removals as well as Scene's immediate callbacks.
-    for(auto it=m_AdditionalColliders.begin();it!=m_AdditionalColliders.end();)
+    for(auto it=myAdditionalColliders.begin();it!=myAdditionalColliders.end();)
     {
         const auto id=it->first;
         const auto kind=it++->second.kind;
-        const bool present=kind==ColliderKind::Sphere?registry.HasComponent<SphereColliderComponent>(id):
-            kind==ColliderKind::Mesh?registry.HasComponent<MeshColliderComponent>(id):registry.HasComponent<TerrainColliderComponent>(id);
-        if(!present || !registry.HasComponent<TransformComponent>(id) ||
+        bool activeAndEnabled=IsEntityActive(registry,id);
+        bool present=false;
+        if(kind==ColliderKind::Sphere)
+        {
+            const auto* c=registry.GetComponent<SphereColliderComponent>(id);
+            present=c!=nullptr; activeAndEnabled=activeAndEnabled && c && c->enabled;
+        }
+        else if(kind==ColliderKind::Mesh)
+        {
+            const auto* c=registry.GetComponent<MeshColliderComponent>(id);
+            present=c!=nullptr; activeAndEnabled=activeAndEnabled && c && c->enabled;
+        }
+        else
+        {
+            const auto* c=registry.GetComponent<TerrainColliderComponent>(id);
+            present=c!=nullptr; activeAndEnabled=activeAndEnabled && c && c->enabled;
+        }
+        if(!present || !activeAndEnabled || !registry.HasComponent<TransformComponent>(id) ||
             PrimaryColliderCount(registry,id)!=1 || CrashOut::TransformSystem::GetParent(registry,id)!=0)
             DestroyAdditionalCollider(id);
     }
@@ -123,7 +138,7 @@ void PhysicsSystem::EnsureAdditionalColliders(Registry& registry)
 void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,ColliderKind kind)
 {
     const auto* t=registry.GetComponent<TransformComponent>(entity);
-    if(!t || !ValidTransform(*t) || PrimaryColliderCount(registry,entity)!=1 ||
+    if(!IsEntityActive(registry,entity) || !t || !ValidTransform(*t) || PrimaryColliderCount(registry,entity)!=1 ||
         CrashOut::TransformSystem::GetParent(registry,entity)!=0)
     { DestroyAdditionalCollider(entity); return; }
 
@@ -138,6 +153,7 @@ void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,Co
     if(kind==ColliderKind::Sphere)
     {
         sphere=registry.GetComponent<SphereColliderComponent>(entity);
+        if(!sphere || !sphere->enabled) { DestroyAdditionalCollider(entity); return; }
         staticBody=sphere->isStatic; sensor=sphere->isSensor;
         friction=sphere->friction; restitution=sphere->restitution;
         density=staticBody?0:sphere->density;
@@ -156,7 +172,7 @@ void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,Co
     {
         const auto* c=registry.GetComponent<MeshColliderComponent>(entity);
         const auto* mesh=registry.GetComponent<MeshComponent>(entity);
-        if(!mesh || !mesh->model || mesh->model->GetCollisionVertices().empty())
+        if(!c || !c->enabled || !mesh || !mesh->model || mesh->model->GetCollisionVertices().empty())
         { DestroyAdditionalCollider(entity); return; }
         model=mesh->model; detail=c->detail;
         if(detail!=MeshColliderDetail::Low && detail!=MeshColliderDetail::Medium && detail!=MeshColliderDetail::High)
@@ -174,7 +190,7 @@ void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,Co
     {
         const auto* c=registry.GetComponent<TerrainColliderComponent>(entity);
         terrain=registry.GetComponent<TerrainComponent>(entity);
-        if(!terrain || t->scale.x<=0 || t->scale.y<=0 || t->scale.z<=0)
+        if(!c || !c->enabled || !terrain || t->scale.x<=0 || t->scale.y<=0 || t->scale.z<=0)
         { DestroyAdditionalCollider(entity); return; }
         key[5]=float(terrain->chunksX); key[6]=float(terrain->chunksZ); key[7]=terrain->HeightCellSize(); key[8]=float(terrain->heightResolution);
         friction=c->friction; restitution=c->restitution;
@@ -184,10 +200,10 @@ void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,Co
         !std::all_of(key.begin(),key.end(),[](float v){return std::isfinite(v);}))
     { DestroyAdditionalCollider(entity); return; }
 
-    auto found=m_AdditionalColliders.find(entity);
+    auto found=myAdditionalColliders.find(entity);
     b3Vec3 linear{},angular{};
     bool preserveVelocity=false;
-    if(found!=m_AdditionalColliders.end())
+    if(found!=myAdditionalColliders.end())
     {
         const auto& old=found->second;
         if(old.kind==kind && old.key==key && old.model==model &&
@@ -206,7 +222,7 @@ void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,Co
         DestroyAdditionalCollider(entity);
     }
 
-    auto& state=m_AdditionalColliders.try_emplace(entity).first->second;
+    auto& state=myAdditionalColliders.try_emplace(entity).first->second;
     state.kind=kind; state.key=key; state.model=model;
     try
     {
@@ -226,7 +242,7 @@ void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,Co
         b3BodyDef bodyDef=b3DefaultBodyDef();
         bodyDef.type=staticBody?b3_staticBody:b3_dynamicBody;
         bodyDef.position=BodyPosition(*t); bodyDef.rotation=BodyRotation(*t);
-        state.bodyId=b3CreateBody(m_worldId,&bodyDef);
+        state.bodyId=b3CreateBody(myWorldId,&bodyDef);
         if(!b3Body_IsValid(state.bodyId)) { DestroyAdditionalCollider(entity); return; }
 
         b3ShapeDef def=b3DefaultShapeDef();
@@ -262,7 +278,7 @@ void PhysicsSystem::EnsureAdditionalCollider(Registry& registry,Entity entity,Co
         }
         if(!b3Shape_IsValid(state.shapeId))
         { DestroyAdditionalCollider(entity); return; }
-        m_ShapeOwners[b3StoreShapeId(state.shapeId)]=entity;
+        myShapeOwners[b3StoreShapeId(state.shapeId)]=entity;
         if(preserveVelocity)
         {
             b3Body_SetLinearVelocity(state.bodyId,linear);

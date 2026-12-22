@@ -39,7 +39,7 @@ namespace CrashOut
                         slot.type=e.customType;slot.path=canvas->assetPath;
                         e.customDraw.clear();e.customError.clear();e.customHitTarget=false;
                     }
-                    if(!canvas->enabled||!e.visible)continue;
+                    if(!canvas->enabled||!IsEntityActive(registry,entity)||!e.visible)continue;
                     if(slot.failed)continue;
                     try
                     {

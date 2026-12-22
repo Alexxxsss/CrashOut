@@ -16,6 +16,6 @@ public:
 	void Use();
 	static Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>LoadTextureFromFile(ID3D11Device* device, const std::wstring& filePath);
 private:
-	ComPtr<ID3D11SamplerState> m_SamplerState;
+	ComPtr<ID3D11SamplerState> mySamplerState;
 	void CreateSamplerState();
 };

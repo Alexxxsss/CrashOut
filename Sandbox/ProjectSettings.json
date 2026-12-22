@@ -1,6 +1,27 @@
 {
   "height": 1080,
   "resizable": true,
+  "splash_gap_color": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "splash_gap_seconds": 0.3499999940395355,
+  "splash_screens": [
+    {
+      "asset": "Assets/Textures/Splash.png",
+      "base_color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "duration": 2.5,
+      "fade_in": 0.6000000238418579,
+      "fade_out": 0.6000000238418579,
+      "skippable": true,
+      "speed": 1.0
+    }
+  ],
   "version": 1,
   "vsync": false,
   "width": 1920,

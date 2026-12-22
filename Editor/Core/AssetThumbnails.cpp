@@ -370,21 +370,66 @@ const char* AssetVisualName(AssetVisual visual)
 {
     switch(visual)
     {
-    case AssetVisual::Folder:return "Folder";
-    case AssetVisual::Script:return "Script";
-    case AssetVisual::Animation:return "Animation";
-    case AssetVisual::UI:return "UI Asset";
-    case AssetVisual::Font:return "Font";
-    case AssetVisual::Audio:return "Audio";
-    case AssetVisual::Texture:return "Texture";
-    case AssetVisual::Material:return "Material";
-    case AssetVisual::Model:return "Model";
-    case AssetVisual::Skybox:return "Skybox";
-    case AssetVisual::Shader:return "Shader";
-    case AssetVisual::Scene:return "Scene";
-    case AssetVisual::Prefab:return "Prefab";
-    case AssetVisual::Archive:return "Archive";
-    default:return "File";
+    case AssetVisual::Folder:
+    {
+        return "Folder";
+    }
+    case AssetVisual::Script:
+    {
+        return "Script";
+    }
+    case AssetVisual::Animation:
+    {
+        return "Animation";
+    }
+    case AssetVisual::UI:
+    {
+        return "UI Asset";
+    }
+    case AssetVisual::Font:
+    {
+        return "Font";
+    }
+    case AssetVisual::Audio:
+    {
+        return "Audio";
+    }
+    case AssetVisual::Texture:
+    {
+        return "Texture";
+    }
+    case AssetVisual::Material:
+    {
+        return "Material";
+    }
+    case AssetVisual::Model:
+    {
+        return "Model";
+    }
+    case AssetVisual::Skybox:
+    {
+        return "Skybox";
+    }
+    case AssetVisual::Shader:
+    {
+        return "Shader";
+    }
+    case AssetVisual::Scene:
+    {
+        return "Scene";
+    }
+    case AssetVisual::Prefab:
+    {
+        return "Prefab";
+    }
+    case AssetVisual::Archive:
+    {
+        return "Archive";
+    }
+    default:
+    {
+        return "File";
+    }
     }
 }
 
@@ -397,9 +442,11 @@ void DrawAssetIcon(ImDrawList* d,ImVec2 min,ImVec2 max,AssetVisual kind,ImU32 fo
     auto rect=[&](float x,float y,float w,float h,ImU32 c,float r=3.f){d->AddRectFilled(p(x,y),p(x+w,y+h),c,r*s);};
     auto line=[&](float x,float y,float xx,float yy,ImU32 c,float w=3.f){d->AddLine(p(x,y),p(xx,yy),c,w*s);};
     auto circle=[&](float x,float y,float r,ImU32 c){d->AddCircleFilled(p(x,y),r*s,c,32);};
-    const ImU32 white=IM_COL32(231,239,247,255), dark=IM_COL32(40,52,66,255);
-    const ImU32 blue=IM_COL32(100,179,231,255), green=IM_COL32(111,211,172,255);
-    const ImU32 violet=IM_COL32(173,146,238,255), gold=IM_COL32(245,179,90,255);
+    const ImU32 hi = IM_COL32(216, 216, 216, 255);
+    const ImU32 light = IM_COL32(174, 174, 174, 255);
+    const ImU32 mid = IM_COL32(138, 138, 138, 255);
+    const ImU32 base = IM_COL32(94, 94, 94, 255);
+    const ImU32 dark = IM_COL32(52, 52, 52, 255);
     if(kind==AssetVisual::Folder)
     {
         const auto shade=[&](float brightness,float whiteMix=0.f) {
@@ -413,87 +460,86 @@ void DrawAssetIcon(ImDrawList* d,ImVec2 min,ImVec2 max,AssetVisual kind,ImU32 fo
         rect(5,12,25,15,shade(.78f),4);
         rect(5,19,54,36,shade(.89f),5);
         d->AddQuadFilled(p(8,28),p(60,28),p(55,55),p(5,55),folderColor);
-        line(10,28,57,28,shade(1.f,.40f),1.5f);
+        line(10,28,57,28,shade(1.f,.30f),1.5f);
         return;
     }
     if(kind==AssetVisual::Font)
     {
-        rect(5,5,54,54,IM_COL32(65,92,139,255),5);
-        line(16,45,29,17,IM_COL32(230,239,250,255),4);
-        line(29,17,42,45,IM_COL32(230,239,250,255),4);
-        line(22,34,36,34,IM_COL32(230,239,250,255),3);
+        rect(5,5,54,54,base,5);
+        line(16,45,29,17,hi,4);
+        line(29,17,42,45,hi,4);
+        line(22,34,36,34,hi,3);
         return;
     }
     if(kind==AssetVisual::UI)
     {
-        rect(4,8,56,48,IM_COL32(46,111,135,255),5);
-        rect(9,14,46,7,IM_COL32(172,224,237,255));
-        rect(9,26,19,23,IM_COL32(113,181,200,255));
-        rect(32,26,23,8,IM_COL32(185,221,232,255));
-        rect(32,40,23,9,IM_COL32(185,221,232,255));
+        rect(4,8,56,48,base,5);
+        rect(9,14,46,7,hi);
+        rect(9,26,19,23,mid);
+        rect(32,26,23,8,light);
+        rect(32,40,23,9,light);
         return;
     }
     if(kind==AssetVisual::Model || kind==AssetVisual::Prefab)
     {
-        const auto color=kind==AssetVisual::Prefab?violet:blue;
-        d->AddQuadFilled(p(32,6),p(57,20),p(32,34),p(7,20),color);
-        d->AddQuadFilled(p(7,20),p(32,34),p(32,58),p(7,44),IM_COL32(70,116,161,255));
-        d->AddQuadFilled(p(32,34),p(57,20),p(57,44),p(32,58),IM_COL32(105,147,192,255));
-        line(32,34,32,58,white,1.3f); line(7,20,32,34,white,1.3f); line(32,34,57,20,white,1.3f);
+        d->AddQuadFilled(p(32,6),p(57,20),p(32,34),p(7,20),light);
+        d->AddQuadFilled(p(7,20),p(32,34),p(32,58),p(7,44),dark);
+        d->AddQuadFilled(p(32,34),p(57,20),p(57,44),p(32,58),base);
+        line(32,34,32,58,hi,1.3f); line(7,20,32,34,hi,1.3f); line(32,34,57,20,hi,1.3f);
         return;
     }
     if(kind==AssetVisual::Material)
     {
-        circle(32,33,25,IM_COL32(104,124,145,255));
-        circle(28,28,20,IM_COL32(147,171,192,255));
-        circle(24,22,10,IM_COL32(196,214,228,255));
-        circle(21,19,4,white);
+        circle(32,33,25,base);
+        circle(28,28,20,mid);
+        circle(24,22,10,light);
+        circle(21,19,4,hi);
         return;
     }
     if(kind==AssetVisual::Texture || kind==AssetVisual::Skybox || kind==AssetVisual::Scene)
     {
-        rect(5,9,54,46,kind==AssetVisual::Skybox?IM_COL32(72,116,175,255):IM_COL32(71,108,124,255),5);
-        circle(44,21,6,gold);
-        d->AddTriangleFilled(p(8,50),p(24,24),p(42,50),green);
-        d->AddTriangleFilled(p(28,50),p(44,32),p(57,50),IM_COL32(174,209,196,255));
-        if(kind==AssetVisual::Skybox) d->AddCircle(p(32,32),28*s,white,32,1.5f*s);
+        rect(5,9,54,46,base,5);
+        circle(44,21,6,hi);
+        d->AddTriangleFilled(p(8,50),p(24,24),p(42,50),mid);
+        d->AddTriangleFilled(p(28,50),p(44,32),p(57,50),light);
+        if(kind==AssetVisual::Skybox) d->AddCircle(p(32,32),28*s,hi,32,1.5f*s);
         return;
     }
     if(kind==AssetVisual::Audio)
     {
-        rect(6,6,52,52,IM_COL32(49,87,83,255),10);
+        rect(6,6,52,52,dark,10);
         const float h[]={8,16,30,44,26,38,19,8};
-        for(int i=0;i<8;++i) rect(11+i*5.5f,32-h[i]*.5f,3.2f,h[i],green,1.6f);
+        for(int i=0;i<8;++i) rect(11+i*5.5f,32-h[i]*.5f,3.2f,h[i],light,1.6f);
         return;
     }
     if(kind==AssetVisual::Animation)
     {
-        rect(6,7,52,50,IM_COL32(82,61,124,255),7);
-        line(13,44,27,19,violet);line(27,19,41,38,violet);line(41,38,52,15,violet);
-        for(auto q:{p(13,44),p(27,19),p(41,38),p(52,15)}) d->AddCircleFilled(q,4*s,white);
+        rect(6,7,52,50,dark,7);
+        line(13,44,27,19,mid);line(27,19,41,38,mid);line(41,38,52,15,mid);
+        for(auto q:{p(13,44),p(27,19),p(41,38),p(52,15)}) d->AddCircleFilled(q,4*s,hi);
         return;
     }
     // Document-shaped icons use individual, recognizable symbols.
-    rect(12,5,40,54,IM_COL32(139,160,181,255),5);
-    d->AddTriangleFilled(p(39,5),p(52,18),p(39,18),white);
+    rect(12,5,40,54,mid,5);
+    d->AddTriangleFilled(p(39,5),p(52,18),p(39,18),hi);
     rect(15,24,34,29,dark,4);
     if(kind==AssetVisual::Script)
     {
-        line(26,31,20,38,green); line(20,38,26,45,green);
-        line(38,31,44,38,green); line(44,38,38,45,green);
-        line(34,28,30,48,white,2);
+        line(26,31,20,38,light); line(20,38,26,45,light);
+        line(38,31,44,38,light); line(44,38,38,45,light);
+        line(34,28,30,48,hi,2);
     }
     else if(kind==AssetVisual::Shader)
     {
-        d->AddQuadFilled(p(35,25),p(20,40),p(30,40),p(29,51),gold);
-        d->AddQuadFilled(p(35,25),p(33,35),p(44,35),p(29,51),gold);
+        d->AddQuadFilled(p(35,25),p(20,40),p(30,40),p(29,51),light);
+        d->AddQuadFilled(p(35,25),p(33,35),p(44,35),p(29,51),light);
     }
     else if(kind==AssetVisual::Archive)
     {
-        for(int i=0;i<5;++i) rect(28+(i%2)*4,24+i*4,5,3,gold,0);
-        rect(27,45,10,6,gold,1);
+        for(int i=0;i<5;++i) rect(28+(i%2)*4,24+i*4,5,3,light,0);
+        rect(27,45,10,6,light,1);
     }
-    else for(int i=0;i<3;++i) line(21,31+i*7,43-i*4,31+i*7,white,2);
+    else for(int i=0;i<3;++i) line(21,31+i*7,43-i*4,31+i*7,hi,2);
 }
 
 struct AssetThumbnails::State

@@ -28,10 +28,10 @@ public:
     void CleanUp();
 
     // Getters for when you start drawing triangles & shaders
-    ID3D11Device* GetDevice() const { return m_device.Get(); }
-    ID3D11DeviceContext* GetContext() const { return m_deviceContext.Get(); }
-    IDXGISwapChain* GetSwapChain() const { return m_swapChain.Get(); }
-    ID3D11RenderTargetView* GetRenderTargetView() const { return m_renderTargetView.Get(); }
+    ID3D11Device* GetDevice() const { return myDevice.Get(); }
+    ID3D11DeviceContext* GetContext() const { return myDeviceContext.Get(); }
+    IDXGISwapChain* GetSwapChain() const { return mySwapChain.Get(); }
+    ID3D11RenderTargetView* GetRenderTargetView() const { return myRenderTargetView.Get(); }
 
     void CreateDepthBuffer(UINT width, UINT height);
     void CreateDepthStencilState();
@@ -44,20 +44,20 @@ private:
     void CreateRenderTarget();
     void CreateViewport(UINT width, UINT height);
 
-    ComPtr<ID3D11Device> m_device;
-    ComPtr<ID3D11DeviceContext> m_deviceContext;
-    ComPtr<IDXGISwapChain> m_swapChain;
-    ComPtr<ID3D11RenderTargetView> m_renderTargetView;
+    ComPtr<ID3D11Device> myDevice;
+    ComPtr<ID3D11DeviceContext> myDeviceContext;
+    ComPtr<IDXGISwapChain> mySwapChain;
+    ComPtr<ID3D11RenderTargetView> myRenderTargetView;
 
 
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_depthBuffer;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> myDepthBuffer;
 
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> m_depthStencilView;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> myDepthStencilView;
 
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> m_depthStencilState;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> myDepthStencilState;
 
 
     bool myVSync = true;
-    D3D11_VIEWPORT m_viewport = {};
+    D3D11_VIEWPORT myViewport = {};
 };
 

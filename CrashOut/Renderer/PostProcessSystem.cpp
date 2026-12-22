@@ -1,6 +1,7 @@
 #include "PostProcessSystem.h"
 #include "Camera.h"
 #include "Core/AssetPath.h"
+#include "Core/AssetPack.h"
 #include "Core/Profiler.h"
 #include <algorithm>
 #include <cmath>
@@ -12,21 +13,16 @@ namespace
     struct Constants
     {
         XMFLOAT4X4 inverseView, previousVP;
-        XMFLOAT4 eye, size, grade, bloomAO, volumeLens, lensFinish, temporal, direction, projection;
+        XMFLOAT4 eye, size, grade, bloomAO, volumeLens, lensFinish, temporal, direction, projection, style;
+        XMFLOAT4 lensFlare, lensWater, lensExtra;
     };
-    static_assert(sizeof(Constants) == 272);
+    static_assert(sizeof(Constants) == 336);
 
     ComPtr<ID3DBlob> Compile(const char* entry, const char* target)
     {
         auto path = CrashOut::AssetPath(L"Shaders/PostProcess.hlsl");
-        ComPtr<ID3DBlob> code, errors;
-        HRESULT hr = D3DCompileFromFile(path.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
-            entry, target, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
-            0, code.GetAddressOf(), errors.GetAddressOf());
-        if (FAILED(hr) && errors)
-            throw std::runtime_error(std::string("Post FX: ") + std::string(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize()));
-        DX::Check(hr, "Cannot compile post FX");
-        return code;
+        return CrashOut::AssetPack::LoadOrCompileShader(
+            path, entry, target, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3);
     }
 }
 
@@ -57,7 +53,8 @@ void PostProcessSystem::Init(ID3D11Device* device)
     };
     pixel("ExtractBloom", myExtract); pixel("BlurBloom", myBlur);
     pixel("LogLuminance", myLumaPS); pixel("AdaptExposure", myAdapt);
-    pixel("Volumetric", myVolumePS); pixel("Composite", myComposite); pixel("Finish", myFinish);
+    pixel("Volumetric", myVolumePS); pixel("BlurVolume", myVolumeBlurPS);
+    pixel("Composite", myComposite); pixel("Finish", myFinish);
     D3D11_RASTERIZER_DESC raster{};
     raster.FillMode = D3D11_FILL_SOLID; raster.CullMode = D3D11_CULL_NONE; raster.DepthClipEnable = TRUE;
     DX::Check(device->CreateRasterizerState(&raster, myRaster.GetAddressOf()));
@@ -99,8 +96,16 @@ bool PostProcessSystem::Begin(Renderer& renderer, const Camera& camera, UINT w, 
         const bool composite = p->NeedsComposite();
         myScene.Resize(renderer, w, h, composite);
         const UINT qw = (std::max)(1u, (w+3)/4), qh = (std::max)(1u, (h+3)/4);
-        if (p->bloom > 0) for (auto& surface : myBloom) surface.Resize(device, qw, qh, DXGI_FORMAT_R16G16B16A16_FLOAT);
-        if (p->volumetricLight > 0) myVolume.Resize(device, qw, qh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        const bool needBloom = p->bloom > 0 || p->lensFlare > 0 || p->lensDirt > 0;
+        if (needBloom) for (auto& surface : myBloom) surface.Resize(device, qw, qh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        if (p->volumetricLight > 0)
+        {
+            const int vq = std::clamp(p->volumetricQuality, 0, 2);
+            const UINT vw = vq == 2 ? w : (vq == 1 ? (std::max)(1u, (w+1)/2) : qw);
+            const UINT vh = vq == 2 ? h : (vq == 1 ? (std::max)(1u, (h+1)/2) : qh);
+            myVolume[0].Resize(device, vw, vh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+            if (vq >= 1) myVolume[1].Resize(device, vw, vh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        }
         if (p->autoExposure)
         {
             myLuma.Resize(device, 16, 16, DXGI_FORMAT_R16_FLOAT);
@@ -157,7 +162,18 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
     XMStoreFloat4x4(&c.inverseView, cameraWorld);
     XMStoreFloat4x4(&c.previousVP, vp);
     if (myHistory) c.previousVP = myPreviousVP;
-    c.eye = { eye.x, eye.y, eye.z, 0 };
+    static const auto startClock = std::chrono::steady_clock::now();
+    const float elapsedSeconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - startClock).count();
+    c.eye = { eye.x, eye.y, eye.z, std::fmod(elapsedSeconds, 10000.0f) };
+    const int activeArtStyle = p.artStyleEnabled ? std::clamp(p.artStyle, 0, 7) : 0;
+    const float noirFlags = static_cast<float>(
+        (std::clamp(p.artStyleAccent, 0, 7) & 7) | (p.artStyleOutlines ? 8 : 0));
+    c.style = {
+        static_cast<float>(activeArtStyle),
+        std::clamp(p.artStyleStrength, 0.0f, 1.0f),
+        std::clamp(p.artStyleParameter, 0.0f, 1.0f),
+        activeArtStyle == 6 ? noirFlags : std::clamp(p.artStyleBands, 2.0f, 12.0f)
+    };
     c.projection = projectionParams;
     c.size = { 1.f/myWidth, 1.f/myHeight, static_cast<float>(myWidth), static_cast<float>(myHeight) };
     c.grade = { std::exp2(p.exposure), p.contrast, p.saturation, p.temperature };
@@ -166,8 +182,28 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
     c.lensFinish = { p.focusRange, myHistory ? p.motionBlur * std::clamp(1.f / (60.f * (std::max)(myDelta,.0001f)),.25f,2.f) : 0.f, p.vignette, p.sharpening };
     c.temporal = { p.autoExposure ? 1.f : 0.f, myExposureValid ? 1.f : 0.f,
         1.f - std::exp(-2.f * (std::min)(myDelta, .25f)), p.fxaa ? 1.f : 0.f };
-    // direction.xy = bloom blur offset; direction.z = explicit grading flag.
+    // direction.xy = blur offset; direction.z = explicit grading flag; direction.w = volumetric quality.
+    const int volumetricQuality = std::clamp(p.volumetricQuality, 0, 2);
     c.direction.z = p.colorGradingEnabled ? 1.f : 0.f;
+    c.direction.w = static_cast<float>(volumetricQuality);
+    c.lensFlare = {
+        std::clamp(p.lensFlare, 0.0f, 3.0f),
+        std::clamp(p.lensFlareThreshold, 0.05f, 10.0f),
+        std::clamp(p.lensDirt, 0.0f, 2.0f),
+        std::clamp(p.filmGrain, 0.0f, 1.0f)
+    };
+    c.lensWater = {
+        std::clamp(p.rainDrops, 0.0f, 1.0f),
+        std::clamp(p.rainDropsSpeed, -4.0f, 4.0f),
+        std::clamp(p.chromaticAberration, 0.0f, 1.0f),
+        std::clamp(p.lensDistortion, -0.5f, 0.5f)
+    };
+    c.lensExtra = {
+        std::clamp(p.heatHaze, 0.0f, 1.0f),
+        std::clamp(p.rainDropsSize, 0.25f, 3.0f),
+        std::clamp(p.rainDropsRandomness, 0.0f, 1.0f),
+        std::clamp(p.rainDropsDensity, 0.1f, 2.5f)
+    };
     // Only the post slots are touched; lighting/shadow constants and map remain bound.
     ComPtr<ID3D11VertexShader> oldVS;
     ComPtr<ID3D11PixelShader> oldPS;
@@ -223,7 +259,8 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
         myExposureIndex = next; myExposureValid = true;
     }
     auto* exposure = p.autoExposure ? myExposure[myExposureIndex].srv.Get() : nullptr;
-    if (p.bloom > 0)
+    const bool runBloom = p.bloom > 0 || p.lensFlare > 0 || p.lensDirt > 0;
+    if (runBloom)
     {
         auto& a = myBloom[0]; auto& b = myBloom[1];
         draw(a.rtv.Get(),a.width,a.height,myExtract.Get(),myScene.GetSRV(),nullptr,nullptr,exposure);
@@ -235,12 +272,32 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
         draw(a.rtv.Get(),a.width,a.height,myBlur.Get(),b.srv.Get());
     }
     if (p.volumetricLight > 0)
-        draw(myVolume.rtv.Get(),myVolume.width,myVolume.height,myVolumePS.Get(),nullptr,myScene.GetDepthSRV());
+    {
+        auto& va = myVolume[0];
+        auto& vb = myVolume[1];
+        draw(va.rtv.Get(),va.width,va.height,myVolumePS.Get(),nullptr,myScene.GetDepthSRV());
+        if (volumetricQuality >= 1)
+        {
+            // Separable depth-aware bilateral blur removes raymarch jitter while keeping sharp silhouettes.
+            const int blurPasses = volumetricQuality == 2 ? 2 : 1;
+            for (int pass = 0; pass < blurPasses; ++pass)
+            {
+                c.direction.x = 1.f / va.width;
+                c.direction.y = 0.f;
+                ctx->UpdateSubresource(myConstants.Get(), 0, nullptr, &c, 0, 0);
+                draw(vb.rtv.Get(),vb.width,vb.height,myVolumeBlurPS.Get(),va.srv.Get(),myScene.GetDepthSRV());
+                c.direction.x = 0.f;
+                c.direction.y = 1.f / va.height;
+                ctx->UpdateSubresource(myConstants.Get(), 0, nullptr, &c, 0, 0);
+                draw(va.rtv.Get(),va.width,va.height,myVolumeBlurPS.Get(),vb.srv.Get(),myScene.GetDepthSRV());
+            }
+        }
+    }
     const bool finish = p.NeedsFinalFilter();
     if (p.NeedsComposite())
     {
         draw(finish ? myLdr.rtv.Get() : output,myWidth,myHeight,myComposite.Get(),myScene.GetSRV(),myScene.GetDepthSRV(),
-            p.bloom > 0 ? myBloom[0].srv.Get() : nullptr, exposure, p.volumetricLight > 0 ? myVolume.srv.Get() : nullptr);
+            runBloom ? myBloom[0].srv.Get() : nullptr, exposure, p.volumetricLight > 0 ? myVolume[0].srv.Get() : nullptr);
         if (finish) draw(output,myWidth,myHeight,myFinish.Get(),myLdr.srv.Get());
     }
     else if (finish)

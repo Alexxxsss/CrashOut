@@ -1,4 +1,5 @@
 #include "Animation.h"
+#include "Core/AssetPack.h"
 #include "BlendSpace2D.h"
 #include <algorithm>
 #include <cmath>
@@ -120,12 +121,30 @@ namespace CrashOut
         {
             switch(op)
             {
-            case AnimationComparison::Greater: return a>b;
-            case AnimationComparison::Less: return a<b;
-            case AnimationComparison::GreaterEqual: return a>=b;
-            case AnimationComparison::LessEqual: return a<=b;
-            case AnimationComparison::Equal: return a==b;
-            case AnimationComparison::NotEqual: return a!=b;
+            case AnimationComparison::Greater:
+            {
+                return a>b;
+            }
+            case AnimationComparison::Less:
+            {
+                return a<b;
+            }
+            case AnimationComparison::GreaterEqual:
+            {
+                return a>=b;
+            }
+            case AnimationComparison::LessEqual:
+            {
+                return a<=b;
+            }
+            case AnimationComparison::Equal:
+            {
+                return a==b;
+            }
+            case AnimationComparison::NotEqual:
+            {
+                return a!=b;
+            }
             }
             return false;
         }
@@ -250,9 +269,17 @@ namespace CrashOut
     std::shared_ptr<const AnimationGraph> AnimationGraph::Load(const std::filesystem::path& file,
         const std::function<std::filesystem::path(const std::string&)>& resolve)
     {
-        std::ifstream input(file);
-        if(!input) throw std::runtime_error("Cannot open animation graph: "+file.string());
-        Json j; input>>j;
+        Json j;
+        if(auto packed=AssetPack::ReadText(file))
+        {
+            j=Json::parse(*packed);
+        }
+        else
+        {
+            std::ifstream input(file);
+            if(!input) throw std::runtime_error("Cannot open animation graph: "+file.string());
+            input>>j;
+        }
         Require(j.at("version")==1,"Unsupported animation graph version");
         auto g=std::make_shared<AnimationGraph>();
         g->initialState=j.at("initial").get<std::string>();

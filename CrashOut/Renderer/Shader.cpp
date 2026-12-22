@@ -1,4 +1,6 @@
 #include "Core/Profiler.h"
+#include "Core/AssetPack.h"
+#include "Core/Debug.h"
 #include "Shader.h"
 #include "Renderer.h"
 #include "DXError.h"
@@ -26,60 +28,13 @@ namespace
         flags |= D3DCOMPILE_OPTIMIZATION_LEVEL3;
 #endif
 
-        Microsoft::WRL::ComPtr<ID3DBlob> shaderBlob;
-        Microsoft::WRL::ComPtr<ID3DBlob> errorBlob;
-
-        const auto fullPath =
-            std::filesystem::absolute(aPath);
-
-        HRESULT hr = D3DCompileFromFile(
-            fullPath.c_str(),
-            nullptr,
-            D3D_COMPILE_STANDARD_FILE_INCLUDE,
-            aEntryPoint,
-            aTarget,
-            flags,
-            0,
-            shaderBlob.GetAddressOf(),
-            errorBlob.GetAddressOf()
-        );
-
         std::string diagnostics;
-
-        if (errorBlob)
-        {
-            diagnostics.assign(
-                static_cast<const char*>(
-                    errorBlob->GetBufferPointer()
-                    ),
-                errorBlob->GetBufferSize()
-            );
-
-            if (!diagnostics.empty() &&
-                diagnostics.back() == '\0')
-            {
-                diagnostics.pop_back();
-            }
-        }
-
-        if (FAILED(hr))
-        {
-            throw std::runtime_error(
-                std::string("Shader compilation failed") +
-                "\nFile: " + fullPath.string() +
-                "\nEntry point: " + aEntryPoint +
-                "\nTarget: " + aTarget +
-                "\nHRESULT: " + DX::FormatHRESULT(hr) +
-                "\n" + diagnostics
-            );
-        }
+        auto shaderBlob = CrashOut::AssetPack::LoadOrCompileShader(
+            aPath, aEntryPoint, aTarget, flags, &diagnostics);
 
         if (!diagnostics.empty())
         {
-            std::cerr
-                << "[Shader Warning]\n"
-                << diagnostics
-                << std::endl;
+            CrashOut::Debug::LogWarning(diagnostics, "Shader");
         }
 
         return shaderBlob;

@@ -1,10 +1,9 @@
 #pragma once
-#include <EditorVector.h>
 #include "Component.h"
 #include <vector>
-#include <CrashOut/Scene/SceneSerializer.h>
-#include <CrashOut/Scene/Scene.h>
-#include <Resources/ResourceManager.h>
+#include "CrashOut/Scene/SceneSerializer.h"
+#include "CrashOut/Scene/Scene.h"
+#include "Resources/ResourceManager.h"
 #include "Scripting/ScriptRegistry.h"
 #include <string>
 #include "Renderer/MaterialAsset.h"

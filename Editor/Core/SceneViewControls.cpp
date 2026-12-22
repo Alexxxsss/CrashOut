@@ -1,12 +1,13 @@
 #include "SceneViewControls.h"
+#include "EditorTheme.h"
 #include "EditorDocument.h"
 #include "TerrainEditor.h"
 #include "Terrain/TerrainSystem.h"
-#include <Scene/Scene.h>
-#include <Renderer/Camera.h>
-#include <Renderer/Model.h>
+#include "Scene/Scene.h"
+#include "Renderer/Camera.h"
+#include "Renderer/Model.h"
 #include "Animation/AnimationSystem.h"
-#include <Ecs/TransformSystem.h>
+#include "Ecs/TransformSystem.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -165,6 +166,41 @@ namespace
         if (!first)
             camera.Frame(total.Center,(std::max)(0.25f,XMVectorGetX(XMVector3Length(XMLoadFloat3(&total.Extents)))));
     }
+    void MoveSelectionToCamera(CrashOut::Scene& scene, Entity selection, Camera& camera, EditorDocument& document)
+    {
+        auto& registry = scene.GetRegistry();
+        auto* t = registry.GetComponent<TransformComponent>(selection);
+        if (!t)
+        {
+            return;
+        }
+        const XMMATRIX camWorld = XMMatrixInverse(nullptr, camera.GetView());
+        const XMVECTOR camPos = camWorld.r[3];
+        const XMVECTOR camForward = XMVector3Normalize(camWorld.r[2]);
+
+        float radius = 1.0f;
+        if (const auto* mesh = registry.GetComponent<MeshComponent>(selection); mesh && mesh->model)
+        {
+            const auto ext = mesh->model->GetBounds().Extents;
+            radius = (std::max)(0.5f, std::hypot(ext.x * t->scale.x, ext.y * t->scale.y, ext.z * t->scale.z));
+        }
+        const float dist = std::clamp(radius * 2.2f, 2.5f, 20.0f);
+        const XMVECTOR targetWorldPos = XMVectorMultiplyAdd(camForward, XMVectorReplicate(dist), camPos);
+
+        XMMATRIX parentInv = XMMatrixIdentity();
+        const Entity parent = scene.GetParent(selection);
+        if (parent != 0 && !InverseWorld(CrashOut::TransformSystem::GetWorldMatrix(registry, parent), parentInv))
+        {
+            return;
+        }
+        XMFLOAT3 newLocal{};
+        XMStoreFloat3(&newLocal, XMVector3TransformCoord(targetWorldPos, parentInv));
+        if (std::isfinite(newLocal.x) && std::isfinite(newLocal.y) && std::isfinite(newLocal.z))
+        {
+            t->position = newLocal;
+            document.RecordEntityEdit(scene, selection);
+        }
+    }
     constexpr float HandlePixels = 85.f;
     constexpr float RingPixels = 65.f;
     constexpr int RingSegments = 64;
@@ -281,14 +317,29 @@ std::optional<std::pair<Entity,size_t>> SceneViewControls::PickMaterialTarget(Cr
 
 void SceneViewControls::DrawToolbar()
 {
-    ImGui::BeginDisabled(dragEntity!=0 || looking || rightPending || panning);
-    if (ImGui::RadioButton("Move (W)",mode==Mode::Move)) mode=Mode::Move;
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Rotate (E)",mode==Mode::Rotate)) mode=Mode::Rotate;
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Scale (R)",mode==Mode::Scale)) mode=Mode::Scale;
+    ImGui::BeginDisabled(dragEntity != 0 || looking || rightPending || panning);
+    const bool moveActive = mode == Mode::Move;
+    const bool rotateActive = mode == Mode::Rotate;
+    const bool scaleActive = mode == Mode::Scale;
+
+    if (EditorTheme::IconButton("##ToolMove", EditorTheme::IconKind::Move, "Move",
+            moveActive, EditorTheme::Colors::ACCENT, 0, 26.0f, "Move tool (W)"))
+    {
+        mode = Mode::Move;
+    }
+    ImGui::SameLine(0.0f, 3.0f);
+    if (EditorTheme::IconButton("##ToolRotate", EditorTheme::IconKind::Rotate, "Rotate",
+            rotateActive, EditorTheme::Colors::ACCENT, 0, 26.0f, "Rotate tool (E)"))
+    {
+        mode = Mode::Rotate;
+    }
+    ImGui::SameLine(0.0f, 3.0f);
+    if (EditorTheme::IconButton("##ToolScale", EditorTheme::IconKind::Scale, "Scale",
+            scaleActive, EditorTheme::Colors::ACCENT, 0, 26.0f, "Scale tool (R) - drag an axis or center square for uniform scale."))
+    {
+        mode = Mode::Scale;
+    }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag an axis or the center square for uniform scale.");
 }
 
 void SceneViewControls::Finish(CrashOut::Scene& scene, EditorDocument& document, bool cancel)
@@ -296,7 +347,18 @@ void SceneViewControls::Finish(CrashOut::Scene& scene, EditorDocument& document,
     if(paintEntity)
     {
         if(auto* terrain=scene.GetRegistry().GetComponent<TerrainComponent>(paintEntity))
+        {
             terrain->runtime.deferFoliageTint=false;
+            if(!cancel && paintChanged && paintTool<CrashOut::TerrainTool::Texture)
+            {
+                const bool hasAuto=std::any_of(terrain->species.begin(),terrain->species.end(),
+                    [](const auto& s){return s.autoPlace;});
+                if(hasAuto)
+                {
+                    terrain->RebuildAutoFoliage();
+                }
+            }
+        }
         if(scene.GetRegistry().HasComponent<TerrainComponent>(paintEntity) && paintChanged)
         {
             using EditorHistory::TerrainEditScope;
@@ -306,6 +368,42 @@ void SceneViewControls::Finish(CrashOut::Scene& scene, EditorDocument& document,
             else document.RecordTerrainEdit(scene,paintEntity,scope,&paintSampleKeys);
         }
         paintEntity=0; paintChanged=false; paintSampleKeys.clear(); lastPaintPoint.reset();
+    }
+    if (draggingSplinePoint)
+    {
+        if (auto* sp = scene.GetRegistry().GetComponent<TerrainSplineComponent>(selectedSplineEntity);
+            sp && selectedSplinePoint >= 0 && selectedSplinePoint < static_cast<int>(sp->points.size()))
+        {
+            if (cancel)
+            {
+                sp->points[static_cast<size_t>(selectedSplinePoint)] = startSplinePointLocal;
+                if (sp->autoUpdateTerrain)
+                {
+                    CrashOut::TerrainSystem::ApplyTerrainSplines(scene.GetRegistry(), 0, true);
+                }
+            }
+            else if (splinePointChanged)
+            {
+                document.RecordEntityEdit(scene, selectedSplineEntity);
+                if (sp->autoUpdateTerrain)
+                {
+                    CrashOut::TerrainSystem::ApplyTerrainSplines(scene.GetRegistry(), 0, true);
+                    if (auto* terrainPool = scene.GetRegistry().GetPool<TerrainComponent>())
+                    {
+                        for (const auto& [tId, terrain] : terrainPool->data)
+                        {
+                            document.RecordEntityEdit(scene, tId);
+                        }
+                    }
+                }
+            }
+        }
+        draggingSplinePoint = false;
+        splinePointChanged = false;
+        splinePointPlaneDrag = false;
+        dragAxis = -1;
+        rightPending = looking = panning = false;
+        return;
     }
     if (dragEntity)
     {
@@ -317,7 +415,21 @@ void SceneViewControls::Finish(CrashOut::Scene& scene, EditorDocument& document,
                 t->rotation=startRotation;
                 t->scale=startScale;
             }
-            else if (changed) document.RecordEntityEdit(scene,dragEntity);
+            else if (changed)
+            {
+                document.RecordEntityEdit(scene,dragEntity);
+                if (auto* sp = scene.GetRegistry().GetComponent<TerrainSplineComponent>(dragEntity); sp && sp->autoUpdateTerrain)
+                {
+                    CrashOut::TerrainSystem::ApplyTerrainSplines(scene.GetRegistry(), 0, true);
+                    if (auto* terrainPool = scene.GetRegistry().GetPool<TerrainComponent>())
+                    {
+                        for (const auto& [tId, terrain] : terrainPool->data)
+                        {
+                            document.RecordEntityEdit(scene, tId);
+                        }
+                    }
+                }
+            }
         }
     }
     dragEntity=0; dragAxis=-1; changed=false;
@@ -443,6 +555,18 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
     }
     if (hovered && !dragEntity && !looking && !rightPending && !panning && io.MouseWheel != 0.f)
         camera.MoveLocal(0,0,io.MouseWheel*(io.KeyShift?4.f:1.f));
+    if (!looking && !rightPending && !panning && !dragEntity && !io.WantTextInput &&
+        !ImGui::IsAnyItemActive() && selection != 0 && !io.KeyAlt && !io.KeySuper)
+    {
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F))
+        {
+            MoveSelectionToCamera(scene, selection, camera, document);
+        }
+        else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F))
+        {
+            FrameSelection(scene, selection, camera);
+        }
+    }
     if (focused && !looking && !rightPending && !panning && !dragEntity && !io.WantTextInput &&
         !ImGui::IsAnyItemActive() && !io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !io.KeySuper)
     {
@@ -598,26 +722,138 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
             }
         }
     }
+    if (selection != selectedSplineEntity || !registry.HasComponent<TerrainSplineComponent>(selection))
+    {
+        if (!draggingSplinePoint)
+        {
+            selectedSplineEntity = registry.HasComponent<TerrainSplineComponent>(selection) ? selection : 0;
+            selectedSplinePoint = -1;
+        }
+    }
+    auto* activeSpline = (selectedSplineEntity && registry.HasComponent<TransformComponent>(selectedSplineEntity))
+        ? registry.GetComponent<TerrainSplineComponent>(selectedSplineEntity)
+        : nullptr;
+    if (activeSpline && selectedSplinePoint >= static_cast<int>(activeSpline->points.size()))
+    {
+        selectedSplinePoint = -1;
+        draggingSplinePoint = false;
+    }
+
+    // Active drag update for a selected spline control point.
+    if (draggingSplinePoint && activeSpline && selectedSplinePoint >= 0)
+    {
+        const auto spWorld = CrashOut::TransformSystem::GetWorldMatrix(registry, selectedSplineEntity);
+        XMMATRIX spInv;
+        if (InverseWorld(spWorld, spInv))
+        {
+            auto& pt = activeSpline->points[static_cast<size_t>(selectedSplinePoint)];
+            const XMVECTOR startWorldPt = XMLoadFloat3(&startWorld);
+            bool moved = false;
+            if (splinePointPlaneDrag)
+            {
+                // Drag freely on the horizontal plane passing through the point's starting Y.
+                const Ray ray = vp.MouseRay(io.MousePos);
+                const float denom = XMVectorGetY(ray.direction);
+                if (std::abs(denom) > 0.01f)
+                {
+                    const float dist = (XMVectorGetY(startWorldPt) - XMVectorGetY(ray.origin)) / denom;
+                    if (std::isfinite(dist) && dist > 0.0f && dist < 5000.0f)
+                    {
+                        const XMVECTOR hitWorld = XMVectorMultiplyAdd(ray.direction, XMVectorReplicate(dist), ray.origin);
+                        XMFLOAT3 localPt{};
+                        XMStoreFloat3(&localPt, XMVector3TransformCoord(hitWorld, spInv));
+                        if (io.KeyCtrl)
+                        {
+                            localPt.x = std::round(localPt.x * 2.0f) * 0.5f;
+                            localPt.z = std::round(localPt.z * 2.0f) * 0.5f;
+                        }
+                        if (std::isfinite(localPt.x) && std::isfinite(localPt.y) && std::isfinite(localPt.z))
+                        {
+                            pt = localPt;
+                            moved = (pt.x != startSplinePointLocal.x || pt.y != startSplinePointLocal.y || pt.z != startSplinePointLocal.z);
+                        }
+                    }
+                }
+            }
+            else if (dragAxis >= 0 && dragAxis < 3)
+            {
+                const XMVECTOR axis = Axis(dragAxis);
+                float parameter = 0.0f;
+                if (AxisParameter(vp.MouseRay(io.MousePos), startWorldPt, axis, parameter))
+                {
+                    float delta = parameter - startParameter;
+                    if (io.KeyCtrl) delta = std::round(delta * 2.0f) * 0.5f;
+                    const XMVECTOR localDelta = XMVector3TransformNormal(XMVectorScale(axis, delta), spInv);
+                    XMFLOAT3 localPt{};
+                    XMStoreFloat3(&localPt, XMVectorAdd(XMLoadFloat3(&startSplinePointLocal), localDelta));
+                    if (std::isfinite(localPt.x) && std::isfinite(localPt.y) && std::isfinite(localPt.z))
+                    {
+                        pt = localPt;
+                        moved = (pt.x != startSplinePointLocal.x || pt.y != startSplinePointLocal.y || pt.z != startSplinePointLocal.z);
+                    }
+                }
+            }
+            if (moved)
+            {
+                splinePointChanged = true;
+            }
+        }
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        {
+            Finish(scene, document);
+        }
+    }
     if (dragEntity && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) Finish(scene,document);
 
     int hot=-1;
+    int hotSplinePoint=-1;
     ImVec2 origin{};
+    bool useSplineGizmo = activeSpline && selectedSplinePoint >= 0 &&
+        selectedSplinePoint < static_cast<int>(activeSpline->points.size()) && mode == Mode::Move;
+
+    if (activeSpline && hovered && !looking && !rightPending && !panning && !dragEntity && !draggingSplinePoint)
+    {
+        const auto spWorld = CrashOut::TransformSystem::GetWorldMatrix(registry, selectedSplineEntity);
+        float bestPtDist = 11.0f;
+        for (int i = 0; i < static_cast<int>(activeSpline->points.size()); ++i)
+        {
+            const auto& p = activeSpline->points[static_cast<size_t>(i)];
+            const XMVECTOR wp = XMVector3TransformCoord(XMLoadFloat3(&p), spWorld);
+            ImVec2 spScreen{};
+            if (vp.Project(wp, spScreen))
+            {
+                const float d = Distance(io.MousePos, spScreen);
+                if (d < bestPtDist)
+                {
+                    bestPtDist = d;
+                    hotSplinePoint = i;
+                }
+            }
+        }
+    }
+
     if (registry.HasComponent<TransformComponent>(selection))
     {
         auto center=CrashOut::TransformSystem::GetWorldMatrix(registry,selection).r[3];
+        if (useSplineGizmo)
+        {
+            const auto spWorld = CrashOut::TransformSystem::GetWorldMatrix(registry, selectedSplineEntity);
+            const auto& pt = activeSpline->points[static_cast<size_t>(selectedSplinePoint)];
+            center = XMVector3TransformCoord(XMLoadFloat3(&pt), spWorld);
+        }
         XMVECTOR axes[3];
-        for (int i=0;i<3;++i) axes[i]=GizmoAxis(scene,selection,i,mode!=Mode::Move,mode==Mode::Scale);
+        for (int i=0;i<3;++i) axes[i]=GizmoAxis(scene,selection,i,!useSplineGizmo && mode!=Mode::Move,!useSplineGizmo && mode==Mode::Scale);
         Handle handles[3]{};
         Ring rings[3]{};
         float units=0;
-        if (mode==Mode::Rotate) MakeRings(vp,center,axes,origin,rings);
+        if (!useSplineGizmo && mode==Mode::Rotate) MakeRings(vp,center,axes,origin,rings);
         else MakeHandles(vp,center,axes,origin,handles,units);
 
-        if (hovered && !looking && !rightPending && !panning && !dragEntity)
+        if (hovered && !looking && !rightPending && !panning && !dragEntity && !draggingSplinePoint)
         {
             float nearest=8.f;
             ImVec2 tangent{};
-            if (mode==Mode::Rotate)
+            if (!useSplineGizmo && mode==Mode::Rotate)
             {
                 for (int i=0;i<3;++i) for (int j=0;j<RingSegments;++j)
                     if (rings[i].visible[j] && rings[i].visible[j+1])
@@ -635,7 +871,7 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
             }
             else
             {
-                if (mode==Mode::Scale && units>0 && std::abs(io.MousePos.x-origin.x)<=8.f &&
+                if (!useSplineGizmo && mode==Mode::Scale && units>0 && std::abs(io.MousePos.x-origin.x)<=8.f &&
                     std::abs(io.MousePos.y-origin.y)<=8.f) hot=3;
                 if (hot!=3)
                     for (int i=0;i<3;++i) if (handles[i].visible)
@@ -645,40 +881,79 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
                         if (distance<nearest) {nearest=distance; hot=i;}
                     }
             }
-            if (hot>=0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            // Clicking directly on a spline control point selects & plane-drags it.
+            if (hotSplinePoint >= 0 && hot < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             {
-                bool valid=false;
-                if (mode==Mode::Rotate)
+                ImGui::SetWindowFocus();
+                selectedSplinePoint = hotSplinePoint;
+                draggingSplinePoint = true;
+                splinePointPlaneDrag = true;
+                splinePointChanged = false;
+                startSplinePointLocal = activeSpline->points[static_cast<size_t>(hotSplinePoint)];
+                const auto spWorld = CrashOut::TransformSystem::GetWorldMatrix(registry, selectedSplineEntity);
+                XMStoreFloat3(&startWorld, XMVector3TransformCoord(XMLoadFloat3(&startSplinePointLocal), spWorld));
+                lastSplineAutoUpdate = ImGui::GetTime();
+            }
+            else if (hot>=0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            {
+                if (useSplineGizmo)
                 {
-                    rotationPlaneValid=PlaneDirection(vp.MouseRay(io.MousePos),center,axes[hot],lastPlaneVector);
-                    rotationTangent=tangent;
-                    accumulatedAngle=0;
-                    valid=true;
+                    if (AxisParameter(vp.MouseRay(io.MousePos), center, Axis(hot), startParameter))
+                    {
+                        ImGui::SetWindowFocus();
+                        draggingSplinePoint = true;
+                        splinePointPlaneDrag = false;
+                        splinePointChanged = false;
+                        dragAxis = hot;
+                        startSplinePointLocal = activeSpline->points[static_cast<size_t>(selectedSplinePoint)];
+                        XMStoreFloat3(&startWorld, center);
+                        lastSplineAutoUpdate = ImGui::GetTime();
+                    }
                 }
-                else if (mode==Mode::Scale && hot==3) valid=true;
                 else
                 {
-                    XMMATRIX inverse;
-                    Entity parent=scene.GetParent(selection);
-                    valid=AxisParameter(vp.MouseRay(io.MousePos),center,axes[hot],startParameter) &&
-                        (mode==Mode::Scale || InverseWorld(parent?CrashOut::TransformSystem::GetWorldMatrix(registry,parent):XMMatrixIdentity(),inverse));
-                }
-                if (valid)
-                {
-                    ImGui::SetWindowFocus(); dragEntity=selection; dragAxis=hot;
-                    const auto* t=registry.GetComponent<TransformComponent>(selection);
-                    startLocal=t->position; startRotation=t->rotation; startScale=t->scale;
-                    XMStoreFloat3(&startWorld,center);
-                    XMStoreFloat3(&startWorldAxis,hot<3?axes[hot]:Axis(0));
-                    handleUnits=units>0?units:1.f; startMouse=io.MousePos; changed=false;
+                    bool valid=false;
+                    if (mode==Mode::Rotate)
+                    {
+                        rotationPlaneValid=PlaneDirection(vp.MouseRay(io.MousePos),center,axes[hot],lastPlaneVector);
+                        rotationTangent=tangent;
+                        accumulatedAngle=0;
+                        valid=true;
+                    }
+                    else if (mode==Mode::Scale && hot==3) valid=true;
+                    else
+                    {
+                        XMMATRIX inverse;
+                        Entity parent=scene.GetParent(selection);
+                        valid=AxisParameter(vp.MouseRay(io.MousePos),center,axes[hot],startParameter) &&
+                            (mode==Mode::Scale || InverseWorld(parent?CrashOut::TransformSystem::GetWorldMatrix(registry,parent):XMMatrixIdentity(),inverse));
+                    }
+                    if (valid)
+                    {
+                        ImGui::SetWindowFocus(); dragEntity=selection; dragAxis=hot;
+                        const auto* t=registry.GetComponent<TransformComponent>(selection);
+                        startLocal=t->position; startRotation=t->rotation; startScale=t->scale;
+                        XMStoreFloat3(&startWorld,center);
+                        XMStoreFloat3(&startWorldAxis,hot<3?axes[hot]:Axis(0));
+                        handleUnits=units>0?units:1.f; startMouse=io.MousePos; changed=false;
+                    }
                 }
             }
         }
     }
-    if (hovered && !looking && !rightPending && !panning && !dragEntity && hot<0 &&
+    if (hovered && !looking && !rightPending && !panning && !dragEntity && !draggingSplinePoint && hot<0 && hotSplinePoint<0 &&
         ImGui::IsMouseClicked(ImGuiMouseButton_Left))
     {
-        ImGui::SetWindowFocus(); selection=Pick(scene,vp,io.MousePos);
+        ImGui::SetWindowFocus();
+        const Entity picked = Pick(scene,vp,io.MousePos);
+        if (picked != selection)
+        {
+            selectedSplinePoint = -1;
+            selectedSplineEntity = 0;
+            activeSpline = nullptr;
+            useSplineGizmo = false;
+        }
+        selection = picked;
     }
     auto* draw=ImGui::GetWindowDrawList();
     draw->PushClipRect(min,max,true);
@@ -694,15 +969,88 @@ void SceneViewControls::Update(CrashOut::Scene& scene, Camera& camera, EditorDoc
             draw->AddCircle(p,5.f,id==selection?IM_COL32(255,215,75,255):IM_COL32(210,210,220,220),12,2.f);
         }
     }
+    if (activeSpline && activeSpline->points.size() >= 2)
+    {
+        const bool isClosed = (activeSpline->mode == TerrainSplineMode::LakeCircle);
+        const size_t n = activeSpline->points.size();
+        const auto spWorld = CrashOut::TransformSystem::GetWorldMatrix(registry, selectedSplineEntity);
+        const ImU32 curveCol = (activeSpline->mode == TerrainSplineMode::River)
+            ? IM_COL32(60, 200, 250, 230)
+            : ((activeSpline->mode == TerrainSplineMode::Road)
+                ? IM_COL32(245, 190, 62, 230)
+                : ((activeSpline->mode == TerrainSplineMode::LakeCircle)
+                    ? IM_COL32(38, 178, 224, 235)
+                    : IM_COL32(235, 118, 92, 230)));
+        auto evalCurve = [&](size_t seg, float u)->XMVECTOR
+        {
+            const auto& p0 = isClosed ? activeSpline->points[(seg + n - 1) % n] : activeSpline->points[seg == 0 ? 0 : seg - 1];
+            const auto& p1 = activeSpline->points[seg % n];
+            const auto& p2 = isClosed ? activeSpline->points[(seg + 1) % n] : activeSpline->points[seg + 1];
+            const auto& p3 = isClosed ? activeSpline->points[(seg + 2) % n] : activeSpline->points[(seg + 2 < n) ? seg + 2 : n - 1];
+            const float u2 = u * u, u3 = u2 * u;
+            auto f = [&](float a, float b, float c, float d)
+            {
+                return 0.5f * ((2.0f * b) + (-a + c) * u + (2.0f * a - 5.0f * b + 4.0f * c - d) * u2 + (-a + 3.0f * b - 3.0f * c + d) * u3);
+            };
+            return XMVector3TransformCoord(XMVectorSet(f(p0.x, p1.x, p2.x, p3.x), f(p0.y, p1.y, p2.y, p3.y), f(p0.z, p1.z, p2.z, p3.z), 1.0f), spWorld);
+        };
+        const size_t segCount = (isClosed && n >= 3) ? n : (n - 1);
+        ImVec2 prevScreen{};
+        bool prevVis = vp.Project(evalCurve(0, 0.0f), prevScreen);
+        for (size_t seg = 0; seg < segCount; ++seg)
+        {
+            for (int s = 1; s <= 12; ++s)
+            {
+                ImVec2 curScreen{};
+                const bool curVis = vp.Project(evalCurve(seg, static_cast<float>(s) / 12.0f), curScreen);
+                if (prevVis && curVis)
+                {
+                    draw->AddLine(prevScreen, curScreen, curveCol, 2.2f);
+                }
+                prevScreen = curScreen;
+                prevVis = curVis;
+            }
+        }
+        // Interactive control-point handles with index labels.
+        for (int i = 0; i < static_cast<int>(activeSpline->points.size()); ++i)
+        {
+            const auto& pt = activeSpline->points[static_cast<size_t>(i)];
+            ImVec2 spScreen{};
+            if (!vp.Project(XMVector3TransformCoord(XMLoadFloat3(&pt), spWorld), spScreen))
+            {
+                continue;
+            }
+            const bool isSel = (i == selectedSplinePoint);
+            const bool isHot = (i == hotSplinePoint);
+            const float radius = (isSel || isHot) ? 8.0f : 6.0f;
+            const ImU32 fill = isSel ? IM_COL32(255, 220, 80, 255) : (isHot ? IM_COL32(240, 240, 240, 255) : curveCol);
+            draw->AddCircleFilled(spScreen, radius, fill, 16);
+            draw->AddCircle(spScreen, radius, IM_COL32(20, 20, 20, 240), 16, 1.8f);
+            char num[16] = {};
+            std::snprintf(num, sizeof(num), "%d", i);
+            draw->AddText(ImVec2(spScreen.x + radius + 3.0f, spScreen.y - 7.0f), IM_COL32(245, 245, 245, 235), num);
+        }
+    }
     if (registry.HasComponent<TransformComponent>(selection))
     {
-        const auto center=CrashOut::TransformSystem::GetWorldMatrix(registry,selection).r[3];
+        const bool drawSplineGizmo = useSplineGizmo &&
+            activeSpline &&
+            selectedSplineEntity == selection &&
+            selectedSplinePoint >= 0 &&
+            selectedSplinePoint < static_cast<int>(activeSpline->points.size());
+        auto center=CrashOut::TransformSystem::GetWorldMatrix(registry,selection).r[3];
+        if (drawSplineGizmo)
+        {
+            const auto spWorld = CrashOut::TransformSystem::GetWorldMatrix(registry, selectedSplineEntity);
+            const auto& pt = activeSpline->points[static_cast<size_t>(selectedSplinePoint)];
+            center = XMVector3TransformCoord(XMLoadFloat3(&pt), spWorld);
+        }
         XMVECTOR axes[3];
-        for (int i=0;i<3;++i) axes[i]=GizmoAxis(scene,selection,i,mode!=Mode::Move,mode==Mode::Scale);
+        for (int i=0;i<3;++i) axes[i]=GizmoAxis(scene,selection,i,!drawSplineGizmo && mode!=Mode::Move,!drawSplineGizmo && mode==Mode::Scale);
 
         const ImU32 colors[]={IM_COL32(239,75,75,255),IM_COL32(75,220,110,255),IM_COL32(75,145,255,255)};
         const char* labels[]={"X","Y","Z"};
-        if (mode==Mode::Rotate)
+        if (!drawSplineGizmo && mode==Mode::Rotate)
         {
             Ring rings[3]{};
             MakeRings(vp,center,axes,origin,rings);

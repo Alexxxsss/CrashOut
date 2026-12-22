@@ -1,6 +1,6 @@
 #pragma once
-#include <CrashOut/Scene/Scene.h>
-#include <CrashOut/Scripting/ScriptComponent.h>
+#include "CrashOut/Scene/Scene.h"
+#include "CrashOut/Scripting/ScriptComponent.h"
 #include <memory>
 #include <optional>
 #include <tuple>

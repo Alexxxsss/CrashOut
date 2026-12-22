@@ -1,6 +1,7 @@
 #include "RuntimeUI.h"
 #include "Core/EngineEntry.h"
 #include "Core/AssetPath.h"
+#include "Core/AssetPack.h"
 #include <array>
 #include <fstream>
 #include <stdexcept>
@@ -8,6 +9,8 @@
 class GameRuntimeApp : public CrashOut::Application
 {
     RuntimeUI myUI;
+    CrashOut::SplashPlayer mySplash;
+    bool myGameStarted = false;
     Camera myFallbackCamera;
     Camera myGameCamera;
     std::shared_ptr<Material> myDefaultMaterial;
@@ -46,7 +49,14 @@ public:
     void OnStart() override
     {
         ApplyGameIdentity();
-        ApplyProjectSettings(CrashOut::ProjectSettings::Load(CrashOut::AssetPath(L"ProjectSettings.json")));
+        const auto packPath = CrashOut::AssetPath(L"game.pak");
+        if (!CrashOut::AssetPack::IsMounted() && std::filesystem::is_regular_file(packPath))
+        {
+            if (!CrashOut::AssetPack::Mount(packPath))
+                throw std::runtime_error("Failed to mount game.pak.");
+        }
+        const auto settings = CrashOut::ProjectSettings::Load(CrashOut::AssetPath(L"ProjectSettings.json"));
+        ApplyProjectSettings(settings);
         auto& resources = GetResourceManager();
         myFallbackCamera.Init(GetWindowWidth(), GetWindowHeight());
         myGameCamera.Init(GetWindowWidth(), GetWindowHeight());
@@ -54,11 +64,29 @@ public:
             L"Assets/Textures/PrototypeTexture.png").wstring());
         myDefaultMaterial = resources.CreateMaterial("DefaultMaterial", texture);
 
-        LoadGameScripts(CrashOut::AssetPath(L"GameScripts.dll"));
+        auto scriptDll = CrashOut::AssetPath(L"GameScripts.dll");
+        if (!std::filesystem::is_regular_file(scriptDll))
+        {
+            const auto debugDll = CrashOut::AssetPath(L"GameScriptsd.dll");
+            if (std::filesystem::is_regular_file(debugDll))
+            {
+                scriptDll = debugDll;
+            }
+        }
+        LoadGameScripts(scriptDll);
 
-        std::ifstream config(CrashOut::AssetPath(L"StartScene.txt"));
         std::string name;
-        if (!std::getline(config, name) || name.empty())
+        if (auto startText = CrashOut::AssetPack::ReadText(CrashOut::AssetPath(L"StartScene.txt")))
+        {
+            const auto nl = startText->find_first_of("\r\n");
+            name = nl == std::string::npos ? *startText : startText->substr(0, nl);
+        }
+        else
+        {
+            std::ifstream config(CrashOut::AssetPath(L"StartScene.txt"));
+            std::getline(config, name);
+        }
+        if (name.empty())
             throw std::runtime_error("Missing start scene in StartScene.txt.");
         auto filename = std::filesystem::u8path(name);
         if (filename.has_root_path() || filename.has_parent_path() || filename.extension() != ".json")
@@ -66,14 +94,48 @@ public:
 
         SetScene(CrashOut::SceneSerializer::Load(
             CrashOut::AssetPath(std::filesystem::path(L"Scenes") / filename), resources));
-        StartPlay();
         myUI.Init(*this);
+        if (!settings.splashScreens.empty())
+        {
+            mySplash.Start(settings, resources);
+            myGameStarted = !mySplash.IsActive();
+            if (myGameStarted)
+            {
+                StartPlay();
+            }
+        }
+        else
+        {
+            myGameStarted = true;
+            StartPlay();
+        }
     }
 
-    void OnUpdate(float) override {}
+    void OnUpdate(float dt) override
+    {
+        if (mySplash.IsActive())
+        {
+            mySplash.Update(dt, GetResourceManager());
+            if (!mySplash.IsActive() && !myGameStarted)
+            {
+                myGameStarted = true;
+                StartPlay();
+            }
+        }
+        else if (!myGameStarted)
+        {
+            myGameStarted = true;
+            StartPlay();
+        }
+    }
 
     void OnRender() override
     {
+        if (mySplash.IsActive())
+        {
+            myUI.Draw(*this, &mySplash);
+            return;
+        }
         Camera* view = &myFallbackCamera;
         if (GetScene().BuildPrimaryCamera(myGameCamera, GetWindowWidth(), GetWindowHeight()))
             view = &myGameCamera;
@@ -88,8 +150,12 @@ public:
 
     void OnShutdown() override
     {
+        mySplash.Stop();
         myUI.Shutdown();
-        StopPlay();
+        if (myGameStarted)
+        {
+            StopPlay();
+        }
         myDefaultMaterial.reset();
     }
 };

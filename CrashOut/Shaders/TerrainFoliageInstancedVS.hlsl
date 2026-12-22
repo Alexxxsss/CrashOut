@@ -24,17 +24,21 @@ cbuffer FoliageFrameBuffer : register(b5)
 
 float2 FoliageWind(float2 root, float influence)
 {
-    if (cFoliageWind.z <= 0 || influence <= 0) return float2(0,0);
-    float2 dir = cFoliageWind.xy;
-    float along = dot(root, dir);
-    float across = dot(root, float2(-dir.y,dir.x));
-    float t = cFoliageEyeTime.w;
-    float wave = sin(t*2.1-along*.23+across*.065);
-    float pulse = .5+.5*sin(t*.72-along*.075);
-    float amount = cFoliageWind.z*influence;
-    float bend = amount*(.40+.35*wave+cFoliageWind.w*.45*pulse);
-    float side = amount*.14*sin(t*1.5-along*.13-across*.19);
-    return dir*bend + float2(-dir.y,dir.x)*side;
+    float2 result = float2(0, 0);
+    if (cFoliageWind.z > 0 && influence > 0)
+    {
+        float2 dir = cFoliageWind.xy;
+        float along = dot(root, dir);
+        float across = dot(root, float2(-dir.y, dir.x));
+        float t = cFoliageEyeTime.w;
+        float wave = sin(t * 2.1 - along * .23 + across * .065);
+        float pulse = .5 + .5 * sin(t * .72 - along * .075);
+        float amount = cFoliageWind.z * influence;
+        float bend = amount * (.40 + .35 * wave + cFoliageWind.w * .45 * pulse);
+        float side = amount * .14 * sin(t * 1.5 - along * .13 - across * .19);
+        result = dir * bend + float2(-dir.y, dir.x) * side;
+    }
+    return result;
 }
 
 // Same row-vector convention as XMMatrixRotationY.

@@ -159,28 +159,52 @@ void UIEditorPanel::ApplyObjectAction(uint32_t id,ObjectAction action)
     switch(action)
     {
     case ObjectAction::MoveUp:
-        if(i+1<asset.elements.size())std::swap(asset.elements[i],asset.elements[i+1]);
+    {
+        if(i+1<asset.elements.size())
+        {
+            std::swap(asset.elements[i],asset.elements[i+1]);
+        }
         break;
+    }
     case ObjectAction::MoveDown:
-        if(i>0)std::swap(asset.elements[i],asset.elements[i-1]);
+    {
+        if(i>0)
+        {
+            std::swap(asset.elements[i],asset.elements[i-1]);
+        }
         break;
+    }
     case ObjectAction::Duplicate:
+    {
         try
         {
             auto copy=asset.elements[i];
             auto& e=asset.Add(copy.type);
             const auto nextId=e.id;
-            e=std::move(copy);e.id=nextId;
+            e=std::move(copy);
+            e.id=nextId;
             e.name=e.name.substr(0,250)+" Copy";
-            e.x+=16;e.y+=16;selection=nextId;
+            e.x+=16;
+            e.y+=16;
+            selection=nextId;
         }
-        catch(const std::exception& e){status=e.what();return;}
+        catch(const std::exception& e)
+        {
+            status=e.what();
+            return;
+        }
         break;
+    }
     case ObjectAction::Delete:
+    {
         asset.elements.erase(asset.elements.begin()+i);
         selection=contextObject=0;
         break;
-    default:return;
+    }
+    default:
+    {
+        return;
+    }
     }
     dirty=true;previewId=0;previewState=UIButtonState::Normal;
 }

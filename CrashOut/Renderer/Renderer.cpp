@@ -3,7 +3,7 @@
 
 Renderer::~Renderer()
 {
-    if (m_swapChain) m_swapChain->SetFullscreenState(FALSE, nullptr);
+    if (mySwapChain) mySwapChain->SetFullscreenState(FALSE, nullptr);
 }
 
 bool Renderer::Initialize(HWND hwnd, UINT width, UINT height)
@@ -44,10 +44,10 @@ bool Renderer::Initialize(HWND hwnd, UINT width, UINT height)
         ARRAYSIZE(featureLevels),
         D3D11_SDK_VERSION,
         &scd,
-        m_swapChain.GetAddressOf(),
-        m_device.GetAddressOf(),
+        mySwapChain.GetAddressOf(),
+        myDevice.GetAddressOf(),
         &featureLevel,
-        m_deviceContext.GetAddressOf()
+        myDeviceContext.GetAddressOf()
     );
 
     if (FAILED(hr))
@@ -56,36 +56,19 @@ bool Renderer::Initialize(HWND hwnd, UINT width, UINT height)
         return false;
     }
 
-    // 3. Get the back buffer and create the Render Target View (RTV)
-    /*ComPtr<ID3D11Texture2D> backBuffer;
-    hr = m_swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(backBuffer.GetAddressOf()));
-    if (FAILED(hr))
-    {
-        std::cerr << "Failed to get back buffer! HR: " << std::hex << hr << std::endl;
-        return false;
-    }
-
-    hr = m_device->CreateRenderTargetView(backBuffer.Get(), nullptr, m_renderTargetView.GetAddressOf());
-    if (FAILED(hr))
-    {
-        std::cerr << "Failed to create Render Target View! HR: " << std::hex << hr << std::endl;
-        return false;
-    }
-    */
-
     CreateRenderTarget();
     CreateDepthBuffer(width, height);
     CreateDepthStencilState();
     CreateViewport(width, height);
 
-    m_deviceContext->OMSetRenderTargets(
+    myDeviceContext->OMSetRenderTargets(
         1,
-        m_renderTargetView.GetAddressOf(),
-        m_depthStencilView.Get()
+        myRenderTargetView.GetAddressOf(),
+        myDepthStencilView.Get()
     );
 
-    m_deviceContext->OMSetDepthStencilState(
-        m_depthStencilState.Get(),
+    myDeviceContext->OMSetDepthStencilState(
+        myDepthStencilState.Get(),
         0
     );
 
@@ -99,12 +82,12 @@ bool Renderer::Initialize(HWND hwnd, UINT width, UINT height)
 void Renderer::BeginFrame(float r, float g, float b, float a)
 {
     const float clearColor[4] = { r, g, b, a };
-    m_deviceContext->ClearRenderTargetView(m_renderTargetView.Get(), clearColor);
+    myDeviceContext->ClearRenderTargetView(myRenderTargetView.Get(), clearColor);
 
-    if (m_depthStencilView)
+    if (myDepthStencilView)
     {
-        m_deviceContext->ClearDepthStencilView(
-            m_depthStencilView.Get(),
+        myDeviceContext->ClearDepthStencilView(
+            myDepthStencilView.Get(),
             D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL,
             1.0f, // Clear depth to 1.0 (furthest away)
             0     // Stencil clear value
@@ -112,22 +95,22 @@ void Renderer::BeginFrame(float r, float g, float b, float a)
     }
 
     // Re-bind both views
-    m_deviceContext->OMSetRenderTargets(1, m_renderTargetView.GetAddressOf(), m_depthStencilView.Get());
+    myDeviceContext->OMSetRenderTargets(1, myRenderTargetView.GetAddressOf(), myDepthStencilView.Get());
 }
 
 void Renderer::EndFrame()
 {
     // Respect the standalone project setting (editor defaults to VSync on).
-    m_swapChain->Present(myVSync ? 1 : 0, 0);
+    mySwapChain->Present(myVSync ? 1 : 0, 0);
 }
 
 void Renderer::CleanUp()
 {
-    if (m_swapChain) m_swapChain->SetFullscreenState(FALSE, nullptr);
+    if (mySwapChain) mySwapChain->SetFullscreenState(FALSE, nullptr);
     // ComPtr cleans up automatically, but you can explicitly reset or release state if needed
-    if (m_deviceContext)
+    if (myDeviceContext)
     {
-        m_deviceContext->ClearState();
+        myDeviceContext->ClearState();
     }
 }
 
@@ -151,19 +134,19 @@ void Renderer::CreateDepthBuffer(UINT width, UINT height)
     depthDesc.BindFlags =
         D3D11_BIND_DEPTH_STENCIL;
 
-    HRESULT hr = m_device->CreateTexture2D(
+    HRESULT hr = myDevice->CreateTexture2D(
         &depthDesc,
         nullptr,
-        &m_depthBuffer
+        &myDepthBuffer
     );
 
     if (FAILED(hr))
         throw std::runtime_error("Failed to create depth buffer");
 
-    hr = m_device->CreateDepthStencilView(
-        m_depthBuffer.Get(),
+    hr = myDevice->CreateDepthStencilView(
+        myDepthBuffer.Get(),
         nullptr,
-        &m_depthStencilView
+        &myDepthStencilView
     );
 
     if (FAILED(hr))
@@ -185,9 +168,9 @@ void Renderer::CreateDepthStencilState()
 
     desc.StencilEnable = FALSE;
 
-    HRESULT hr = m_device->CreateDepthStencilState(
+    HRESULT hr = myDevice->CreateDepthStencilState(
         &desc,
-        &m_depthStencilState
+        &myDepthStencilState
     );
 
     if (FAILED(hr))
@@ -199,57 +182,57 @@ void Renderer::CreateRenderTarget()
 {
     ComPtr<ID3D11Texture2D> backBuffer;
 
-    DX::Check(m_swapChain->GetBuffer(
+    DX::Check(mySwapChain->GetBuffer(
         0,
         IID_PPV_ARGS(backBuffer.GetAddressOf())
     ));
 
-    DX::Check(m_device->CreateRenderTargetView(
+    DX::Check(myDevice->CreateRenderTargetView(
         backBuffer.Get(),
         nullptr,
-        m_renderTargetView.ReleaseAndGetAddressOf()
+        myRenderTargetView.ReleaseAndGetAddressOf()
     ));
 }
 
 
 void Renderer::CreateViewport(UINT width, UINT height)
 {
-    m_viewport.TopLeftX = 0.0f;
-    m_viewport.TopLeftY = 0.0f;
+    myViewport.TopLeftX = 0.0f;
+    myViewport.TopLeftY = 0.0f;
 
-    m_viewport.Width = static_cast<float>(width);
-    m_viewport.Height = static_cast<float>(height);
+    myViewport.Width = static_cast<float>(width);
+    myViewport.Height = static_cast<float>(height);
 
-    m_viewport.MinDepth = 0.0f;
-    m_viewport.MaxDepth = 1.0f;
+    myViewport.MinDepth = 0.0f;
+    myViewport.MaxDepth = 1.0f;
 
-    m_deviceContext->RSSetViewports(
-        1, &m_viewport
+    myDeviceContext->RSSetViewports(
+        1, &myViewport
     );
 }
 
 
 void Renderer::Resize(UINT width, UINT height)
 {
-    if (!m_swapChain || width == 0 || height == 0)
+    if (!mySwapChain || width == 0 || height == 0)
         return;
 
     // 1. Unbind the current render targets.
-    m_deviceContext->OMSetRenderTargets(
+    myDeviceContext->OMSetRenderTargets(
         0, nullptr, nullptr
     );
 
     // 2. Release old size-dependent resources.
-    m_renderTargetView.Reset();
-    m_depthStencilView.Reset();
-    m_depthBuffer.Reset();
+    myRenderTargetView.Reset();
+    myDepthStencilView.Reset();
+    myDepthBuffer.Reset();
 
     // 3. Resize the swap chain.
     DXGI_SWAP_CHAIN_DESC desc = {};
 
-    DX::Check(m_swapChain->GetDesc(&desc));
+    DX::Check(mySwapChain->GetDesc(&desc));
 
-    DX::Check(m_swapChain->ResizeBuffers(
+    DX::Check(mySwapChain->ResizeBuffers(
         0,
         width,
         height,
@@ -263,10 +246,10 @@ void Renderer::Resize(UINT width, UINT height)
     CreateViewport(width, height);
 
     // 5. Bind the new render targets.
-    m_deviceContext->OMSetRenderTargets(
+    myDeviceContext->OMSetRenderTargets(
         1,
-        m_renderTargetView.GetAddressOf(),
-        m_depthStencilView.Get()
+        myRenderTargetView.GetAddressOf(),
+        myDepthStencilView.Get()
     );
 
     std::cout << "Renderer resized: "

@@ -32,5 +32,12 @@ float4 PSPanorama(SkyVertex input) : SV_Target
     float3 direction = normalize(input.direction);
     float2 uv = float2(0.5 + atan2(direction.x, direction.z) / 6.28318530718,
         acos(clamp(direction.y, -1.0, 1.0)) / 3.14159265359);
-    return float4(panorama.Sample(skySampler, uv).rgb, 1.0);
+
+    // Avoid a 2x2-quad mipmap seam where atan2 wraps from 1.0 back to 0.0.
+    float2 dx = ddx(uv);
+    float2 dy = ddy(uv);
+    dx.x = frac(dx.x + 0.5) - 0.5;
+    dy.x = frac(dy.x + 0.5) - 0.5;
+
+    return float4(panorama.SampleGrad(skySampler, uv, dx, dy).rgb, 1.0);
 }

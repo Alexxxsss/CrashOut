@@ -119,7 +119,6 @@ add_dependencies(Editor GameScripts)
 
 target_include_directories(Editor PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Core
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../CrashOut
     ${PROJECT_SOURCE_DIR}
 )
 

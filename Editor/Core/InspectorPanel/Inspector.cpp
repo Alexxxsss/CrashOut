@@ -7,13 +7,14 @@
 #include <algorithm>
 #include <cfloat>
 #include "Inspector.h"
-#include "imgui.h"
+#include "EditorTheme.h"
+#include "AssetThumbnails.h"
+#include <imgui.h>
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
-#include <EditorVector.h>
 #include "Component.h"
 #include "../HierarchyPanel/Hierarchy.h"
-#include <CrashOut/Core/AssetPath.h>
+#include "CrashOut/Core/AssetPath.h"
 #include "Scripting/ScriptComponent.h"
 #include "PropertyDrawer.h"
 #include "EditorDocument.h"
@@ -89,13 +90,30 @@ SavePrefabDialog()
 template<typename T>
 bool DrawAddComponentItem(const char* name, Registry& registry, Entity entity)
 {
-	bool exists = registry.HasComponent<T>(entity);
+    const bool exists = registry.HasComponent<T>(entity);
+    const ImVec2 startPos = ImGui::GetCursorScreenPos();
+    const float rowHeight = ImGui::GetFrameHeight();
+    EditorTheme::IconKind iconKind = EditorTheme::IconKind::Cube;
+    ImU32 iconColor = EditorTheme::Colors::ICON;
+    EditorTheme::GetComponentIconInfo(typeid(T), iconKind, iconColor);
+    if (exists)
+    {
+        iconColor = EditorTheme::Colors::ICON_DISABLED;
+    }
 
-	if (ImGui::MenuItem(name, nullptr, false, !exists))
-	{
-		registry.AddComponent<T>(entity);
+    ImGui::Dummy(ImVec2(18.0f, rowHeight));
+    EditorTheme::DrawIcon(
+        ImGui::GetWindowDrawList(),
+        ImVec2(startPos.x + 1.0f, startPos.y + (rowHeight - 14.0f) * 0.5f),
+        ImVec2(startPos.x + 15.0f, startPos.y + (rowHeight + 14.0f) * 0.5f),
+        iconKind,
+        iconColor);
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ImGui::MenuItem(name, nullptr, false, !exists))
+    {
+        registry.AddComponent<T>(entity);
         return true;
-	}
+    }
     return false;
 }
 
@@ -170,6 +188,95 @@ void Inspector::Update(CrashOut::Scene& scene, Entity& selectedEntity, const Cra
 
     if (registry.HasEntity(selectedEntity))
     {
+        // Unity-style Entity Header Bar (cube/prefab icon + inline editable name + entity ID badge).
+        {
+            const float headerWidth = ImGui::GetContentRegionAvail().x;
+            const float headerHeight = 42.0f;
+            const ImVec2 hPos = ImGui::GetCursorScreenPos();
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(hPos, ImVec2(hPos.x + headerWidth, hPos.y + headerHeight),
+                ImGui::GetColorU32(EditorTheme::Colors::PANEL_ELEVATED), 3.0f);
+            draw->AddRect(hPos, ImVec2(hPos.x + headerWidth, hPos.y + headerHeight),
+                ImGui::GetColorU32(EditorTheme::Colors::BORDER), 3.0f);
+
+            auto* nameComp = registry.GetComponent<NameComponent>(selectedEntity);
+            const bool isActive = nameComp ? nameComp->active : true;
+            const bool isPrefab = myDocument.IsPrefab();
+            ImU32 cubeColor = isActive
+                ? EditorTheme::Colors::ICON
+                : EditorTheme::Colors::ICON_DISABLED;
+            EditorTheme::DrawIcon(
+                draw,
+                ImVec2(hPos.x + 10.0f, hPos.y + (headerHeight - 22.0f) * 0.5f),
+                ImVec2(hPos.x + 32.0f, hPos.y + (headerHeight + 22.0f) * 0.5f),
+                isPrefab ? EditorTheme::IconKind::Prefab : EditorTheme::IconKind::Cube,
+                cubeColor);
+
+            const std::string idBadge = "#" + std::to_string(static_cast<unsigned>(selectedEntity));
+            const float badgeWidth = ImGui::CalcTextSize(idBadge.c_str()).x + 12.0f;
+            const float frameHeight = ImGui::GetFrameHeight();
+            const float rowY = hPos.y + (headerHeight - frameHeight) * 0.5f;
+
+            if (nameComp)
+            {
+                ImGui::SetCursorScreenPos(ImVec2(hPos.x + 38.0f, rowY));
+                if (ImGui::Checkbox("##EntityActive", &nameComp->active))
+                {
+                    SaveInspector(scene, selectedEntity);
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                {
+                    ImGui::SetTooltip("%s", nameComp->active ? "Deactivate GameObject" : "Activate GameObject");
+                }
+
+                const float nameX = hPos.x + 38.0f + frameHeight + 6.0f;
+                ImGui::SetCursorScreenPos(ImVec2(nameX, rowY));
+                ImGui::SetNextItemWidth((std::max)(60.0f, headerWidth - (nameX - hPos.x) - badgeWidth - 12.0f));
+
+                char nameBuf[256] = {};
+                nameComp->name.copy(nameBuf, sizeof(nameBuf) - 1);
+                ImGui::PushFont(EditorTheme::GetBoldFont());
+                if (!nameComp->active)
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::Colors::TEXT_MUTED);
+                }
+                const bool nameChanged = ImGui::InputText("##EntityHeaderName", nameBuf, sizeof(nameBuf));
+                const bool nameFinished = ImGui::IsItemDeactivatedAfterEdit();
+                if (!nameComp->active)
+                {
+                    ImGui::PopStyleColor();
+                }
+                ImGui::PopFont();
+                if (nameChanged)
+                {
+                    nameComp->name = nameBuf;
+                }
+                if (nameFinished)
+                {
+                    SaveInspector(scene, selectedEntity);
+                }
+            }
+            else
+            {
+                ImGui::SetCursorScreenPos(ImVec2(hPos.x + 40.0f, rowY));
+                ImGui::SetNextItemWidth((std::max)(60.0f, headerWidth - 40.0f - badgeWidth - 12.0f));
+                ImGui::PushFont(EditorTheme::GetBoldFont());
+                ImGui::AlignTextToFramePadding();
+                ImGui::Text("Entity %s", idBadge.c_str());
+                ImGui::PopFont();
+            }
+
+            const ImVec2 badgeMin(hPos.x + headerWidth - badgeWidth - 6.0f, hPos.y + (headerHeight - 20.0f) * 0.5f);
+            draw->AddRectFilled(badgeMin, ImVec2(badgeMin.x + badgeWidth, badgeMin.y + 20.0f),
+                IM_COL32(28, 28, 28, 220), 3.0f);
+            const ImVec2 ts = ImGui::CalcTextSize(idBadge.c_str());
+            draw->AddText(ImVec2(badgeMin.x + (badgeWidth - ts.x) * 0.5f, badgeMin.y + (20.0f - ts.y) * 0.5f),
+                ImGui::GetColorU32(EditorTheme::Colors::TEXT_MUTED), idBadge.c_str());
+
+            ImGui::SetCursorScreenPos(ImVec2(hPos.x, hPos.y + headerHeight + 6.0f));
+            ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        }
+
         LoadInspectorComponents(
             scene,
             selectedEntity
@@ -196,7 +303,14 @@ void Inspector::Update(CrashOut::Scene& scene, Entity& selectedEntity, const Cra
             scriptRegistry
         );
         if (!myDocument.IsPrefab())
+        {
             DrawPrefab(scene, selectedEntity);
+        }
+    }
+    else
+    {
+        ImGui::Dummy(ImVec2(0.0f, 16.0f));
+        ImGui::TextDisabled("Select an entity or asset to inspect its properties.");
     }
 
     ImGui::End();
@@ -211,12 +325,21 @@ void Inspector::LoadInspectorComponents(CrashOut::Scene& scene, Entity& selected
     for (const auto& type :
         registry.GetComponentTypes(selectedEntity))
     {
-        if (type == typeid(CrashOut::ScriptComponent) || type == typeid(RelationshipComponent))
+        if (type == typeid(CrashOut::ScriptComponent) ||
+            type == typeid(RelationshipComponent) ||
+            type == typeid(NameComponent))
         {
             continue;
         }
 
-        allComponents.emplace_back(type);
+        if (type == typeid(TransformComponent))
+        {
+            allComponents.emplace(allComponents.begin(), type);
+        }
+        else
+        {
+            allComponents.emplace_back(type);
+        }
     }
 }
 
@@ -238,7 +361,22 @@ void Inspector::DrawAddComponent(
     const bool requested = myAddComponentEntity == entity;
     myAddComponentEntity = 0;
     static ImGuiTextFilter search;
-    if (ImGui::Button("Add Component", ImVec2(-1, 0)) || requested)
+    ImGui::Spacing();
+    const float availWidth = ImGui::GetContentRegionAvail().x;
+    const float buttonWidth = 18.0f + 14.0f + 6.0f + ImGui::CalcTextSize("Add Component").x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (std::max)(0.0f, (availWidth - buttonWidth) * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    const bool openPopup = EditorTheme::IconButton(
+        "##AddComponentBtn",
+        EditorTheme::IconKind::Plus,
+        "Add Component",
+        false,
+        EditorTheme::Colors::ACCENT,
+        0,
+        28.0f,
+        "Add a built-in component or C++ script to this entity.");
+    ImGui::PopStyleVar();
+    if (openPopup || requested)
     {
         search.Clear();
         ImGui::OpenPopup("AddComponentPopup");
@@ -272,6 +410,9 @@ void Inspector::DrawAddComponent(
 
         ImGui::SeparatorText("Built-in Components");
         add.operator()<TerrainComponent>("Terrain");
+        add.operator()<TerrainObjectComponent>("Terrain Object");
+        add.operator()<TerrainSplineComponent>("Terrain Spline");
+        add.operator()<InGameStatsComponent>("In Game Stats");
         add.operator()<MeshComponent>("Mesh");
         add.operator()<AnimatorComponent>("Animator");
         add.operator()<UICanvasComponent>("UI Canvas");
@@ -442,19 +583,26 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
 
         ImGui::PushID(static_cast<int>(i));
 
-        ImGui::Separator();
-
-        const float available = ImGui::GetContentRegionAvail().x;
-        const float rightEdge = ImGui::GetCursorPosX() + available;
-        const float buttonWidth = ImGui::CalcTextSize("...").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-        const bool expanded = ImGui::CollapsingHeader(entry.type.c_str(),
-            ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
-        ImGui::OpenPopupOnItemClick("ScriptSettings", ImGuiPopupFlags_MouseButtonRight);
-        if (available > buttonWidth * 2.0f)
+        bool settingsClicked = false;
+        bool rightClicked = false;
+        bool enabledChanged = false;
+        const bool expanded = EditorTheme::BeginComponentCard(
+            entry.type.c_str(),
+            typeid(CrashOut::ScriptComponent),
+            true,
+            settingsClicked,
+            rightClicked,
+            0,
+            EditorTheme::IconKind::Count,
+            &entry.enabled,
+            &enabledChanged);
+        if (enabledChanged)
         {
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(rightEdge - buttonWidth);
-            if (ImGui::SmallButton("...")) ImGui::OpenPopup("ScriptSettings");
+            SaveInspector(scene, entity);
+        }
+        if (settingsClicked || rightClicked)
+        {
+            ImGui::OpenPopup("ScriptSettings");
         }
 
         bool remove = false;
@@ -484,10 +632,7 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
 
         if (expanded)
         {
-            bool finished = ImGui::Checkbox(
-                "Enabled",
-                &entry.enabled
-            );
+            bool finished = false;
 
             auto* type =
                 scriptRegistry.Find(entry.type);
@@ -551,17 +696,10 @@ void Inspector::DrawScripts(CrashOut::Scene& scene, Entity entity, const CrashOu
             }
 
             if (finished) SaveInspector(scene,entity);
-            if (ImGui::Button("Remove Script"))
-            {
-                component->scripts.erase(
-                    component->scripts.begin() + i
-                );
-
-                SaveInspector(scene,entity);
-                ImGui::PopID();
-
-                break;
-            }
+        }
+        if (expanded)
+        {
+            EditorTheme::EndComponentCard();
         }
 
         ImGui::PopID();
@@ -586,11 +724,19 @@ void Inspector::DrawPrefab(
 {
     namespace fs = std::filesystem;
 
+    ImGui::Spacing();
     ImGui::Separator();
+    ImGui::Spacing();
 
-    if (ImGui::Button(
+    if (EditorTheme::IconButton(
+        "##CreatePrefabBtn",
+        EditorTheme::IconKind::Prefab,
         "Create Prefab...",
-        ImVec2(-1, 0)))
+        false,
+        EditorTheme::Colors::ACCENT,
+        0,
+        26.0f,
+        "Save this entity hierarchy as a reusable .prefab asset."))
     {
         try
         {
@@ -708,7 +854,32 @@ void Inspector::DrawAsset(const std::filesystem::path& path,bool disabled)
 {
     namespace fs=std::filesystem;
     ImGui::Begin("Inspector");
-    ImGui::TextWrapped("%s",EditorPathText(path.lexically_relative(EditorProjectRoot())).c_str());
+    const std::string relativeText = EditorPathText(path.lexically_relative(EditorProjectRoot()));
+    const bool isFolder = std::filesystem::is_directory(path);
+    const AssetVisual visual = GetAssetVisual(path, isFolder);
+
+    // Unity-style Asset Header Card with icon, name, type badge and reload button.
+    {
+        const float headerWidth = ImGui::GetContentRegionAvail().x;
+        const float headerHeight = 48.0f;
+        const ImVec2 hPos = ImGui::GetCursorScreenPos();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(hPos, ImVec2(hPos.x + headerWidth, hPos.y + headerHeight),
+            ImGui::GetColorU32(EditorTheme::Colors::PANEL_ELEVATED), 3.0f);
+        draw->AddRect(hPos, ImVec2(hPos.x + headerWidth, hPos.y + headerHeight),
+            ImGui::GetColorU32(EditorTheme::Colors::BORDER), 3.0f);
+        DrawAssetIcon(draw, ImVec2(hPos.x + 8.0f, hPos.y + 8.0f), ImVec2(hPos.x + 40.0f, hPos.y + 40.0f), visual);
+        const std::string fileName = EditorPathText(path.filename());
+        ImFont* bold = EditorTheme::GetBoldFont();
+        draw->AddText(bold, ImGui::GetFontSize(), ImVec2(hPos.x + 48.0f, hPos.y + 9.0f),
+            ImGui::GetColorU32(EditorTheme::Colors::TEXT_PRIMARY), fileName.c_str());
+        draw->AddText(ImVec2(hPos.x + 48.0f, hPos.y + 27.0f),
+            ImGui::GetColorU32(EditorTheme::Colors::TEXT_MUTED), AssetVisualName(visual));
+        ImGui::SetCursorScreenPos(ImVec2(hPos.x, hPos.y + headerHeight + 4.0f));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        ImGui::TextDisabled("%s", relativeText.c_str());
+        ImGui::Separator();
+    }
     auto ext=path.extension().wstring();
     std::transform(ext.begin(),ext.end(),ext.begin(),[](wchar_t c){return std::towlower(c);});
     if (path!=myInspectedAsset)
@@ -732,7 +903,9 @@ void Inspector::DrawAsset(const std::filesystem::path& path,bool disabled)
     {
         if (!myAssetLoaded && myAssetStatus.empty()) reload();
         ImGui::BeginDisabled(disabled);
-        if (ImGui::Button("Reload from disk")) { try { reload(); } catch(const std::exception& e) { myAssetStatus=e.what(); } }
+        if (EditorTheme::IconButton("##ReloadAssetBtn", EditorTheme::IconKind::Refresh,
+                "Reload from disk", false, EditorTheme::Colors::ACCENT, 0, 24.0f,
+                "Discard unsaved edits and reload this asset from disk.")) { try { reload(); } catch(const std::exception& e) { myAssetStatus=e.what(); } }
         if (myAssetLoaded && ext==L".material")
         {
             auto& m=myMaterialDraft;

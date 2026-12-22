@@ -24,7 +24,7 @@ namespace CommonUtilities
 	template<typename T>
 	T Clamp(T aValue, T aMinValue, T aMaxValue)
 	{
-		assert(aMinValue <= aMaxValue && "aMinValue får inte vara större än aMaxValue!");		
+		assert(aMinValue <= aMaxValue && "aMinValue must not be greater than aMaxValue!");
 		if (aValue > aMaxValue) 
 		{
 			return aMaxValue;

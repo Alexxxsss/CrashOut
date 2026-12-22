@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <vector>
+#include <cctype>
 #include <cwctype>
 #include <utility>
 #include <string>
@@ -25,7 +26,7 @@ namespace
 {
     struct FolderColorChoice { const char* name; ImU32 color; };
     constexpr std::array<FolderColorChoice,10> FolderPalette{{
-        {"Gold (Default)", IM_COL32(245,179,90,255)},
+        {"Gray (Default)", IM_COL32(138,138,138,255)},
         {"Orange", IM_COL32(244,129,69,255)},
         {"Red", IM_COL32(225,91,97,255)},
         {"Pink", IM_COL32(231,127,178,255)},
@@ -34,7 +35,7 @@ namespace
         {"Cyan", IM_COL32(73,199,221,255)},
         {"Green", IM_COL32(88,190,135,255)},
         {"Lime", IM_COL32(169,207,91,255)},
-        {"Gray", IM_COL32(157,171,184,255)}
+        {"Gray", IM_COL32(157,157,157,255)}
     }};
 
     std::string Utf8(const fs::path& path)
@@ -280,7 +281,7 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
             ImGui::PushID(static_cast<int>(i));
             if(i+1==crumbs.size())
                 ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_Text));
-            else ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(.65f,.78f,.90f,1));
+            else ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(.70f,.70f,.70f,1));
             if(ImGui::SmallButton(crumbs[i].second.c_str()) && assetDirectory!=crumbs[i].first)
             {
                 assetDirectory=crumbs[i].first;
@@ -292,6 +293,26 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
         }
         ImGui::PopStyleColor();
         const bool inScripts=ContainsPath(scripts,assetDirectory);
+        const bool hasSearch = myAssetSearch[0] != '\0';
+        const float clearBtnWidth = hasSearch ? (ImGui::CalcTextSize("X").x + ImGui::GetStyle().FramePadding.x * 2.0f + 4.0f) : 0.0f;
+        ImGui::SetNextItemWidth((std::max)(80.0f, ImGui::GetContentRegionAvail().x - clearBtnWidth));
+        if (ImGui::InputTextWithHint("##AssetSearch", "Search assets...", myAssetSearch, sizeof(myAssetSearch)))
+        {
+            resetAssetScroll = true;
+        }
+        if (hasSearch)
+        {
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::Button("X##ClearAssetSearch"))
+            {
+                myAssetSearch[0] = '\0';
+                resetAssetScroll = true;
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            {
+                ImGui::SetTooltip("Clear search");
+            }
+        }
         bool openDialog=false;
         if (!status.empty()) ImGui::TextWrapped("%s",status.c_str());
         ImGui::Separator();
@@ -306,29 +327,91 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
             try
             {
                 std::vector<std::pair<fs::path, bool>> entries;
-                // Expose the real source tree as a virtual folder; no copies of
-                // scripts are placed in Sandbox/Assets or exported with games.
-                if (assetDirectory == assets) entries.emplace_back(scripts, true);
-                if (fs::exists(assetDirectory))
-                for (const auto& entry : fs::directory_iterator(assetDirectory))
+                if (myAssetSearch[0] != '\0')
                 {
-                    if (entry.is_symlink()) continue;
-                    if (entry.is_directory())
+                    std::string needle(myAssetSearch);
+                    std::transform(needle.begin(), needle.end(), needle.begin(),
+                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    auto matches = [&](const std::string& aText)
                     {
-                        // The dedicated prefab directory belongs to Prefabs & Scenes.
-                        if (entry.path() != assets / "Prefabs")
-                            entries.emplace_back(entry.path(), true);
+                        std::string lower = aText;
+                        std::transform(lower.begin(), lower.end(), lower.begin(),
+                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        return lower.find(needle) != std::string::npos;
+                    };
+                    auto scanRoot = [&](const fs::path& aRoot, bool aScriptsTree)
+                    {
+                        std::error_code ec;
+                        if (!fs::exists(aRoot, ec))
+                        {
+                            return;
+                        }
+                        for (const auto& entry : fs::recursive_directory_iterator(
+                            aRoot, fs::directory_options::skip_permission_denied, ec))
+                        {
+                            if (ec) { ec.clear(); continue; }
+                            if (entry.is_symlink(ec)) continue;
+                            const auto& p = entry.path();
+                            if (!aScriptsTree && ContainsPath(assets / "Prefabs", p)) continue;
+                            const bool isDir = entry.is_directory(ec);
+                            if (isDir)
+                            {
+                                if (matches(Utf8(p.filename())))
+                                {
+                                    entries.emplace_back(p, true);
+                                }
+                            }
+                            else if (entry.is_regular_file(ec) &&
+                                (aScriptsTree ? ScriptSource::IsSourceFile(p) : Extension(p) != L".prefab"))
+                            {
+                                if (matches(Utf8(p.filename())))
+                                {
+                                    entries.emplace_back(p, false);
+                                }
+                            }
+                        }
+                    };
+                    scanRoot(assetDirectory, inScripts);
+                    if (assetDirectory == assets)
+                    {
+                        if (matches("Scripts"))
+                        {
+                            entries.emplace_back(scripts, true);
+                        }
+                        scanRoot(scripts, true);
                     }
-                    else if (entry.is_regular_file() &&
-                        (inScripts ? ScriptSource::IsSourceFile(entry.path()) : Extension(entry.path()) != L".prefab"))
-                        entries.emplace_back(entry.path(), false);
+                }
+                else
+                {
+                    // Expose the real source tree as a virtual folder; no copies of
+                    // scripts are placed in Sandbox/Assets or exported with games.
+                    if (assetDirectory == assets) entries.emplace_back(scripts, true);
+                    if (fs::exists(assetDirectory))
+                    for (const auto& entry : fs::directory_iterator(assetDirectory))
+                    {
+                        if (entry.is_symlink()) continue;
+                        if (entry.is_directory())
+                        {
+                            // The dedicated prefab directory belongs to Prefabs & Scenes.
+                            if (entry.path() != assets / "Prefabs")
+                                entries.emplace_back(entry.path(), true);
+                        }
+                        else if (entry.is_regular_file() &&
+                            (inScripts ? ScriptSource::IsSourceFile(entry.path()) : Extension(entry.path()) != L".prefab"))
+                            entries.emplace_back(entry.path(), false);
+                    }
                 }
                 std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b)
                 {
                     if (a.second != b.second) return a.second > b.second;
                     return a.first.filename() < b.first.filename();
                 });
-                if (entries.empty()) ImGui::TextDisabled(inScripts ? "No script source files here." : "No assets in this folder.");
+                if (entries.empty())
+                {
+                    ImGui::TextDisabled(myAssetSearch[0] != '\0'
+                        ? "No matching assets found."
+                        : (inScripts ? "No script source files here." : "No assets in this folder."));
+                }
                 // Responsive square thumbnail grid. The invisible/selectable
                 // item covers both the artwork and label, so drag/drop and
                 // context menus work from anywhere within a tile.
@@ -362,7 +445,7 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                         const ImVec2 iconMin(iconX,min.y+6),iconMax(iconX+iconSize,min.y+6+iconSize);
                         if(visual!=AssetVisual::Folder)
                             draw->AddRectFilled(ImVec2(iconMin.x-3,iconMin.y-3),
-                                ImVec2(iconMax.x+3,iconMax.y+3),IM_COL32(29,34,41,180),5);
+                                ImVec2(iconMax.x+3,iconMax.y+3),IM_COL32(32,32,32,190),5);
                         if(folder)
                             DrawAssetIcon(draw,iconMin,iconMax,visual,FolderPalette[FolderColorIndex(path)].color);
                         else if(!thumbnails.Draw(draw,path,projectRoot,visual,iconMin,iconMax))
@@ -460,6 +543,7 @@ std::optional<AssetBrowser::Request> AssetBrowser::DrawAssets(bool canEdit)
                 if (!navigate.empty())
                 {
                     assetDirectory=navigate;
+                    myAssetSearch[0]='\0';
                     resetAssetScroll=true;
                 }
             }

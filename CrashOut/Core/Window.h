@@ -1,7 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <memory>
-#include <Input/InputSystem.h>
+#include "Input/InputSystem.h"
 
 namespace CommonUtilities {
     class InputHandler;

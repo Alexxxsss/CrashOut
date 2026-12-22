@@ -1,6 +1,7 @@
 #include "SkyboxRenderer.h"
 #include "Camera.h"
 #include "Core/AssetPath.h"
+#include "Core/AssetPack.h"
 #include <DDSTextureLoader.h>
 #include "../External/WICTextureLoader11.h"
 #include <algorithm>
@@ -13,14 +14,8 @@ namespace
 {
     ComPtr<ID3DBlob> Compile(const char* entry, const char* target)
     {
-        ComPtr<ID3DBlob> code, errors;
         const auto path = CrashOut::AssetPath(L"Shaders/Skybox.hlsl");
-        const HRESULT result = D3DCompileFromFile(path.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
-            entry, target, D3DCOMPILE_ENABLE_STRICTNESS, 0, code.GetAddressOf(), errors.GetAddressOf());
-        if (FAILED(result) && errors)
-            throw std::runtime_error(static_cast<const char*>(errors->GetBufferPointer()));
-        DX::Check(result, "Cannot compile skybox shader");
-        return code;
+        return CrashOut::AssetPack::LoadOrCompileShader(path, entry, target, D3DCOMPILE_ENABLE_STRICTNESS);
     }
 }
 
@@ -61,21 +56,31 @@ void SkyboxRenderer::Init(Renderer& renderer)
 
 void SkyboxRenderer::Load(Renderer& renderer, const std::filesystem::path& path)
 {
-    if (!std::filesystem::is_regular_file(path)) throw std::runtime_error("Skybox file not found.");
+    std::vector<uint8_t> packedBytes;
+    const bool fromPack = CrashOut::AssetPack::ReadBytes(path, packedBytes);
+    if (!fromPack && !std::filesystem::is_regular_file(path)) throw std::runtime_error("Skybox file not found.");
     auto extension = path.extension().wstring();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](wchar_t c) { return std::towlower(c); });
     ComPtr<ID3D11ShaderResourceView> texture;
     ComPtr<ID3D11Resource> resource;
     bool cube = extension == L".dds";
     if (cube)
-        DX::Check(CreateDDSTextureFromFile(renderer.GetDevice(), path.c_str(), resource.GetAddressOf(), texture.GetAddressOf()), "Cannot load DDS skybox");
+    {
+        if (fromPack)
+            DX::Check(CreateDDSTextureFromMemory(renderer.GetDevice(), packedBytes.data(), packedBytes.size(), resource.GetAddressOf(), texture.GetAddressOf()), "Cannot load DDS skybox");
+        else
+            DX::Check(CreateDDSTextureFromFile(renderer.GetDevice(), path.c_str(), resource.GetAddressOf(), texture.GetAddressOf()), "Cannot load DDS skybox");
+    }
     else if (extension == L".png" || extension == L".jpg" || extension == L".jpeg" || extension == L".bmp")
     {
         // WIC requires COM; balance initialization even on loader failure.
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         if (FAILED(com) && com != RPC_E_CHANGED_MODE) DX::Check(com, "Cannot initialize image loader");
-        const HRESULT result = CreateWICTextureFromFile(renderer.GetDevice(), renderer.GetContext(),
-            path.c_str(), resource.GetAddressOf(), texture.GetAddressOf());
+        const HRESULT result = fromPack
+            ? CreateWICTextureFromMemory(renderer.GetDevice(), renderer.GetContext(),
+                packedBytes.data(), packedBytes.size(), resource.GetAddressOf(), texture.GetAddressOf())
+            : CreateWICTextureFromFile(renderer.GetDevice(), renderer.GetContext(),
+                path.c_str(), resource.GetAddressOf(), texture.GetAddressOf());
         if (SUCCEEDED(com)) CoUninitialize();
         DX::Check(result, "Cannot load panorama skybox");
     }

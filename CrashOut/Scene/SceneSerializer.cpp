@@ -1,4 +1,5 @@
 #include "SceneSerializer.h"
+#include "Core/AssetPack.h"
 #include "Resources/ResourceManager.h"
 #include "Renderer/Model.h"
 #include "Core/ProjectSettings.h"
@@ -27,9 +28,8 @@ namespace CrashOut
 
 
 
-        void WriteJsonFile(const Json& root, const std::filesystem::path& path)
+        void WriteTextFile(const std::string& data, const std::filesystem::path& path)
         {
-            auto data = root.dump(2);
             auto temp = path;
 
             temp += L".tmp";
@@ -43,7 +43,8 @@ namespace CrashOut
                     throw std::runtime_error(
                         "Cannot open temporary file");
 
-                file << data << '\n';
+                file.write(data.data(), static_cast<std::streamsize>(data.size()));
+                file.put('\n');
                 file.close();
 
                 if (!file)
@@ -62,6 +63,12 @@ namespace CrashOut
                     std::system_category(),
                     "Cannot replace file");
             }
+        }
+
+        void WriteJsonFile(const Json& root, const std::filesystem::path& path)
+        {
+            // Compact JSON is dramatically faster and smaller for large terrain maps/foliage.
+            WriteTextFile(root.dump(), path);
         }
 
 
@@ -138,17 +145,32 @@ namespace CrashOut
             auto color = [](ParticleColor c) { return Json::array({c.r, c.g, c.b, c.a}); };
             const char* mode = p.emissionMode == ParticleEmissionMode::Burst ? "burst" :
                 p.emissionMode == ParticleEmissionMode::Pulsed ? "pulsed" : "continuous";
+            const char* shape = p.spawnShape == ParticleSpawnShape::Square ? "square" :
+                p.spawnShape == ParticleSpawnShape::Sphere ? "sphere" : "point";
             return {{"enabled", p.enabled}, {"play_on_awake", p.playOnAwake},
                 {"emission_mode", mode}, {"loop", p.loop}, {"duration", p.duration},
                 {"max_particles", p.maxParticles}, {"emission_rate", p.emissionRate},
                 {"burst_count", p.burstCount}, {"burst_size", p.burstSize},
                 {"burst_delay", p.burstDelay}, {"pulse_interval", p.pulseInterval},
                 {"pulse_loop", p.pulseLoop}, {"pulse_count", p.pulseCount},
+                {"spawn_shape", shape}, {"spawn_box_extents", vec(p.spawnBoxExtents)},
+                {"spawn_radius", p.spawnRadius}, {"spawn_on_surface", p.spawnOnSurface},
                 {"lifetime", p.lifetime},
                 {"start_velocity", vec(p.startVelocity)}, {"velocity_spread", p.velocitySpread},
                 {"acceleration", vec(p.acceleration)}, {"start_size", p.startSize},
-                {"end_size", p.endSize}, {"start_color", color(p.startColor)},
+                {"end_size", p.endSize}, {"size_multiplier", p.sizeMultiplier},
+                {"size_scale_x", p.sizeScaleX}, {"size_scale_y", p.sizeScaleY},
+                {"size_curve", static_cast<int>(p.sizeCurve)},
+                {"random_size", p.randomSize},
+                {"random_size_min", p.randomSizeMin},
+                {"random_size_max", p.randomSizeMax},
+                {"start_color", color(p.startColor)},
                 {"end_color", color(p.endColor)}, {"random_rotation", p.randomRotation},
+                {"start_rotation", p.startRotation},
+                {"random_rotation_min", p.randomRotationMin},
+                {"random_rotation_max", p.randomRotationMax},
+                {"rotation_speed", p.rotationSpeed},
+                {"rotation_speed_random", p.rotationSpeedRandom},
                 {"additive", p.additive}, {"texture_path", p.texturePath}};
         }
 
@@ -196,15 +218,42 @@ namespace CrashOut
             number("pulse_interval", p.pulseInterval);
             p.pulseLoop = j.value("pulse_loop", p.pulseLoop);
             integer("pulse_count", p.pulseCount);
+            if (j.contains("spawn_shape"))
+            {
+                const auto shape = j.at("spawn_shape").get<std::string>();
+                if (shape == "point") p.spawnShape = ParticleSpawnShape::Point;
+                else if (shape == "square") p.spawnShape = ParticleSpawnShape::Square;
+                else if (shape == "sphere") p.spawnShape = ParticleSpawnShape::Sphere;
+                else throw std::runtime_error("Invalid particle spawn shape");
+            }
+            vec("spawn_box_extents", p.spawnBoxExtents);
+            number("spawn_radius", p.spawnRadius);
+            p.spawnOnSurface = j.value("spawn_on_surface", p.spawnOnSurface);
             number("lifetime", p.lifetime);
             vec("start_velocity", p.startVelocity);
             number("velocity_spread", p.velocitySpread);
             vec("acceleration", p.acceleration);
             number("start_size", p.startSize);
             number("end_size", p.endSize);
+            number("size_multiplier", p.sizeMultiplier);
+            number("size_scale_x", p.sizeScaleX);
+            number("size_scale_y", p.sizeScaleY);
+            if (j.contains("size_curve"))
+            {
+                const int c = std::clamp(j.at("size_curve").get<int>(), 0, 5);
+                p.sizeCurve = static_cast<ParticleSizeCurve>(c);
+            }
+            p.randomSize = j.value("random_size", p.randomSize);
+            number("random_size_min", p.randomSizeMin);
+            number("random_size_max", p.randomSizeMax);
             color("start_color", p.startColor);
             color("end_color", p.endColor);
             p.randomRotation = j.value("random_rotation", p.randomRotation);
+            number("start_rotation", p.startRotation);
+            number("random_rotation_min", p.randomRotationMin);
+            number("random_rotation_max", p.randomRotationMax);
+            number("rotation_speed", p.rotationSpeed);
+            number("rotation_speed_random", p.rotationSpeedRandom);
             p.additive = j.value("additive", p.additive);
             p.texturePath = j.value("texture_path", p.texturePath);
             ValidateParticles(p);
@@ -245,12 +294,30 @@ namespace CrashOut
             Require(range(p.aoRadius, 0.05f, 5.0f), "Invalid post process ao_radius");
             Require(range(p.volumetricLight, 0.0f, 2.0f), "Invalid post process volumetric_light");
             Require(range(p.volumetricDistance, 1.0f, 500.0f), "Invalid post process volumetric_distance");
+            Require(p.volumetricQuality >= 0 && p.volumetricQuality <= 2, "Invalid post process volumetric_quality");
             Require(range(p.depthOfField, 0.0f, 1.0f), "Invalid post process depth_of_field");
             Require(range(p.focusDistance, 0.05f, 500.0f), "Invalid post process focus_distance");
             Require(range(p.focusRange, 0.05f, 500.0f), "Invalid post process focus_range");
             Require(range(p.motionBlur, 0.0f, 1.0f), "Invalid post process motion_blur");
             Require(range(p.vignette, 0.0f, 1.0f), "Invalid post process vignette");
             Require(range(p.sharpening, 0.0f, 1.0f), "Invalid post process sharpening");
+            Require(p.artStyle >= 0 && p.artStyle <= 7, "Invalid post process art_style");
+            Require(range(p.artStyleStrength, 0.0f, 1.0f), "Invalid post process art_style_strength");
+            Require(range(p.artStyleParameter, 0.0f, 1.0f), "Invalid post process art_style_parameter");
+            Require(range(p.artStyleBands, 2.0f, 12.0f), "Invalid post process art_style_bands");
+            Require(p.artStyleAccent >= 0 && p.artStyleAccent <= 7, "Invalid post process art_style_accent");
+            Require(range(p.lensFlare, 0.0f, 3.0f), "Invalid post process lens_flare");
+            Require(range(p.lensFlareThreshold, 0.05f, 10.0f), "Invalid post process lens_flare_threshold");
+            Require(range(p.lensDirt, 0.0f, 2.0f), "Invalid post process lens_dirt");
+            Require(range(p.rainDrops, 0.0f, 1.0f), "Invalid post process rain_drops");
+            Require(range(p.rainDropsSpeed, -4.0f, 4.0f), "Invalid post process rain_drops_speed");
+            Require(range(p.rainDropsSize, 0.25f, 3.0f), "Invalid post process rain_drops_size");
+            Require(range(p.rainDropsRandomness, 0.0f, 1.0f), "Invalid post process rain_drops_randomness");
+            Require(range(p.rainDropsDensity, 0.1f, 2.5f), "Invalid post process rain_drops_density");
+            Require(range(p.chromaticAberration, 0.0f, 1.0f), "Invalid post process chromatic_aberration");
+            Require(range(p.lensDistortion, -0.5f, 0.5f), "Invalid post process lens_distortion");
+            Require(range(p.filmGrain, 0.0f, 1.0f), "Invalid post process film_grain");
+            Require(range(p.heatHaze, 0.0f, 1.0f), "Invalid post process heat_haze");
         }
 
         Json EncodePostProcess(const PostProcessSettings& p)
@@ -277,12 +344,38 @@ namespace CrashOut
                 {"ao_radius", p.aoRadius},
                 {"volumetric_light", p.volumetricLight},
                 {"volumetric_distance", p.volumetricDistance},
+                {"volumetric_quality", p.volumetricQuality},
                 {"depth_of_field", p.depthOfField},
                 {"focus_distance", p.focusDistance},
                 {"focus_range", p.focusRange},
                 {"motion_blur", p.motionBlur},
                 {"vignette", p.vignette},
-                {"sharpening", p.sharpening}};
+                {"sharpening", p.sharpening},
+                {"art_style_enabled", p.artStyleEnabled},
+                {"art_style", p.artStyle},
+                {"art_style_strength", p.artStyleStrength},
+                {"art_style_parameter", p.artStyleParameter},
+                {"art_style_bands", p.artStyleBands},
+                {"art_style_accent", p.artStyleAccent},
+                {"art_style_outlines", p.artStyleOutlines},
+                {"lens_flare_enabled", p.lensFlareEnabled},
+                {"lens_flare", p.lensFlare},
+                {"lens_flare_threshold", p.lensFlareThreshold},
+                {"lens_dirt_enabled", p.lensDirtEnabled},
+                {"lens_dirt", p.lensDirt},
+                {"rain_drops_enabled", p.rainDropsEnabled},
+                {"rain_drops", p.rainDrops},
+                {"rain_drops_speed", p.rainDropsSpeed},
+                {"rain_drops_size", p.rainDropsSize},
+                {"rain_drops_randomness", p.rainDropsRandomness},
+                {"rain_drops_density", p.rainDropsDensity},
+                {"chromatic_aberration_enabled", p.chromaticAberrationEnabled},
+                {"chromatic_aberration", p.chromaticAberration},
+                {"lens_distortion", p.lensDistortion},
+                {"film_grain_enabled", p.filmGrainEnabled},
+                {"film_grain", p.filmGrain},
+                {"heat_haze_enabled", p.heatHazeEnabled},
+                {"heat_haze", p.heatHaze}};
         }
 
         PostProcessComponent DecodePostProcess(const Json& j)
@@ -302,6 +395,7 @@ namespace CrashOut
             if (j.contains("ao_radius")) p.aoRadius = Number(j.at("ao_radius"));
             if (j.contains("volumetric_light")) p.volumetricLight = Number(j.at("volumetric_light"));
             if (j.contains("volumetric_distance")) p.volumetricDistance = Number(j.at("volumetric_distance"));
+            if (j.contains("volumetric_quality")) p.volumetricQuality = std::clamp(j.at("volumetric_quality").get<int>(), 0, 2);
             if (j.contains("depth_of_field")) p.depthOfField = Number(j.at("depth_of_field"));
             if (j.contains("focus_distance")) p.focusDistance = Number(j.at("focus_distance"));
             if (j.contains("focus_range")) p.focusRange = Number(j.at("focus_range"));
@@ -319,6 +413,38 @@ namespace CrashOut
             p.motionBlurEnabled = j.value("motion_blur_enabled", j.contains("motion_blur") ? p.motionBlur > 0.0f : p.motionBlurEnabled);
             p.vignetteEnabled = j.value("vignette_enabled", j.contains("vignette") ? p.vignette > 0.0f : p.vignetteEnabled);
             p.sharpeningEnabled = j.value("sharpening_enabled", j.contains("sharpening") ? p.sharpening > 0.0f : p.sharpeningEnabled);
+            p.artStyleEnabled = j.value("art_style_enabled", p.artStyleEnabled);
+            if (j.contains("art_style")) p.artStyle = std::clamp(j.at("art_style").get<int>(), 0, 7);
+            if (j.contains("art_style_strength")) p.artStyleStrength = Number(j.at("art_style_strength"));
+            if (j.contains("art_style_parameter")) p.artStyleParameter = Number(j.at("art_style_parameter"));
+            if (j.contains("art_style_bands")) p.artStyleBands = Number(j.at("art_style_bands"));
+            if (j.contains("art_style_accent"))
+            {
+                p.artStyleAccent = std::clamp(j.at("art_style_accent").get<int>(), 0, 7);
+            }
+            else if (j.value("art_style_keep_red", false))
+            {
+                p.artStyleAccent = 1;
+            }
+            p.artStyleOutlines = j.value("art_style_outlines", p.artStyleOutlines);
+            p.lensFlareEnabled = j.value("lens_flare_enabled", p.lensFlareEnabled);
+            if (j.contains("lens_flare")) p.lensFlare = Number(j.at("lens_flare"));
+            if (j.contains("lens_flare_threshold")) p.lensFlareThreshold = Number(j.at("lens_flare_threshold"));
+            p.lensDirtEnabled = j.value("lens_dirt_enabled", p.lensDirtEnabled);
+            if (j.contains("lens_dirt")) p.lensDirt = Number(j.at("lens_dirt"));
+            p.rainDropsEnabled = j.value("rain_drops_enabled", p.rainDropsEnabled);
+            if (j.contains("rain_drops")) p.rainDrops = Number(j.at("rain_drops"));
+            if (j.contains("rain_drops_speed")) p.rainDropsSpeed = Number(j.at("rain_drops_speed"));
+            if (j.contains("rain_drops_size")) p.rainDropsSize = Number(j.at("rain_drops_size"));
+            if (j.contains("rain_drops_randomness")) p.rainDropsRandomness = Number(j.at("rain_drops_randomness"));
+            if (j.contains("rain_drops_density")) p.rainDropsDensity = Number(j.at("rain_drops_density"));
+            p.chromaticAberrationEnabled = j.value("chromatic_aberration_enabled", p.chromaticAberrationEnabled);
+            if (j.contains("chromatic_aberration")) p.chromaticAberration = Number(j.at("chromatic_aberration"));
+            if (j.contains("lens_distortion")) p.lensDistortion = Number(j.at("lens_distortion"));
+            p.filmGrainEnabled = j.value("film_grain_enabled", p.filmGrainEnabled);
+            if (j.contains("film_grain")) p.filmGrain = Number(j.at("film_grain"));
+            p.heatHazeEnabled = j.value("heat_haze_enabled", p.heatHazeEnabled);
+            if (j.contains("heat_haze")) p.heatHaze = Number(j.at("heat_haze"));
             ValidatePostProcess(p);
             return p;
         }
@@ -370,9 +496,18 @@ namespace CrashOut
         {
             switch(detail)
             {
-            case MeshColliderDetail::Low:return "low";
-            case MeshColliderDetail::Medium:return "medium";
-            case MeshColliderDetail::High:return "high";
+            case MeshColliderDetail::Low:
+            {
+                return "low";
+            }
+            case MeshColliderDetail::Medium:
+            {
+                return "medium";
+            }
+            case MeshColliderDetail::High:
+            {
+                return "high";
+            }
             }
             throw std::runtime_error("Invalid mesh collider detail");
         }
@@ -402,11 +537,11 @@ namespace CrashOut
                     {"rotation", q}, {"scale", Write3(t->scale)}};
 
                 if (auto* terrain = registry.GetComponent<TerrainComponent>(id))
-                    c["Terrain"] = EncodeTerrain(*terrain);
+                    c["Terrain"] = EncodeTerrain(*terrain, true);
                 if (auto* m = registry.GetComponent<MeshComponent>(id))
                 {
                     Require(bool(m->model) == !m->assetPath.empty(), "Mesh/path mismatch; use SetMesh");
-                    c["Mesh"] = {{"asset_path", m->assetPath}, {"cast_shadows", m->castShadows}};
+                    c["Mesh"] = {{"asset_path", m->assetPath}, {"cast_shadows", m->castShadows}, {"enabled", m->enabled}};
                 }
                 if (auto* ui = registry.GetComponent<UICanvasComponent>(id))
                     c["UICanvas"] = {{"asset_path",ui->assetPath},{"enabled",ui->enabled},{"sort_order",ui->sortOrder}};
@@ -438,6 +573,7 @@ namespace CrashOut
                     primaryCount += a->primary ? 1 : 0;
                     c["Camera"] = {{"fov", a->fov}, {"near_plane", a->nearPlane},
                         {"far_plane", a->farPlane}, {"is_primary", a->primary}, {"post_fx", a->postFx},
+                        {"enabled", a->enabled},
                         {"background_mode", a->backgroundMode == CameraBackground::Skybox ? "skybox" : "color"},
                         {"background_color", Write3(a->backgroundColor)}};
                 }
@@ -451,19 +587,96 @@ namespace CrashOut
                     ValidateSphere(*b,*t);
                     c["SphereCollider"]={{"radius",b->radius},{"local_offset",Write3(b->localOffset)},
                         {"is_static",b->isStatic},{"friction",b->friction},{"restitution",b->restitution},
-                        {"density",b->density},{"is_sensor",b->isSensor}};
+                        {"density",b->density},{"is_sensor",b->isSensor},{"enabled",b->enabled}};
                 }
                 if (auto* b = registry.GetComponent<MeshColliderComponent>(id))
                 {
                     ValidatePrimaryScale(*t);
                     ValidateColliderSurface(b->friction,b->restitution);
-                    c["MeshCollider"]={{"detail",MeshDetailName(b->detail)},{"friction",b->friction},{"restitution",b->restitution}};
+                    c["MeshCollider"]={{"detail",MeshDetailName(b->detail)},{"friction",b->friction},{"restitution",b->restitution},{"enabled",b->enabled}};
                 }
                 if (auto* b = registry.GetComponent<TerrainColliderComponent>(id))
                 {
                     ValidatePrimaryScale(*t,true);
                     ValidateColliderSurface(b->friction,b->restitution);
-                    c["TerrainCollider"]={{"friction",b->friction},{"restitution",b->restitution}};
+                    c["TerrainCollider"]={{"friction",b->friction},{"restitution",b->restitution},{"enabled",b->enabled}};
+                }
+                if (auto* o = registry.GetComponent<TerrainObjectComponent>(id))
+                {
+                    c["TerrainObject"]={
+                        {"halfExtents",Write3(o->halfExtents)},
+                        {"localOffset",Write3(o->localOffset)},
+                        {"blendRadius",o->blendRadius},
+                        {"heightOffset",o->heightOffset},
+                        {"enabled",o->enabled},
+                        {"clearFoliage",o->clearFoliage}
+                    };
+                }
+                if (auto* sp = registry.GetComponent<TerrainSplineComponent>(id))
+                {
+                    nlohmann::json pts = nlohmann::json::array();
+                    for (const auto& pt : sp->points)
+                    {
+                        pts.push_back(Write3(pt));
+                    }
+                    c["TerrainSpline"] = {
+                        {"mode", static_cast<int>(sp->mode)},
+                        {"enabled", sp->enabled},
+                        {"followTerrain", sp->followTerrain},
+                        {"autoUpdateTerrain", sp->autoUpdateTerrain},
+                        {"points", std::move(pts)},
+                        {"width", sp->width},
+                        {"blendWidth", sp->blendWidth},
+                        {"clearFoliage", sp->clearFoliage},
+                        {"riverDepth", sp->riverDepth},
+                        {"riverBankSlope", sp->riverBankSlope},
+                        {"riverBedNoise", sp->riverBedNoise},
+                        {"riverPaintLayer", sp->riverPaintLayer},
+                        {"roadHeightOffset", sp->roadHeightOffset},
+                        {"roadFlatMargin", sp->roadFlatMargin},
+                        {"roadBlendSteepness", sp->roadBlendSteepness},
+                        {"roadPaintLayer", sp->roadPaintLayer},
+                        {"roadFoliageMinDistance", sp->roadFoliageMinDistance},
+                        {"roadFoliageEdgeNoise", sp->roadFoliageEdgeNoise},
+                        {"roadFoliageFalloffDistance", sp->roadFoliageFalloffDistance},
+                        {"mountainHeight", sp->mountainHeight},
+                        {"mountainRidgeSharpness", sp->mountainRidgeSharpness},
+                        {"mountainNoiseStrength", sp->mountainNoiseStrength},
+                        {"mountainNoiseFrequency", sp->mountainNoiseFrequency},
+                        {"mountainPaintLayer", sp->mountainPaintLayer},
+                        {"mountainSeed", sp->mountainSeed},
+                        {"lakeDepth", sp->lakeDepth},
+                        {"lakeBankSlope", sp->lakeBankSlope},
+                        {"lakeBedNoise", sp->lakeBedNoise},
+                        {"lakeCircleRadius", sp->lakeCircleRadius},
+                        {"lakePaintLayer", sp->lakePaintLayer},
+                        {"createWater", sp->createWater},
+                        {"waterLevelOffset", sp->waterLevelOffset},
+                        {"waterStyle", static_cast<int>(sp->waterStyle)},
+                        {"waterCustomShader", sp->waterCustomShader},
+                        {"waterWaveHeight", sp->waterWaveHeight},
+                        {"waterWaveSpeed", sp->waterWaveSpeed},
+                        {"waterWaveScale", sp->waterWaveScale},
+                        {"waterOpacity", sp->waterOpacity},
+                        {"waterFoamWidth", sp->waterFoamWidth},
+                        {"waterShallowColor", Write3({ sp->waterShallowColor[0], sp->waterShallowColor[1], sp->waterShallowColor[2] })},
+                        {"waterDeepColor", Write3({ sp->waterDeepColor[0], sp->waterDeepColor[1], sp->waterDeepColor[2] })},
+                        {"waterFoamColor", Write3({ sp->waterFoamColor[0], sp->waterFoamColor[1], sp->waterFoamColor[2] })}
+                    };
+                }
+                if (auto* st = registry.GetComponent<InGameStatsComponent>(id))
+                {
+                    c["InGameStats"] = {
+                        {"enabled", st->enabled},
+                        {"showFps", st->showFps},
+                        {"showFrameTime", st->showFrameTime},
+                        {"showBackground", st->showBackground},
+                        {"colorByPerformance", st->colorByPerformance},
+                        {"fontScale", st->fontScale},
+                        {"marginX", st->marginX},
+                        {"marginY", st->marginY},
+                        {"textColor", Write4(st->textColor)}
+                    };
                 }
                 if (auto* b = registry.GetComponent<BoxColliderComponent>(id))
                 {
@@ -475,13 +688,14 @@ namespace CrashOut
                     c["BoxCollider"] = {{"half_extents", Write3(b->halfExtents)},
                         {"local_offset", Write3(b->localOffset)}, {"is_static", b->isStatic},
                         {"friction", b->friction}, {"restitution", b->restitution},
-                        {"density", b->density}, {"is_sensor", b->isSensor}};
+                        {"density", b->density}, {"is_sensor", b->isSensor}, {"enabled", b->enabled}};
                 }
                 if (auto* b = registry.GetComponent<StandaloneBoxColliderComponent>(id))
                 {
                     ValidateStandaloneCollider(*b);
                     c["StandaloneBoxCollider"] = {{"half_extents", Write3(b->halfExtents)},
-                        {"local_offset", Write3(b->localOffset)}, {"is_sensor", b->isSensor}};
+                        {"local_offset", Write3(b->localOffset)}, {"is_sensor", b->isSensor},
+                        {"enabled", b->enabled}};
                 }
                 if (auto* l = registry.GetComponent<DirectionalLightComponent>(id))
                     c["DirectionalLight"] = {{"direction", Write3(l->direction)},
@@ -504,7 +718,8 @@ namespace CrashOut
                     c["AudioSource"] = {{"asset_path", a->assetPath},
                         {"play_on_awake", a->playOnAwake}, {"loop", a->loop},
                         {"spatial_3d", a->spatial3D}, {"volume", a->volume},
-                        {"pitch", a->pitch}, {"pan", a->pan}, {"max_distance", a->maxDistance}};
+                        {"pitch", a->pitch}, {"pan", a->pan}, {"max_distance", a->maxDistance},
+                        {"enabled", a->enabled}};
                 }
                 if (auto* scripts = registry.GetComponent<ScriptComponent>(id))
                 {
@@ -530,6 +745,7 @@ namespace CrashOut
                     {"entity_id", id},
                     {"parent_id", scene.GetParent(id)},
                     {"name", name->name},
+                    {"active", name->active},
                     {"components", c}
                     });
             }
@@ -575,6 +791,10 @@ namespace CrashOut
             for (const auto& e : entities)
             {
                 Entity id = scene->RestoreEntity(ReadId(e.at("entity_id")), e.at("name").get<std::string>());
+                if (auto* nameComp = registry.GetComponent<NameComponent>(id))
+                {
+                    nameComp->active = e.value("active", true);
+                }
                 const auto& c = e.at("components");
                 Require(c.is_object(), "Expected components object");
                 auto& t = *registry.GetComponent<TransformComponent>(id);
@@ -598,8 +818,21 @@ namespace CrashOut
                     {
                         auto path = d.at("asset_path").get<std::string>();
                         bool shadows = d.at("cast_shadows").get<bool>();
-                        if (path.empty()) registry.AddComponent<MeshComponent>(id).castShadows = shadows;
-                        else scene->SetMesh(id, resources, path, shadows);
+                        bool meshEnabled = d.value("enabled", true);
+                        if (path.empty())
+                        {
+                            auto& added = registry.AddComponent<MeshComponent>(id);
+                            added.castShadows = shadows;
+                            added.enabled = meshEnabled;
+                        }
+                        else
+                        {
+                            scene->SetMesh(id, resources, path, shadows);
+                            if (auto* added = registry.GetComponent<MeshComponent>(id))
+                            {
+                                added->enabled = meshEnabled;
+                            }
+                        }
                     }
                     else if (key == "UICanvas")
                     {
@@ -648,6 +881,7 @@ namespace CrashOut
                     {
                         auto& a = registry.AddComponent<CameraComponent>(id);
                         a.postFx = d.value("post_fx", false);
+                        a.enabled = d.value("enabled", true);
                         a.fov = Number(d.at("fov"));
                         a.nearPlane = Number(d.at("near_plane"));
                         a.farPlane = Number(d.at("far_plane"));
@@ -674,6 +908,7 @@ namespace CrashOut
                         b.restitution=Number(d.at("restitution"));
                         b.density=Number(d.at("density"));
                         b.isSensor=d.at("is_sensor").get<bool>();
+                        b.enabled=d.value("enabled",true);
                         ValidateSphere(b,t);
                     }
                     else if (key == "MeshCollider")
@@ -682,6 +917,7 @@ namespace CrashOut
                         b.detail=ReadMeshDetail(d.at("detail").get<std::string>());
                         b.friction=Number(d.at("friction"));
                         b.restitution=Number(d.at("restitution"));
+                        b.enabled=d.value("enabled",true);
                         ValidatePrimaryScale(t);
                         ValidateColliderSurface(b.friction,b.restitution);
                     }
@@ -690,8 +926,104 @@ namespace CrashOut
                         auto& b=registry.AddComponent<TerrainColliderComponent>(id);
                         b.friction=Number(d.at("friction"));
                         b.restitution=Number(d.at("restitution"));
+                        b.enabled=d.value("enabled",true);
                         ValidatePrimaryScale(t,true);
                         ValidateColliderSurface(b.friction,b.restitution);
+                    }
+                    else if (key == "TerrainObject")
+                    {
+                        auto& o=registry.AddComponent<TerrainObjectComponent>(id);
+                        o.halfExtents=Read3(d.at("halfExtents"));
+                        o.localOffset=Read3(d.at("localOffset"));
+                        o.blendRadius=Number(d.value("blendRadius",o.blendRadius));
+                        o.heightOffset=Number(d.value("heightOffset",o.heightOffset));
+                        o.enabled=d.value("enabled",o.enabled);
+                        o.clearFoliage=d.value("clearFoliage",o.clearFoliage);
+                    }
+                    else if (key == "TerrainSpline")
+                    {
+                        auto& sp = registry.AddComponent<TerrainSplineComponent>(id);
+                        sp.mode = static_cast<TerrainSplineMode>(std::clamp(d.value("mode", static_cast<int>(sp.mode)), 0, 3));
+                        sp.enabled = d.value("enabled", sp.enabled);
+                        sp.followTerrain = d.value("followTerrain", sp.followTerrain);
+                        sp.autoUpdateTerrain = d.value("autoUpdateTerrain", sp.autoUpdateTerrain);
+                        if (d.contains("points") && d.at("points").is_array())
+                        {
+                            sp.points.clear();
+                            for (const auto& pt : d.at("points"))
+                            {
+                                sp.points.push_back(Read3(pt));
+                            }
+                        }
+                        if (sp.points.size() < 2)
+                        {
+                            sp.points = { { 0.0f, 0.0f, 0.0f }, { 12.0f, 0.0f, 8.0f } };
+                        }
+                        sp.width = Number(d.value("width", sp.width));
+                        sp.blendWidth = Number(d.value("blendWidth", sp.blendWidth));
+                        sp.clearFoliage = d.value("clearFoliage", sp.clearFoliage);
+                        sp.riverDepth = Number(d.value("riverDepth", sp.riverDepth));
+                        sp.riverBankSlope = Number(d.value("riverBankSlope", sp.riverBankSlope));
+                        sp.riverBedNoise = Number(d.value("riverBedNoise", sp.riverBedNoise));
+                        sp.riverPaintLayer = d.value("riverPaintLayer", sp.riverPaintLayer);
+                        sp.roadHeightOffset = Number(d.value("roadHeightOffset", sp.roadHeightOffset));
+                        sp.roadFlatMargin = Number(d.value("roadFlatMargin", sp.roadFlatMargin));
+                        sp.roadBlendSteepness = Number(d.value("roadBlendSteepness", sp.roadBlendSteepness));
+                        sp.roadPaintLayer = d.value("roadPaintLayer", sp.roadPaintLayer);
+                        sp.roadFoliageMinDistance = Number(d.value("roadFoliageMinDistance", sp.roadFoliageMinDistance));
+                        sp.roadFoliageEdgeNoise = Number(d.value("roadFoliageEdgeNoise", sp.roadFoliageEdgeNoise));
+                        sp.roadFoliageFalloffDistance = Number(d.value("roadFoliageFalloffDistance", sp.roadFoliageFalloffDistance));
+                        sp.mountainHeight = Number(d.value("mountainHeight", sp.mountainHeight));
+                        sp.mountainRidgeSharpness = Number(d.value("mountainRidgeSharpness", sp.mountainRidgeSharpness));
+                        sp.mountainNoiseStrength = Number(d.value("mountainNoiseStrength", sp.mountainNoiseStrength));
+                        sp.mountainNoiseFrequency = Number(d.value("mountainNoiseFrequency", sp.mountainNoiseFrequency));
+                        sp.mountainPaintLayer = d.value("mountainPaintLayer", sp.mountainPaintLayer);
+                        sp.mountainSeed = d.value("mountainSeed", sp.mountainSeed);
+                        sp.lakeDepth = Number(d.value("lakeDepth", sp.lakeDepth));
+                        sp.lakeBankSlope = Number(d.value("lakeBankSlope", sp.lakeBankSlope));
+                        sp.lakeBedNoise = Number(d.value("lakeBedNoise", sp.lakeBedNoise));
+                        sp.lakeCircleRadius = Number(d.value("lakeCircleRadius", sp.lakeCircleRadius));
+                        sp.lakePaintLayer = d.value("lakePaintLayer", sp.lakePaintLayer);
+                        sp.createWater = d.value("createWater", sp.createWater);
+                        sp.waterLevelOffset = Number(d.value("waterLevelOffset", sp.waterLevelOffset));
+                        sp.waterStyle = static_cast<CrashOut::TerrainWaterStyle>(std::clamp(d.value("waterStyle", static_cast<int>(sp.waterStyle)), 0, 3));
+                        sp.waterCustomShader = d.value("waterCustomShader", sp.waterCustomShader);
+                        sp.waterWaveHeight = Number(d.value("waterWaveHeight", sp.waterWaveHeight));
+                        sp.waterWaveSpeed = Number(d.value("waterWaveSpeed", sp.waterWaveSpeed));
+                        sp.waterWaveScale = Number(d.value("waterWaveScale", sp.waterWaveScale));
+                        sp.waterOpacity = Number(d.value("waterOpacity", sp.waterOpacity));
+                        sp.waterFoamWidth = Number(d.value("waterFoamWidth", sp.waterFoamWidth));
+                        if (d.contains("waterShallowColor"))
+                        {
+                            const auto c = Read3(d.at("waterShallowColor"));
+                            sp.waterShallowColor = { c.x, c.y, c.z };
+                        }
+                        if (d.contains("waterDeepColor"))
+                        {
+                            const auto c = Read3(d.at("waterDeepColor"));
+                            sp.waterDeepColor = { c.x, c.y, c.z };
+                        }
+                        if (d.contains("waterFoamColor"))
+                        {
+                            const auto c = Read3(d.at("waterFoamColor"));
+                            sp.waterFoamColor = { c.x, c.y, c.z };
+                        }
+                    }
+                    else if (key == "InGameStats")
+                    {
+                        auto& st = registry.AddComponent<InGameStatsComponent>(id);
+                        st.enabled = d.value("enabled", st.enabled);
+                        st.showFps = d.value("showFps", st.showFps);
+                        st.showFrameTime = d.value("showFrameTime", st.showFrameTime);
+                        st.showBackground = d.value("showBackground", st.showBackground);
+                        st.colorByPerformance = d.value("colorByPerformance", st.colorByPerformance);
+                        st.fontScale = Number(d.value("fontScale", st.fontScale));
+                        st.marginX = Number(d.value("marginX", st.marginX));
+                        st.marginY = Number(d.value("marginY", st.marginY));
+                        if (d.contains("textColor"))
+                        {
+                            st.textColor = Read4(d.at("textColor"));
+                        }
                     }
                     else if (key == "BoxCollider")
                     {
@@ -703,6 +1035,7 @@ namespace CrashOut
                         b.restitution = Number(d.at("restitution"));
                         b.density = Number(d.at("density"));
                         b.isSensor = d.at("is_sensor").get<bool>();
+                        b.enabled = d.value("enabled", true);
                         ValidateCollider(b, t);
                         // Runtime body/shape IDs stay null. Never deserialize them.
                     }
@@ -712,6 +1045,7 @@ namespace CrashOut
                         b.halfExtents = Read3(d.at("half_extents"));
                         b.localOffset = Read3(d.at("local_offset"));
                         b.isSensor = d.at("is_sensor").get<bool>();
+                        b.enabled = d.value("enabled", true);
                         ValidateStandaloneCollider(b);
                     }
                     else if (key == "DirectionalLight")
@@ -759,6 +1093,7 @@ namespace CrashOut
                         if (d.contains("pitch")) a.pitch = Number(d.at("pitch"));
                         if (d.contains("pan")) a.pan = Number(d.at("pan"));
                         if (d.contains("max_distance")) a.maxDistance = Number(d.at("max_distance"));
+                        a.enabled = d.value("enabled", true);
                         ValidateAudioSource(a);
                     }
                     else if (key == "Scripts")
@@ -839,13 +1174,18 @@ namespace CrashOut
         WriteJsonFile(Encode(scene), path);
     }
 
+    void SceneSerializer::WriteSnapshotFile(const std::string& data, const std::filesystem::path& path)
+    {
+        WriteTextFile(data, path);
+    }
+
 
     void SceneSerializer::SavePrefab(
         const Scene& scene,
         Entity root,
         const std::filesystem::path& path)
     {
-        WriteJsonFile(Json::parse(CopySubtree(scene, root)), path);
+        WriteTextFile(CopySubtree(scene, root), path);
     }
 
     std::string SceneSerializer::CopySubtree(const Scene& scene, Entity root)
@@ -887,13 +1227,19 @@ namespace CrashOut
     std::unique_ptr<Scene> SceneSerializer::LoadPrefab(
         const std::filesystem::path& path, ResourceManager& resources, Entity& root)
     {
-        std::ifstream file(path, std::ios::binary);
-
-        if (!file)
-            throw std::runtime_error(
-                "Cannot open prefab");
-
-        Json data = Json::parse(file);
+        Json data;
+        if (auto packed = AssetPack::ReadText(path))
+        {
+            data = Json::parse(*packed);
+        }
+        else
+        {
+            std::ifstream file(path, std::ios::binary);
+            if (!file)
+                throw std::runtime_error(
+                    "Cannot open prefab");
+            data = Json::parse(file);
+        }
         return DecodePrefab(data, resources, root);
     }
 
@@ -1000,6 +1346,9 @@ namespace CrashOut
                 copy.operator() < SphereColliderComponent > ();
                 copy.operator() < MeshColliderComponent > ();
                 copy.operator() < TerrainColliderComponent > ();
+                copy.operator() < TerrainObjectComponent > ();
+                copy.operator() < TerrainSplineComponent > ();
+                copy.operator() < InGameStatsComponent > ();
                 copy.operator() < AudioSourceComponent > ();
                 copy.operator() < ParticleSystemComponent > ();
                 copy.operator() < ScriptComponent > ();
@@ -1060,6 +1409,10 @@ namespace CrashOut
     std::unique_ptr<Scene> SceneSerializer::Load(const std::filesystem::path& path,
         ResourceManager& resources)
     {
+        if (auto packed = AssetPack::ReadText(path))
+        {
+            return Decode(Json::parse(*packed), resources);
+        }
         std::ifstream file(path, std::ios::binary);
         if (!file) throw std::runtime_error("Cannot open scene: " + path.string());
         return Decode(Json::parse(file), resources);

@@ -1,4 +1,5 @@
 #include "GpuSkinning.h"
+#include "Core/AssetPack.h"
 #include "Model.h"
 #include "DXError.h"
 #include <d3dcompiler.h>
@@ -81,14 +82,8 @@ namespace CrashOut
         // D3D11 disallows empty buffers. Empty ranges still perform zero iterations.
         if (flat.empty()) flat.push_back({0, 0});
 
-        ComPtr<ID3DBlob> code, errors;
-        const HRESULT hr = D3DCompileFromFile(shaderPath.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
-            "main", "cs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
-            0, code.GetAddressOf(), errors.GetAddressOf());
-        if (FAILED(hr) && errors)
-            throw std::runtime_error(std::string("Skinning shader: ") +
-                static_cast<const char*>(errors->GetBufferPointer()));
-        DX::Check(hr, "Compile skinning shader");
+        ComPtr<ID3DBlob> code = CrashOut::AssetPack::LoadOrCompileShader(
+            shaderPath, "main", "cs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3);
         DX::Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(),
             nullptr, myShader.ReleaseAndGetAddressOf()), "Create skinning compute shader");
 

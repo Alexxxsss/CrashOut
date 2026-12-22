@@ -28,8 +28,12 @@ int main()
             CHECK(desc.BindPoint==0);
             if(std::string(name)!="Pixel.hlsl")
             {
-                CHECK(SUCCEEDED(reflection->GetResourceBindingDescByName("gGroundTextures",&desc)));
-                CHECK(desc.BindPoint==16 && desc.BindCount==17);
+                for(UINT slot = 0; slot < 17; ++slot)
+                {
+                    const std::string bindingName = "gGroundTextures[" + std::to_string(slot) + "]";
+                    CHECK(SUCCEEDED(reflection->GetResourceBindingDescByName(bindingName.c_str(), &desc)));
+                    CHECK(desc.BindPoint == 16 + slot && desc.BindCount == 1);
+                }
                 CHECK(SUCCEEDED(reflection->GetResourceBindingDescByName("TerrainBuffer",&desc)));
                 CHECK(desc.BindPoint==4 && desc.Type==D3D_SIT_CBUFFER);
             }

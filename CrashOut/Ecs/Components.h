@@ -4,9 +4,11 @@
 #include <box3d/box3d.h>
 #include <memory>
 #include <string>
+#include <vector>
 #include <cmath>
 #include <map>
 #include <cstddef>
+#include <cstdint>
 #include "Registry.h"
 #include "Renderer/CameraBackground.h"
 #include "Renderer/PostProcessSettings.h"
@@ -23,6 +25,7 @@ class Model;
 struct NameComponent
 {
     std::string name = "Entity";
+    bool active = true;
 };
 
 struct CameraComponent
@@ -34,6 +37,7 @@ struct CameraComponent
     CameraBackground backgroundMode = CameraBackground::Color;
     DirectX::XMFLOAT3 backgroundColor = { 0.1f, 0.2f, 0.4f };
     bool postFx = false;
+    bool enabled = true;
 };
 
 // Attach to the same entity as a CameraComponent.
@@ -110,6 +114,7 @@ struct AudioSourceComponent
     float pitch = 1.0f; // Playback-rate multiplier: 0.5 to 2.0.
     float pan = 0.0f;   // 2D only: -1 left, +1 right.
     float maxDistance = 25.0f; // 3D only: linear falloff to silence.
+    bool enabled = true;
 
     // Commands are consumed by the scene audio system on its next update.
     void Play() { myCommand = Command::Play; }
@@ -133,6 +138,7 @@ struct MeshComponent
     std::shared_ptr<Model> model = nullptr;
     bool castShadows = true; 
     std::string assetPath; 
+    bool enabled = true;
 };
 
 // Serialized settings + independent runtime playback state.
@@ -205,6 +211,7 @@ struct BoxColliderComponent
     float restitution = 0.2f;
     float density = 1.0f;
     bool isSensor = false;
+    bool enabled = true;
 
     b3BodyId bodyId = b3_nullBodyId;
     b3ShapeId shapeId = b3_nullShapeId;
@@ -218,6 +225,7 @@ struct StandaloneBoxColliderComponent
     DirectX::XMFLOAT3 halfExtents = { 0.5f, 0.5f, 0.5f };
     DirectX::XMFLOAT3 localOffset = { 0.0f, 0.0f, 0.0f };
     bool isSensor = false;
+    bool enabled = true;
 };
 
 // Sphere is a primary rigid body (static or dynamic), like BoxCollider.
@@ -232,6 +240,7 @@ struct SphereColliderComponent
     float restitution = 0.2f;
     float density = 1.0f;
     bool isSensor = false;
+    bool enabled = true;
 };
 
 enum class MeshColliderDetail { Low, Medium, High };
@@ -240,12 +249,112 @@ struct MeshColliderComponent
     MeshColliderDetail detail = MeshColliderDetail::Low;
     float friction = 0.3f;
     float restitution = 0.0f;
+    bool enabled = true;
 };
 
 struct TerrainColliderComponent
 {
     float friction = 0.6f;
     float restitution = 0.0f;
+    bool enabled = true;
+};
+
+// Box footprint that flattens terrain beneath an object (e.g. a house) and
+// smoothly lifts/lowers surrounding ground to meet its base.
+struct TerrainObjectComponent
+{
+    DirectX::XMFLOAT3 halfExtents = { 2.0f, 1.0f, 2.0f };
+    DirectX::XMFLOAT3 localOffset = { 0.0f, 0.0f, 0.0f };
+    float blendRadius = 4.0f;
+    float heightOffset = 0.0f;
+    bool enabled = true;
+    bool clearFoliage = true;
+};
+
+enum class TerrainSplineMode : int
+{
+    River = 0,
+    Road = 1,
+    MountainRange = 2,
+    LakeCircle = 3
+};
+
+// Editable Catmull-Rom spline that carves rivers, builds roads, or raises
+// procedural mountain ranges on overlapping TerrainComponent entities.
+struct TerrainSplineComponent
+{
+    TerrainSplineMode mode = TerrainSplineMode::Road;
+    bool enabled = true;
+    bool followTerrain = false;
+    bool autoUpdateTerrain = false;
+    std::vector<DirectX::XMFLOAT3> points = {
+        { 0.0f, 0.0f, 0.0f },
+        { 12.0f, 0.0f, 8.0f },
+        { 24.0f, 0.0f, 0.0f }
+    };
+
+    // Shared controls
+    float width = 4.0f;
+    float blendWidth = 4.0f;
+    bool clearFoliage = true;
+
+    // River settings
+    float riverDepth = 3.0f;
+    float riverBankSlope = 1.6f;
+    float riverBedNoise = 0.25f;
+    int riverPaintLayer = -1;
+
+    // Road settings
+    float roadHeightOffset = 0.05f;
+    float roadFlatMargin = 1.5f;
+    float roadBlendSteepness = 1.0f;
+    int roadPaintLayer = -1;
+    float roadFoliageMinDistance = 0.8f;
+    float roadFoliageEdgeNoise = 1.5f;
+    float roadFoliageFalloffDistance = 3.0f;
+
+    // Generated Mountain Range settings
+    float mountainHeight = 18.0f;
+    float mountainRidgeSharpness = 1.4f;
+    float mountainNoiseStrength = 0.45f;
+    float mountainNoiseFrequency = 0.08f;
+    int mountainPaintLayer = -1;
+    uint32_t mountainSeed = 1337u;
+
+    // Lake Circle settings (closed Catmull-Rom basin)
+    float lakeDepth = 5.0f;
+    float lakeBankSlope = 1.35f;
+    float lakeBedNoise = 0.35f;
+    float lakeCircleRadius = 14.0f;
+    int lakePaintLayer = -1;
+
+    // Optional built-in water surface generated for River & Lake Circle splines.
+    bool createWater = false;
+    float waterLevelOffset = -0.35f;
+    CrashOut::TerrainWaterStyle waterStyle = CrashOut::TerrainWaterStyle::Stylized;
+    std::string waterCustomShader;
+    float waterWaveHeight = 0.10f;
+    float waterWaveSpeed = 1.0f;
+    float waterWaveScale = 0.35f;
+    float waterOpacity = 0.86f;
+    float waterFoamWidth = 1.2f;
+    std::array<float, 3> waterShallowColor{ 0.18f, 0.72f, 0.78f };
+    std::array<float, 3> waterDeepColor{ 0.04f, 0.22f, 0.42f };
+    std::array<float, 3> waterFoamColor{ 0.94f, 0.97f, 1.0f };
+};
+
+// Displays an in-game FPS / frame-time UI overlay in the top-right corner.
+struct InGameStatsComponent
+{
+    bool enabled = true;
+    bool showFps = true;
+    bool showFrameTime = false;
+    bool showBackground = true;
+    bool colorByPerformance = true;
+    float fontScale = 1.0f;
+    float marginX = 14.0f;
+    float marginY = 12.0f;
+    DirectX::XMFLOAT4 textColor = { 0.92f, 0.94f, 0.96f, 1.0f };
 };
 
 inline int PrimaryColliderCount(const Registry& registry, Entity id)
@@ -260,3 +369,24 @@ struct RelationshipComponent
 {
     Entity parent = 0;
 };
+
+// Unity-style activeInHierarchy check: returns false if this entity or any
+// ancestor has NameComponent::active == false.
+inline bool IsEntityActive(const Registry& registry, Entity entity)
+{
+    Entity current = entity;
+    int guard = 0;
+    while (current != 0 && guard++ < 256)
+    {
+        if (const auto* name = registry.GetComponent<NameComponent>(current))
+        {
+            if (!name->active)
+            {
+                return false;
+            }
+        }
+        const auto* rel = registry.GetComponent<RelationshipComponent>(current);
+        current = rel ? rel->parent : 0;
+    }
+    return true;
+}
