@@ -332,6 +332,19 @@ namespace CrashOut
                 {"foam_color", t.water.foamColor}
             };
         }
+        if(t.fog != TerrainFogSettings{})
+        {
+            result["fog"] = {
+                {"enabled", t.fog.enabled},
+                {"min_height", t.fog.minHeight},
+                {"max_height", t.fog.maxHeight},
+                {"edge_softness", t.fog.edgeSoftness},
+                {"density", t.fog.density},
+                {"start_distance", t.fog.startDistance},
+                {"max_opacity", t.fog.maxOpacity},
+                {"color", t.fog.color}
+            };
+        }
         if(t.autoGenerate || !t.generator.modifiers.empty() || t.generator.baseHeight!=0.f ||
             t.generator.heightScale!=1.f || t.generator.seed!=1337u)
         {
@@ -539,6 +552,18 @@ namespace CrashOut
             if(w.contains("shallow_color")) t.water.shallowColor=w.at("shallow_color").get<std::array<float,3>>();
             if(w.contains("deep_color")) t.water.deepColor=w.at("deep_color").get<std::array<float,3>>();
             if(w.contains("foam_color")) t.water.foamColor=w.at("foam_color").get<std::array<float,3>>();
+        }
+        if(j.contains("fog"))
+        {
+            const auto& f=j.at("fog");
+            t.fog.enabled=f.value("enabled",t.fog.enabled);
+            t.fog.minHeight=f.value("min_height",t.fog.minHeight);
+            t.fog.maxHeight=f.value("max_height",t.fog.maxHeight);
+            t.fog.edgeSoftness=f.value("edge_softness",t.fog.edgeSoftness);
+            t.fog.density=f.value("density",t.fog.density);
+            t.fog.startDistance=f.value("start_distance",t.fog.startDistance);
+            t.fog.maxOpacity=f.value("max_opacity",t.fog.maxOpacity);
+            if(f.contains("color")) t.fog.color=f.at("color").get<std::array<float,3>>();
         }
         auto readArray=[&](const char* key,auto& out)
         {

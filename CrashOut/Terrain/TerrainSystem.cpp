@@ -1629,7 +1629,7 @@ namespace CrashOut
 
         for(const auto& [oEntity, obj] : objPool->data)
         {
-            if(!obj.enabled || !IsEntityActive(registry, oEntity) || !registry.HasComponent<TransformComponent>(oEntity))
+            if(!obj.enabled || !obj.applied || !IsEntityActive(registry, oEntity) || !registry.HasComponent<TransformComponent>(oEntity))
             {
                 continue;
             }
@@ -1720,7 +1720,7 @@ namespace CrashOut
 
         for(const auto& [sEntity, sp] : splinePool->data)
         {
-            if(!sp.enabled || !IsEntityActive(registry, sEntity) || sp.points.size() < 2 || !registry.HasComponent<TransformComponent>(sEntity))
+            if(!sp.enabled || !sp.applied || !IsEntityActive(registry, sEntity) || sp.points.size() < 2 || !registry.HasComponent<TransformComponent>(sEntity))
             {
                 continue;
             }

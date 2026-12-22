@@ -31,4 +31,5 @@ private:
     bool myOpen = false;
     bool myRefreshOnOpen = false;
     bool myPackAssets = true;
+    bool myShowConsole = true;
 };

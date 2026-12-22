@@ -925,6 +925,26 @@ float4 main(PixelInput input) : SV_Target
                 changed|=ImGui::ColorEdit3("Deep color",t.water.deepColor.data());
                 changed|=ImGui::ColorEdit3("Foam color",t.water.foamColor.data());
                 ImGui::EndDisabled();
+
+                ImGui::SeparatorText("Height Fog");
+                changed|=ImGui::Checkbox("Enable height fog",&t.fog.enabled);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("Volumetric fog band placed between two heights relative to this terrain.");
+                ImGui::BeginDisabled(!t.fog.enabled);
+                ImGui::DragFloat("Min height",&t.fog.minHeight,0.25f,-512.0f,512.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::DragFloat("Max height",&t.fog.maxHeight,0.25f,-512.0f,512.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                if(t.fog.maxHeight < t.fog.minHeight) std::swap(t.fog.minHeight, t.fog.maxHeight);
+                ImGui::DragFloat("Edge softness",&t.fog.edgeSoftness,0.2f,0.0f,256.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::DragFloat("Fog density",&t.fog.density,0.002f,0.0f,2.0f,"%.4f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::DragFloat("Start distance",&t.fog.startDistance,0.5f,0.0f,2000.0f,"%.1f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::SliderFloat("Max opacity",&t.fog.maxOpacity,0.0f,1.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=ImGui::IsItemDeactivatedAfterEdit();
+                changed|=ImGui::ColorEdit3("Fog color",t.fog.color.data());
+                ImGui::EndDisabled();
                 ImGui::EndTabItem();
             }
             if(ImGui::BeginTabItem("Terrain"))
@@ -1233,7 +1253,9 @@ float4 main(PixelInput input) : SV_Target
                                 TerrainModifierTypeName(TerrainModifierType::Valley),
                                 TerrainModifierTypeName(TerrainModifierType::Plateau),
                                 TerrainModifierTypeName(TerrainModifierType::Caldera),
-                                TerrainModifierTypeName(TerrainModifierType::ConstantOffset)
+                                TerrainModifierTypeName(TerrainModifierType::ConstantOffset),
+                                TerrainModifierTypeName(TerrainModifierType::Smooth),
+                                TerrainModifierTypeName(TerrainModifierType::FlattenLowlands)
                             };
                             int typeIdx = static_cast<int>(mod.type);
                             if(ImGui::Combo("Type", &typeIdx, modTypes, IM_ARRAYSIZE(modTypes)))
@@ -1243,7 +1265,10 @@ float4 main(PixelInput input) : SV_Target
                                 changed = true;
                             }
 
-                            const bool isFilter = mod.type == TerrainModifierType::Terrace || mod.type == TerrainModifierType::Plateau;
+                            const bool isFilter = mod.type == TerrainModifierType::Terrace ||
+                                mod.type == TerrainModifierType::Plateau ||
+                                mod.type == TerrainModifierType::Smooth ||
+                                mod.type == TerrainModifierType::FlattenLowlands;
                             if(!isFilter)
                             {
                                 const char* blendModes[] = { "Add", "Subtract", "Multiply", "Max", "Min", "Replace" };
@@ -1283,14 +1308,33 @@ float4 main(PixelInput input) : SV_Target
                                 }
                                 if(ImGui::IsItemDeactivatedAfterEdit()) changed = true;
                             }
-                            else if(mod.type == TerrainModifierType::Plateau)
+                            else if(mod.type == TerrainModifierType::Plateau || mod.type == TerrainModifierType::FlattenLowlands)
                             {
-                                if(ImGui::DragFloat("Target height", &mod.parameterA, 0.5f, -256.0f, 256.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp))
+                                const char* heightLabel = (mod.type == TerrainModifierType::FlattenLowlands) ? "Plain height" : "Target height";
+                                if(ImGui::DragFloat(heightLabel, &mod.parameterA, 0.5f, -256.0f, 256.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp))
                                 {
                                     regenerate = true;
                                 }
                                 if(ImGui::IsItemDeactivatedAfterEdit()) changed = true;
                                 if(ImGui::DragFloat("Softness", &mod.parameterB, 0.2f, 0.1f, 64.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+                                {
+                                    regenerate = true;
+                                }
+                                if(ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+                                if(ImGui::SliderFloat("Mix", &mod.gain, 0.05f, 0.95f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+                                {
+                                    regenerate = true;
+                                }
+                                if(ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+                            }
+                            else if(mod.type == TerrainModifierType::Smooth)
+                            {
+                                if(ImGui::SliderFloat("Radius", &mod.parameterA, 1.0f, 6.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp))
+                                {
+                                    regenerate = true;
+                                }
+                                if(ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+                                if(ImGui::SliderFloat("Passes", &mod.parameterB, 1.0f, 8.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp))
                                 {
                                     regenerate = true;
                                 }

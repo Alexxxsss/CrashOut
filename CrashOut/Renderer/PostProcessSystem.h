@@ -8,11 +8,34 @@
 
 class Camera;
 
+struct RenderFogParams
+{
+    bool sceneEnabled = false;
+    int sceneMode = 0; // 0 = Exponential, 1 = Linear
+    DirectX::XMFLOAT3 sceneColor{ 0.70f, 0.78f, 0.88f };
+    float sceneDensity = 0.015f;
+    float sceneStart = 10.0f;
+    float sceneEnd = 220.0f;
+    float sceneMaxOpacity = 0.95f;
+    bool sceneAffectSkybox = false;
+
+    bool heightEnabled = false;
+    DirectX::XMFLOAT3 heightColor{ 0.82f, 0.88f, 0.94f };
+    float heightMin = -5.0f;
+    float heightMax = 14.0f;
+    float heightSoftness = 4.0f;
+    float heightDensity = 0.04f;
+    float heightStart = 4.0f;
+    float heightMaxOpacity = 0.90f;
+
+    bool AnyActive() const { return sceneEnabled || heightEnabled; }
+};
+
 // One instance per viewport; all history stays GPU-side and is reset on camera changes.
 class PostProcessSystem
 {
 public:
-    bool Begin(Renderer&, const Camera&, UINT width, UINT height, const void* scene);
+    bool Begin(Renderer&, const Camera&, UINT width, UINT height, const void* scene, const RenderFogParams* fog = nullptr);
     void End(Renderer&, const Camera&, ID3D11RenderTargetView* output);
     void ResetHistory() { myHistory = false; myExposureValid = false; }
     const std::string& GetError() const { return myError; }
@@ -45,4 +68,5 @@ private:
     bool myHistory = false, myExposureValid = false, myFailed = false;
     float myDelta = 0;
     std::chrono::steady_clock::time_point myLastFrame{};
+    RenderFogParams myFog{};
 };

@@ -6,6 +6,7 @@
 #include "AssetPath.h"
 #include "AssetPack.h"
 #include "../Scene/SceneSerializer.h"
+#include "../Ecs/TransformSystem.h"
 #include <algorithm>
 using namespace DirectX;
 
@@ -181,7 +182,41 @@ namespace CrashOut
             }
             catch (const std::exception& e) { mySkybox.Clear(); std::cerr << "[Skybox] " << e.what() << '\n'; }
         }
-        const bool postFx = myPostProcess.Begin(myRenderer, camera, GetWindowWidth(), GetWindowHeight(), &scene);
+        RenderFogParams fogParams{};
+        fogParams.sceneEnabled = scene.fog.enabled;
+        fogParams.sceneMode = scene.fog.mode;
+        fogParams.sceneColor = scene.fog.color;
+        fogParams.sceneDensity = scene.fog.density;
+        fogParams.sceneStart = scene.fog.startDistance;
+        fogParams.sceneEnd = scene.fog.endDistance;
+        fogParams.sceneMaxOpacity = scene.fog.maxOpacity;
+        fogParams.sceneAffectSkybox = scene.fog.affectSkybox;
+        if (auto* terrains = scene.GetRegistry().GetPool<TerrainComponent>())
+        {
+            for (auto& [tEntity, terrain] : terrains->data)
+            {
+                if (!terrain.enabled || !terrain.fog.enabled || !IsEntityActive(scene.GetRegistry(), tEntity))
+                {
+                    continue;
+                }
+                float baseY = 0.0f;
+                if (scene.GetRegistry().HasComponent<TransformComponent>(tEntity))
+                {
+                    const auto tw = CrashOut::TransformSystem::GetWorldMatrix(scene.GetRegistry(), tEntity);
+                    baseY = XMVectorGetY(tw.r[3]);
+                }
+                fogParams.heightEnabled = true;
+                fogParams.heightColor = { terrain.fog.color[0], terrain.fog.color[1], terrain.fog.color[2] };
+                fogParams.heightMin = terrain.fog.minHeight + baseY;
+                fogParams.heightMax = terrain.fog.maxHeight + baseY;
+                fogParams.heightSoftness = terrain.fog.edgeSoftness;
+                fogParams.heightDensity = terrain.fog.density;
+                fogParams.heightStart = terrain.fog.startDistance;
+                fogParams.heightMaxOpacity = terrain.fog.maxOpacity;
+                break;
+            }
+        }
+        const bool postFx = myPostProcess.Begin(myRenderer, camera, GetWindowWidth(), GetWindowHeight(), &scene, &fogParams);
         mySkybox.Draw(myRenderer, camera);
         myLightingSystem.SetAmbient(scene.ambientColor, scene.ambientIntensity);
         myRenderSystem.Render(scene.GetRegistry(), camera, GetShader(),

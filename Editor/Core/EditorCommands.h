@@ -37,6 +37,7 @@ namespace EditorHistory
         bool previewSkybox=true;
         DirectX::XMFLOAT3 ambientColor{};
         float ambientIntensity=0;
+        CrashOut::Scene::SceneFogSettings fog{};
         static SceneSettings Capture(const CrashOut::Scene& scene);
         bool operator==(const SceneSettings& other) const;
         void Apply(CrashOut::Scene& scene) const;

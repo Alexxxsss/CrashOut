@@ -269,6 +269,7 @@ struct TerrainObjectComponent
     float heightOffset = 0.0f;
     bool enabled = true;
     bool clearFoliage = true;
+    bool applied = true;
 };
 
 enum class TerrainSplineMode : int
@@ -287,6 +288,7 @@ struct TerrainSplineComponent
     bool enabled = true;
     bool followTerrain = false;
     bool autoUpdateTerrain = false;
+    bool applied = true;
     std::vector<DirectX::XMFLOAT3> points = {
         { 0.0f, 0.0f, 0.0f },
         { 12.0f, 0.0f, 8.0f },

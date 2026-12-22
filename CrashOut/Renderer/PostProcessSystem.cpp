@@ -15,8 +15,33 @@ namespace
         XMFLOAT4X4 inverseView, previousVP;
         XMFLOAT4 eye, size, grade, bloomAO, volumeLens, lensFinish, temporal, direction, projection, style;
         XMFLOAT4 lensFlare, lensWater, lensExtra;
+        XMFLOAT4 fogSceneColor, fogSceneParams, fogHeightColor, fogHeightBounds, fogHeightExtra;
     };
-    static_assert(sizeof(Constants) == 336);
+    static_assert(sizeof(Constants) == 416);
+
+    PostProcessSettings DisabledPostSettings()
+    {
+        PostProcessSettings blank;
+        blank.enabled = false;
+        blank.fxaa = false;
+        blank.autoExposure = false;
+        blank.colorGradingEnabled = false;
+        blank.bloomEnabled = false;
+        blank.ambientOcclusionEnabled = false;
+        blank.volumetricLightEnabled = false;
+        blank.depthOfFieldEnabled = false;
+        blank.motionBlurEnabled = false;
+        blank.vignetteEnabled = false;
+        blank.sharpeningEnabled = false;
+        blank.artStyleEnabled = false;
+        blank.lensFlareEnabled = false;
+        blank.lensDirtEnabled = false;
+        blank.rainDropsEnabled = false;
+        blank.chromaticAberrationEnabled = false;
+        blank.filmGrainEnabled = false;
+        blank.heatHazeEnabled = false;
+        return blank.Effective();
+    }
 
     ComPtr<ID3DBlob> Compile(const char* entry, const char* target)
     {
@@ -73,13 +98,16 @@ void PostProcessSystem::Init(ID3D11Device* device)
     DX::Check(device->CreateBuffer(&buffer, nullptr, myConstants.GetAddressOf()));
 }
 
-bool PostProcessSystem::Begin(Renderer& renderer, const Camera& camera, UINT w, UINT h, const void* scene)
+bool PostProcessSystem::Begin(Renderer& renderer, const Camera& camera, UINT w, UINT h, const void* scene, const RenderFogParams* fog)
 {
-    auto* p = camera.GetPostProcess();
-    if (!p || !w || !h || myFailed) { ResetHistory(); return false; }
-    if (!p->HasActiveEffects()) { ResetHistory(); return false; }
-    const auto effective = p->Effective();
-    p = &effective;
+    myFog = fog ? *fog : RenderFogParams{};
+    const bool hasFog = myFog.AnyActive();
+    auto* rawProfile = camera.GetPostProcess();
+    if (!w || !h || myFailed) { ResetHistory(); return false; }
+    const bool hasPost = rawProfile && rawProfile->HasActiveEffects();
+    if (!hasPost && !hasFog) { ResetHistory(); return false; }
+    const PostProcessSettings effective = hasPost ? rawProfile->Effective() : DisabledPostSettings();
+    const auto* p = &effective;
     auto now = std::chrono::steady_clock::now();
     myDelta = std::chrono::duration<float>(now - myLastFrame).count();
     myLastFrame = now;
@@ -93,7 +121,7 @@ bool PostProcessSystem::Begin(Renderer& renderer, const Camera& camera, UINT w, 
         Init(device);
         // FXAA/sharpening alone use exactly the original LDR scene format.
         // No composite or HDR tone mapping is necessary for these filters.
-        const bool composite = p->NeedsComposite();
+        const bool composite = p->NeedsComposite() || hasFog;
         myScene.Resize(renderer, w, h, composite);
         const UINT qw = (std::max)(1u, (w+3)/4), qh = (std::max)(1u, (h+3)/4);
         const bool needBloom = p->bloom > 0 || p->lensFlare > 0 || p->lensDirt > 0;
@@ -130,7 +158,8 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
 {
     CrashOut::Profiler::Scope timing(CrashOut::Profiler::Stage::PostProcess);
     auto* ctx = renderer.GetContext();
-    const auto p = camera.GetPostProcess()->Effective();
+    const auto* rawProfile = camera.GetPostProcess();
+    const auto p = (rawProfile && rawProfile->HasActiveEffects()) ? rawProfile->Effective() : DisabledPostSettings();
     const auto projection = camera.GetProjection();
     const auto vp = camera.GetView() * projection;
     const auto cameraWorld = XMMatrixInverse(nullptr, camera.GetView());
@@ -203,6 +232,36 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
         std::clamp(p.rainDropsSize, 0.25f, 3.0f),
         std::clamp(p.rainDropsRandomness, 0.0f, 1.0f),
         std::clamp(p.rainDropsDensity, 0.1f, 2.5f)
+    };
+    c.fogSceneColor = {
+        std::clamp(myFog.sceneColor.x, 0.0f, 1.0f),
+        std::clamp(myFog.sceneColor.y, 0.0f, 1.0f),
+        std::clamp(myFog.sceneColor.z, 0.0f, 1.0f),
+        myFog.sceneEnabled ? std::clamp(myFog.sceneMaxOpacity, 0.0f, 1.0f) : 0.0f
+    };
+    c.fogSceneParams = {
+        static_cast<float>(std::clamp(myFog.sceneMode, 0, 1)),
+        (std::max)(0.0f, myFog.sceneStart),
+        (std::max)(myFog.sceneStart + 0.001f, myFog.sceneEnd),
+        std::clamp(myFog.sceneDensity, 0.0f, 2.0f)
+    };
+    c.fogHeightColor = {
+        std::clamp(myFog.heightColor.x, 0.0f, 1.0f),
+        std::clamp(myFog.heightColor.y, 0.0f, 1.0f),
+        std::clamp(myFog.heightColor.z, 0.0f, 1.0f),
+        myFog.heightEnabled ? 1.0f : 0.0f
+    };
+    c.fogHeightBounds = {
+        myFog.heightMin,
+        myFog.heightMax,
+        (std::max)(0.05f, myFog.heightSoftness),
+        std::clamp(myFog.heightDensity, 0.0f, 2.0f)
+    };
+    c.fogHeightExtra = {
+        (std::max)(0.0f, myFog.heightStart),
+        std::clamp(myFog.heightMaxOpacity, 0.0f, 1.0f),
+        myFog.sceneAffectSkybox ? 1.0f : 0.0f,
+        0.0f
     };
     // Only the post slots are touched; lighting/shadow constants and map remain bound.
     ComPtr<ID3D11VertexShader> oldVS;
@@ -294,7 +353,8 @@ void PostProcessSystem::End(Renderer& renderer, const Camera& camera, ID3D11Rend
         }
     }
     const bool finish = p.NeedsFinalFilter();
-    if (p.NeedsComposite())
+    const bool runComposite = p.NeedsComposite() || myFog.AnyActive();
+    if (runComposite)
     {
         draw(finish ? myLdr.rtv.Get() : output,myWidth,myHeight,myComposite.Get(),myScene.GetSRV(),myScene.GetDepthSRV(),
             runBloom ? myBloom[0].srv.Get() : nullptr, exposure, p.volumetricLight > 0 ? myVolume[0].srv.Get() : nullptr);

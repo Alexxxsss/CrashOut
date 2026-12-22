@@ -252,11 +252,18 @@ namespace EditorHistory
     }
 
     SceneSettings SceneSettings::Capture(const CrashOut::Scene& s)
-    { return {s.GetName(),s.skyboxPath,s.previewSkybox,s.ambientColor,s.ambientIntensity}; }
+    { return {s.GetName(),s.skyboxPath,s.previewSkybox,s.ambientColor,s.ambientIntensity,s.fog}; }
     bool SceneSettings::operator==(const SceneSettings& o) const
-    { return name==o.name && skybox==o.skybox && previewSkybox==o.previewSkybox && V3(ambientColor)==V3(o.ambientColor) && ambientIntensity==o.ambientIntensity; }
+    {
+        return name==o.name && skybox==o.skybox && previewSkybox==o.previewSkybox &&
+            V3(ambientColor)==V3(o.ambientColor) && ambientIntensity==o.ambientIntensity &&
+            fog.enabled==o.fog.enabled && fog.mode==o.fog.mode &&
+            V3(fog.color)==V3(o.fog.color) && fog.density==o.fog.density &&
+            fog.startDistance==o.fog.startDistance && fog.endDistance==o.fog.endDistance &&
+            fog.maxOpacity==o.fog.maxOpacity && fog.affectSkybox==o.fog.affectSkybox;
+    }
     void SceneSettings::Apply(CrashOut::Scene& s) const
-    { s.SetName(name); s.skyboxPath=skybox; s.previewSkybox=previewSkybox; s.ambientColor=ambientColor; s.ambientIntensity=ambientIntensity; }
+    { s.SetName(name); s.skyboxPath=skybox; s.previewSkybox=previewSkybox; s.ambientColor=ambientColor; s.ambientIntensity=ambientIntensity; s.fog=fog; }
 
     TerrainPatch TerrainPatch::Between(const TerrainData& a,const TerrainData& b,TerrainEditScope scope,
         const std::unordered_set<int>* changedSamples)

@@ -124,6 +124,8 @@ namespace CrashOut
         Plateau,
         Caldera,
         ConstantOffset,
+        Smooth,
+        FlattenLowlands,
         Count
     };
     enum class TerrainModifierBlend
@@ -294,6 +296,19 @@ namespace CrashOut
         bool IsValid() const;
         bool operator==(const TerrainWaterSettings&) const = default;
     };
+    struct TerrainFogSettings
+    {
+        bool enabled = false;
+        float minHeight = -5.0f;
+        float maxHeight = 14.0f;
+        float edgeSoftness = 4.0f;
+        float density = 0.04f;
+        float startDistance = 4.0f;
+        float maxOpacity = 0.90f;
+        std::array<float, 3> color{ 0.82f, 0.88f, 0.94f };
+        bool IsValid() const;
+        bool operator==(const TerrainFogSettings&) const = default;
+    };
     const char* TerrainWaterStyleName(TerrainWaterStyle aStyle);
     struct TerrainSettings
     {
@@ -306,6 +321,7 @@ namespace CrashOut
         float foliageDistance = 60, treeDistance = 150;
         TerrainWind wind;
         TerrainWaterSettings water;
+        TerrainFogSettings fog;
         std::array<std::string,4> layers;
         std::array<std::array<float,2>,4> layerTileSizes{};
         bool textureListsEnabled = false;

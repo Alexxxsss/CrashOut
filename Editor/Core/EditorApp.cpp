@@ -12,6 +12,7 @@
 #include "HierarchyPanel/Hierarchy.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
+#include "Ecs/TransformSystem.h"
 #include "Particles/ParticleSystem.h"
 #include "Resources/ResourceManager.h"
 #include "Core/AssetPath.h"
@@ -1052,7 +1053,41 @@ int EditorApp::Update(std::chrono::steady_clock::time_point frameStart)
 			activeCamera = &gameCamera;
 		}
 
-        const bool postFx = postProcess.Begin(renderer, *activeCamera, width, height, &activeScene);
+        RenderFogParams fogParams{};
+        fogParams.sceneEnabled = activeScene.fog.enabled;
+        fogParams.sceneMode = activeScene.fog.mode;
+        fogParams.sceneColor = activeScene.fog.color;
+        fogParams.sceneDensity = activeScene.fog.density;
+        fogParams.sceneStart = activeScene.fog.startDistance;
+        fogParams.sceneEnd = activeScene.fog.endDistance;
+        fogParams.sceneMaxOpacity = activeScene.fog.maxOpacity;
+        fogParams.sceneAffectSkybox = activeScene.fog.affectSkybox;
+        if (auto* terrains = activeScene.GetRegistry().GetPool<TerrainComponent>())
+        {
+            for (auto& [tEntity, terrain] : terrains->data)
+            {
+                if (!terrain.enabled || !terrain.fog.enabled || !IsEntityActive(activeScene.GetRegistry(), tEntity))
+                {
+                    continue;
+                }
+                float baseY = 0.0f;
+                if (activeScene.GetRegistry().HasComponent<TransformComponent>(tEntity))
+                {
+                    const auto tw = CrashOut::TransformSystem::GetWorldMatrix(activeScene.GetRegistry(), tEntity);
+                    baseY = DirectX::XMVectorGetY(tw.r[3]);
+                }
+                fogParams.heightEnabled = true;
+                fogParams.heightColor = { terrain.fog.color[0], terrain.fog.color[1], terrain.fog.color[2] };
+                fogParams.heightMin = terrain.fog.minHeight + baseY;
+                fogParams.heightMax = terrain.fog.maxHeight + baseY;
+                fogParams.heightSoftness = terrain.fog.edgeSoftness;
+                fogParams.heightDensity = terrain.fog.density;
+                fogParams.heightStart = terrain.fog.startDistance;
+                fogParams.heightMaxOpacity = terrain.fog.maxOpacity;
+                break;
+            }
+        }
+        const bool postFx = postProcess.Begin(renderer, *activeCamera, width, height, &activeScene, &fogParams);
         if (!postFx) sceneTarget.Bind(renderer);
 
 		lightingSystem.SetAmbient(

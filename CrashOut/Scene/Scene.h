@@ -61,6 +61,19 @@ namespace CrashOut
         DirectX::XMFLOAT3 ambientColor = {1, 1, 1};
         float ambientIntensity = 0.15f;
 
+        struct SceneFogSettings
+        {
+            bool enabled = false;
+            int mode = 0; // 0 = Exponential, 1 = Linear
+            DirectX::XMFLOAT3 color = { 0.70f, 0.78f, 0.88f };
+            float density = 0.015f;
+            float startDistance = 10.0f;
+            float endDistance = 220.0f;
+            float maxOpacity = 0.95f;
+            bool affectSkybox = false;
+        };
+        SceneFogSettings fog;
+
     private:
         Entity AddDefaults(Entity entity, const std::string& name);
         std::string myName;

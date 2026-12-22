@@ -24,7 +24,12 @@ cbuffer PostBuffer : register(b4)
     float4 style;       // x: art style id (0..7), y: strength, z: parameter, w: bands/flags
     float4 lensFlare;   // x: flare strength, y: flare threshold, z: lens dirt strength, w: film grain
     float4 lensWater;   // x: rain drops strength, y: rain speed, z: chromatic aberration, w: barrel distortion
-    float4 lensExtra;   // x: heat haze strength, y: rain drop size, z: rain size randomness, w: rain density
+    float4 lensExtra;      // x: heat haze strength, y: rain drop size, z: rain size randomness, w: rain density
+    float4 fogSceneColor;  // rgb: scene fog color, a: enabled ? maxOpacity : 0
+    float4 fogSceneParams; // x: mode (0=exp, 1=linear), y: startDist, z: endDist, w: density
+    float4 fogHeightColor; // rgb: height fog color, a: enabled (0/1)
+    float4 fogHeightBounds;// x: minHeight, y: maxHeight, z: edgeSoftness, w: density
+    float4 fogHeightExtra; // x: startDist, y: maxOpacity, z: affectSkybox (0/1), w: unused
 };
 
 struct Fullscreen
@@ -910,6 +915,86 @@ float3 ComputeLensFlare(float2 uv, float flareStrength, float threshold)
     return clamp(flare * flareStrength, 0.0, 8.0);
 }
 
+float3 ApplyHeightAndSceneFog(float3 color, float2 uv, float depth)
+{
+    float3 result = color;
+    bool hasSceneFog = fogSceneColor.a > 0.0;
+    bool hasHeightFog = fogHeightColor.a > 0.5 && fogHeightBounds.w > 0.0 && fogHeightExtra.y > 0.0;
+    if (hasSceneFog || hasHeightFog)
+    {
+        float3 viewRay = float3((uv * float2(2.0, -2.0) + float2(-1.0, 1.0)) / projection.xy, 1.0);
+        float3 rayDir = normalize(mul(float4(viewRay, 0.0), inverseView).xyz);
+        float dist = (depth < 1.0) ? length(WorldOffset(uv, depth)) : 1000.0;
+
+        [branch] if (hasHeightFog)
+        {
+            float yMin = min(fogHeightBounds.x, fogHeightBounds.y);
+            float yMax = max(fogHeightBounds.x, fogHeightBounds.y);
+            float soft = max(0.05, fogHeightBounds.z);
+            float slabLo = yMin - soft;
+            float slabHi = yMax + soft;
+            float tStart = max(0.0, fogHeightExtra.x);
+            float tEnd = (depth < 1.0) ? dist : 600.0;
+
+            bool hitsSlab = true;
+            if (abs(rayDir.y) > 1e-5)
+            {
+                float t0 = (slabLo - eye.y) / rayDir.y;
+                float t1 = (slabHi - eye.y) / rayDir.y;
+                tStart = max(tStart, min(t0, t1));
+                tEnd = min(tEnd, max(t0, t1));
+            }
+            else if (eye.y < slabLo || eye.y > slabHi)
+            {
+                hitsSlab = false;
+            }
+
+            if (hitsSlab && tEnd > tStart)
+            {
+                float optical = 0.0;
+                const int kSteps = 12;
+                float stepLen = (tEnd - tStart) / float(kSteps);
+                [unroll] for (int s = 0; s < kSteps; ++s)
+                {
+                    float t = tStart + (float(s) + 0.5) * stepLen;
+                    float y = eye.y + rayDir.y * t;
+                    float bottomFade = smoothstep(slabLo, yMin, y);
+                    float topFade = 1.0 - smoothstep(yMax, slabHi, y);
+                    optical += (bottomFade * topFade) * stepLen * fogHeightBounds.w;
+                }
+                float hAlpha = saturate(1.0 - exp(-optical)) * saturate(fogHeightExtra.y);
+                result = lerp(result, fogHeightColor.rgb, hAlpha);
+            }
+        }
+
+        [branch] if (hasSceneFog)
+        {
+            float sAlpha = 0.0;
+            if (depth < 1.0)
+            {
+                float d = max(0.0, dist - fogSceneParams.y);
+                float amount = 0.0;
+                if (fogSceneParams.x > 0.5)
+                {
+                    amount = saturate((dist - fogSceneParams.y) / max(0.001, fogSceneParams.z - fogSceneParams.y));
+                }
+                else
+                {
+                    amount = 1.0 - exp(-d * fogSceneParams.w);
+                }
+                sAlpha = saturate(amount) * saturate(fogSceneColor.a);
+            }
+            else if (fogHeightExtra.z > 0.5)
+            {
+                float horizon = 1.0 - saturate(rayDir.y) * 0.55;
+                sAlpha = saturate(fogSceneColor.a) * horizon;
+            }
+            result = lerp(result, fogSceneColor.rgb, sAlpha);
+        }
+    }
+    return result;
+}
+
 float4 Composite(Fullscreen i) : SV_Target
 {
     float2 uv = i.uv;
@@ -991,6 +1076,10 @@ float4 Composite(Fullscreen i) : SV_Target
             float4 fog = UpsampleVolume(uv, depth, i.position.xy);
             color = color*(1-fog.a)+fog.rgb;
         }
+    }
+    [branch] if (fogSceneColor.a > 0.0 || (fogHeightColor.a > 0.5 && fogHeightBounds.w > 0.0))
+    {
+        color = ApplyHeightAndSceneFog(color, uv, DepthAt(uv));
     }
     color *= Exposure();
     float3 bloomSample = float3(0, 0, 0);

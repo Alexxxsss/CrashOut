@@ -6,24 +6,11 @@
 
 namespace CrashOut::UI
 {
-    inline bool DrawSplashOverlay(SplashPlayer& aPlayer, ResourceManager& aResources, ImVec2 aMin, ImVec2 aMax)
+    inline bool DrawSplashOverlay(SplashPlayer& aPlayer, ResourceManager&, ImVec2 aMin, ImVec2 aMax)
     {
         if (!aPlayer.IsActive())
         {
             return false;
-        }
-        if (aPlayer.CanSkipCurrent())
-        {
-            if (ImGui::IsKeyPressed(ImGuiKey_Space, false) ||
-                ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
-                ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-            {
-                aPlayer.SkipCurrent(aResources);
-                if (!aPlayer.IsActive())
-                {
-                    return false;
-                }
-            }
         }
 
         ImDrawList* draw = ImGui::GetForegroundDrawList();

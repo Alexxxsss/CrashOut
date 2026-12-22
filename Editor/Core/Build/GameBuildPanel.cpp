@@ -212,6 +212,57 @@ namespace
             throw std::system_error(GetLastError(), std::system_category(), "Cannot save executable icon");
     }
 
+    // Switches the exported executable PE subsystem between CUI (console window)
+    // and GUI (no console window at all), keeping the existing CRT entry point intact.
+    void SetExecutableConsole(const fs::path& executable, bool showConsole)
+    {
+        std::fstream file(executable, std::ios::in | std::ios::out | std::ios::binary);
+        if (!file)
+        {
+            throw std::runtime_error("Cannot open exported executable to configure console subsystem.");
+        }
+        IMAGE_DOS_HEADER dos{};
+        file.read(reinterpret_cast<char*>(&dos), sizeof(dos));
+        if (!file || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew <= 0)
+        {
+            throw std::runtime_error("Invalid PE DOS header on exported executable.");
+        }
+        file.seekg(dos.e_lfanew, std::ios::beg);
+        DWORD signature = 0;
+        IMAGE_FILE_HEADER coff{};
+        file.read(reinterpret_cast<char*>(&signature), sizeof(signature));
+        file.read(reinterpret_cast<char*>(&coff), sizeof(coff));
+        if (!file || signature != IMAGE_NT_SIGNATURE || coff.SizeOfOptionalHeader < sizeof(WORD))
+        {
+            throw std::runtime_error("Invalid PE NT header on exported executable.");
+        }
+        const std::streamoff optStart = static_cast<std::streamoff>(dos.e_lfanew) + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER);
+        file.seekg(optStart, std::ios::beg);
+        WORD magic = 0;
+        file.read(reinterpret_cast<char*>(&magic), sizeof(magic));
+        if (!file || (magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC && magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC))
+        {
+            throw std::runtime_error("Unsupported PE optional header format on exported executable.");
+        }
+        const std::streamoff subsystemOffset = optStart + (magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC
+            ? static_cast<std::streamoff>(offsetof(IMAGE_OPTIONAL_HEADER64, Subsystem))
+            : static_cast<std::streamoff>(offsetof(IMAGE_OPTIONAL_HEADER32, Subsystem)));
+        const std::streamoff checksumOffset = optStart + (magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC
+            ? static_cast<std::streamoff>(offsetof(IMAGE_OPTIONAL_HEADER64, CheckSum))
+            : static_cast<std::streamoff>(offsetof(IMAGE_OPTIONAL_HEADER32, CheckSum)));
+        const WORD targetSubsystem = showConsole ? IMAGE_SUBSYSTEM_WINDOWS_CUI : IMAGE_SUBSYSTEM_WINDOWS_GUI;
+        const DWORD zeroChecksum = 0;
+        file.seekp(subsystemOffset, std::ios::beg);
+        file.write(reinterpret_cast<const char*>(&targetSubsystem), sizeof(targetSubsystem));
+        file.seekp(checksumOffset, std::ios::beg);
+        file.write(reinterpret_cast<const char*>(&zeroChecksum), sizeof(zeroChecksum));
+        file.flush();
+        if (!file)
+        {
+            throw std::runtime_error("Failed to update PE subsystem on exported executable.");
+        }
+    }
+
     // Use filesystem identity so Windows case differences and junctions
     // cannot accidentally put the export inside its input directories.
     bool Inside(const fs::path& folder, const fs::path& root)
@@ -336,6 +387,11 @@ void GameBuildPanel::Draw(HWND owner, const CrashOut::Scene& scene, EditorDocume
         {
             ImGui::SetTooltip("Compiles shaders to bytecode, compresses (XPRESS_HUFF), obfuscates,\nand packs Assets, Scenes, and Shaders into a single game.pak file.");
         }
+        ImGui::Checkbox("Console in build", &myShowConsole);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        {
+            ImGui::SetTooltip("On: opens a console window when running the game executable.\nOff: launches cleanly with no console window.");
+        }
         ImGui::TextWrapped("Build uses saved scenes. Use an empty folder.");
         if (document.IsDirty()) ImGui::TextColored(ImVec4(1.f,.3f,.3f,1.f), "Save the current scene with Ctrl+S before building.");
         ImGui::BeginDisabled(document.IsDirty() || myStartScene.empty() || myOutputFolder.empty() || myGameName[0] == '\0');
@@ -410,6 +466,7 @@ void GameBuildPanel::ExportFiles()
     if (files.bad()) throw std::runtime_error("Cannot read export manifest.");
     if (!fs::is_regular_file(executable)) throw std::runtime_error("GameRuntime.exe missing from export manifest.");
     if (icon) EmbedIcon(executable, *icon);
+    SetExecutableConsole(executable, myShowConsole);
 
     if (myPackAssets)
     {

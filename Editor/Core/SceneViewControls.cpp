@@ -472,7 +472,22 @@ void SceneViewControls::DrawObjectMenus(CrashOut::Scene& scene, EditorDocument& 
         ImGui::BeginDisabled(!allowed);
         if (ImGui::Button("Delete") && allowed && document.PrepareDelete(scene,deleteEntity))
         {
+            bool hadSpline = false;
+            bool hadObject = false;
+            for (Entity sub : scene.GetSubtree(deleteEntity))
+            {
+                hadSpline |= scene.GetRegistry().HasComponent<TerrainSplineComponent>(sub);
+                hadObject |= scene.GetRegistry().HasComponent<TerrainObjectComponent>(sub);
+            }
             scene.DestroyEntity(deleteEntity);
+            if (hadSpline)
+            {
+                CrashOut::TerrainSystem::ApplyTerrainSplines(scene.GetRegistry(), 0, true);
+            }
+            if (hadObject)
+            {
+                CrashOut::TerrainSystem::ApplyTerrainObjects(scene.GetRegistry(), 0);
+            }
             if (!scene.GetRegistry().HasEntity(selection)) selection=0;
             document.RecordStructure(scene);
             deleteEntity=0;

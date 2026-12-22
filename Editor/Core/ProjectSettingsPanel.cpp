@@ -251,7 +251,6 @@ void ProjectSettingsPanel::Draw(HWND owner, Renderer& renderer, bool disabled)
                     ImGui::TextDisabled("MP4 Video Options");
                     ImGui::SliderFloat("Playback Speed", &item.playbackSpeed, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::ColorEdit3("Base Color", item.baseColor.data());
-                    ImGui::Checkbox("Skippable (Space / Enter / Esc)", &item.skippable);
                 }
                 else
                 {
@@ -260,7 +259,6 @@ void ProjectSettingsPanel::Draw(HWND owner, Renderer& renderer, bool disabled)
                     ImGui::DragFloat("Fade In", &item.fadeIn, 0.05f, 0.0f, 15.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::DragFloat("Fade Out", &item.fadeOut, 0.05f, 0.0f, 15.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::ColorEdit3("Base Color", item.baseColor.data());
-                    ImGui::Checkbox("Skippable (Space / Enter / Esc)", &item.skippable);
                 }
             }
             ImGui::Spacing();
@@ -345,6 +343,32 @@ void ProjectSettingsPanel::DrawScene(HWND owner, Renderer& renderer, CrashOut::S
         if (ImGui::IsItemDeactivatedAfterEdit()) document.RecordSettings(scene);
         ImGui::DragFloat("Ambient Intensity",&scene.ambientIntensity,0.01f,0,10,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemDeactivatedAfterEdit()) document.RecordSettings(scene);
+        ImGui::SeparatorText("Fog");
+        if (ImGui::Checkbox("Enable Fog", &scene.fog.enabled)) document.RecordSettings(scene);
+        ImGui::BeginDisabled(!scene.fog.enabled);
+        const char* fogModes[] = { "Exponential", "Linear" };
+        if (ImGui::Combo("Fog Mode", &scene.fog.mode, fogModes, IM_ARRAYSIZE(fogModes))) document.RecordSettings(scene);
+        ImGui::ColorEdit3("Fog Color", &scene.fog.color.x);
+        if (ImGui::IsItemDeactivatedAfterEdit()) document.RecordSettings(scene);
+        if (scene.fog.mode == 0)
+        {
+            ImGui::DragFloat("Fog Density", &scene.fog.density, 0.001f, 0.0f, 1.0f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemDeactivatedAfterEdit()) document.RecordSettings(scene);
+            ImGui::DragFloat("Start Distance", &scene.fog.startDistance, 0.5f, 0.0f, 2000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemDeactivatedAfterEdit()) document.RecordSettings(scene);
+        }
+        else
+        {
+            ImGui::DragFloat("Start Distance", &scene.fog.startDistance, 0.5f, 0.0f, 5000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemDeactivatedAfterEdit()) document.RecordSettings(scene);
+            ImGui::DragFloat("End Distance", &scene.fog.endDistance, 1.0f, 0.1f, 10000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemDeactivatedAfterEdit()) document.RecordSettings(scene);
+            if (scene.fog.endDistance < scene.fog.startDistance + 0.1f) scene.fog.endDistance = scene.fog.startDistance + 0.1f;
+        }
+        ImGui::SliderFloat("Max Opacity", &scene.fog.maxOpacity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemDeactivatedAfterEdit()) document.RecordSettings(scene);
+        if (ImGui::Checkbox("Affect Skybox", &scene.fog.affectSkybox)) document.RecordSettings(scene);
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
         if (document.IsPrefab()) ImGui::TextDisabled("Environment belongs to the scene, not the prefab.");
         if (!mySceneStatus.empty()) ImGui::TextWrapped("%s",mySceneStatus.c_str());

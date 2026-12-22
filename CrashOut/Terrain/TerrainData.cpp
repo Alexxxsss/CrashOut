@@ -95,6 +95,19 @@ namespace CrashOut
                color(deepColor) &&
                color(foamColor);
     }
+    bool TerrainFogSettings::IsValid() const
+    {
+        auto range=[](float v,float lo,float hi){return std::isfinite(v)&&v>=lo&&v<=hi;};
+        return range(minHeight, -512.f, 512.f) &&
+               range(maxHeight, -512.f, 512.f) &&
+               range(edgeSoftness, 0.f, 256.f) &&
+               range(density, 0.f, 2.f) &&
+               range(startDistance, 0.f, 2000.f) &&
+               range(maxOpacity, 0.f, 1.f) &&
+               range(color[0], 0.f, 1.f) &&
+               range(color[1], 0.f, 1.f) &&
+               range(color[2], 0.f, 1.f);
+    }
     std::array<float,2> TerrainWind::Sample(float x,float z,double seconds,float influence) const
     {
         if(!enabled || strength<=0 || influence<=0 || !IsValid() ||
@@ -292,8 +305,8 @@ namespace CrashOut
             const int z0 = static_cast<int>(std::floor(aZ));
             const float fx = aX - static_cast<float>(x0);
             const float fz = aZ - static_cast<float>(z0);
-            const float u = fx * fx * (3.0f - 2.0f * fx);
-            const float v = fz * fz * (3.0f - 2.0f * fz);
+            const float u = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
+            const float v = fz * fz * fz * (fz * (fz * 6.0f - 15.0f) + 10.0f);
 
             auto corner = [&](int aCx, int aCz) -> float
             {
@@ -318,25 +331,96 @@ namespace CrashOut
             float norm = 0.0f;
             float amplitude = 1.0f;
             float frequency = aMod.frequency;
+            float rx = aX;
+            float rz = aZ;
+            float ridgeWeight = 1.0f;
+            constexpr float kSoftRidgeEps = 0.010f;
+            const float kSoftRidgeBase = std::sqrt(kSoftRidgeEps);
+            const float kSoftRidgeInv = 1.0f / (std::sqrt(1.0f + kSoftRidgeEps) - kSoftRidgeBase);
+            constexpr float kSoftBillowEps = 0.025f;
+            const float kSoftBillowBase = std::sqrt(kSoftBillowEps);
+            const float kSoftBillowInv = 1.0f / (std::sqrt(1.0f + kSoftBillowEps) - kSoftBillowBase);
             for(int octave = 0; octave < aMod.octaves; ++octave)
             {
-                const float n = ValueNoise2D(aX * frequency, aZ * frequency, aSeed + static_cast<uint32_t>(octave) * 1013u);
+                const float n = ValueNoise2D(rx * frequency, rz * frequency, aSeed + static_cast<uint32_t>(octave) * 1013u);
                 float contribution = n;
                 if(aMode == 1)
                 {
-                    contribution = 1.0f - std::abs(n);
-                    contribution = contribution * contribution;
+                    // Crisp-yet-natural ridged multifractal: slight rounding prevents 1-vertex needles while keeping mountain spines sharp.
+                    const float softAbs = (std::sqrt(n * n + kSoftRidgeEps) - kSoftRidgeBase) * kSoftRidgeInv;
+                    float ridge = std::clamp(1.0f - softAbs, 0.0f, 1.0f);
+                    ridge = ridge * ridge;
+                    contribution = ridge * ridgeWeight;
+                    ridgeWeight = std::clamp(contribution * 1.9f, 0.12f, 1.0f);
                 }
                 else if(aMode == 2)
                 {
-                    contribution = std::abs(n);
+                    // Smooth billow noise without sharp V-creases at zero crossings.
+                    contribution = (std::sqrt(n * n + kSoftBillowEps) - kSoftBillowBase) * kSoftBillowInv;
                 }
                 sum += contribution * amplitude;
                 norm += amplitude;
+                // Rotate and offset each octave to avoid grid-aligned bumps.
+                const float nextRx = rx * 0.8f - rz * 0.6f + 19.3f;
+                const float nextRz = rx * 0.6f + rz * 0.8f - 11.7f;
+                rx = nextRx;
+                rz = nextRz;
                 frequency *= aMod.lacunarity;
                 amplitude *= aMod.gain;
             }
             return norm > 0.0f ? (sum / norm) : 0.0f;
+        }
+        void ApplySmoothPass(std::vector<float>& aGrid, int aWidth, int aDepth, const TerrainModifier& aMod)
+        {
+            const int strideX = aWidth + 1;
+            const int radius = std::clamp(static_cast<int>(std::round(aMod.parameterA)), 1, 6);
+            const int passes = std::clamp(static_cast<int>(std::round(aMod.parameterB)), 1, 8);
+            const float mix = std::clamp(aMod.gain, 0.0f, 1.0f);
+            if(mix <= 0.0001f || aWidth <= 0 || aDepth <= 0)
+            {
+                return;
+            }
+            std::vector<float> original = aGrid;
+            std::vector<float> temp(aGrid.size(), 0.0f);
+            for(int p = 0; p < passes; ++p)
+            {
+                // Horizontal separable pass.
+                for(int z = 0; z <= aDepth; ++z)
+                {
+                    const int row = z * strideX;
+                    for(int x = 0; x <= aWidth; ++x)
+                    {
+                        const int x0 = (std::max)(0, x - radius);
+                        const int x1 = (std::min)(aWidth, x + radius);
+                        float acc = 0.0f;
+                        for(int sx = x0; sx <= x1; ++sx)
+                        {
+                            acc += aGrid[static_cast<size_t>(row + sx)];
+                        }
+                        temp[static_cast<size_t>(row + x)] = acc / static_cast<float>(x1 - x0 + 1);
+                    }
+                }
+                // Vertical separable pass.
+                for(int z = 0; z <= aDepth; ++z)
+                {
+                    const int z0 = (std::max)(0, z - radius);
+                    const int z1 = (std::min)(aDepth, z + radius);
+                    const float invCount = 1.0f / static_cast<float>(z1 - z0 + 1);
+                    for(int x = 0; x <= aWidth; ++x)
+                    {
+                        float acc = 0.0f;
+                        for(int sz = z0; sz <= z1; ++sz)
+                        {
+                            acc += temp[static_cast<size_t>(sz * strideX + x)];
+                        }
+                        aGrid[static_cast<size_t>(z * strideX + x)] = acc * invCount;
+                    }
+                }
+            }
+            for(size_t i = 0; i < aGrid.size(); ++i)
+            {
+                aGrid[i] = std::lerp(original[i], aGrid[i], mix);
+            }
         }
         float EvaluateModifier(float aCurrent, float aX, float aZ, float aWidth, float aDepth, const TerrainModifier& aMod, uint32_t aGlobalSeed)
         {
@@ -365,6 +449,14 @@ namespace CrashOut
                 const float softness = (std::max)(0.01f, aMod.parameterB);
                 const float blendFactor = std::clamp((aCurrent - target) / softness, 0.0f, 1.0f);
                 return std::lerp(aCurrent, target, blendFactor * std::clamp(aMod.gain, 0.0f, 1.0f));
+            }
+            if(aMod.type == TerrainModifierType::FlattenLowlands)
+            {
+                const float target = aMod.parameterA;
+                const float softness = (std::max)(0.01f, aMod.parameterB);
+                const float t = std::clamp((target + softness - aCurrent) / (softness * 2.0f), 0.0f, 1.0f);
+                const float smooth = t * t * (3.0f - 2.0f * t);
+                return std::lerp(aCurrent, target, smooth * std::clamp(aMod.gain, 0.0f, 1.0f));
             }
 
             float value = 0.0f;
@@ -888,6 +980,14 @@ namespace CrashOut
         {
             return "Height Offset";
         }
+        case TerrainModifierType::Smooth:
+        {
+            return "Smooth (Soften Peaks)";
+        }
+        case TerrainModifierType::FlattenLowlands:
+        {
+            return "Flatten Lowlands (Plains)";
+        }
         default:
         {
             return "Modifier";
@@ -1047,21 +1147,26 @@ namespace CrashOut
         {
         case TerrainTemplate::Islands:
         {
-            settings.baseHeight = 4.0f;
+            settings.baseHeight = 3.0f;
             settings.modifiers = {
-                makeMod("Island Shape", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 24.0f, 0.025f, 5, 0.5f, 0.35f, 0.5f, 101u),
-                makeMod("Soft Hills", TerrainModifierType::BillowHills, TerrainModifierBlend::Add, 8.0f, 0.055f, 4, 0.5f, 0.35f, 0.45f, 202u),
-                makeMod("Ocean Falloff", TerrainModifierType::IslandFalloff, TerrainModifierBlend::Subtract, 30.0f, 0.02f, 1, 0.80f, 2.2f, 0.5f, 303u)
+                makeMod("Island Shape", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 24.0f, 0.011f, 5, 0.5f, 0.35f, 0.45f, 101u),
+                makeMod("Soft Hills", TerrainModifierType::BillowHills, TerrainModifierBlend::Add, 6.5f, 0.019f, 4, 0.5f, 0.35f, 0.44f, 202u),
+                makeMod("Coastal Plains", TerrainModifierType::FlattenLowlands, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 2.5f, 6.0f, 0.48f, 205u),
+                makeMod("Ocean Falloff", TerrainModifierType::IslandFalloff, TerrainModifierBlend::Subtract, 26.0f, 0.02f, 1, 0.84f, 2.4f, 0.5f, 303u),
+                makeMod("Light Smooth", TerrainModifierType::Smooth, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 1.0f, 1.0f, 0.35f, 304u)
             };
             break;
         }
         case TerrainTemplate::Continents:
         {
-            settings.baseHeight = 6.0f;
+            settings.baseHeight = 4.0f;
             settings.modifiers = {
-                makeMod("Continent Base", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 28.0f, 0.012f, 6, 0.5f, 0.35f, 0.52f, 111u),
-                makeMod("Mountain Spine", TerrainModifierType::RidgedMountains, TerrainModifierBlend::Add, 22.0f, 0.024f, 5, 0.5f, 0.35f, 0.5f, 222u),
-                makeMod("Coastal Drop", TerrainModifierType::IslandFalloff, TerrainModifierBlend::Subtract, 18.0f, 0.02f, 1, 1.05f, 2.6f, 0.5f, 333u)
+                makeMod("Continent Base", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 26.0f, 0.0085f, 5, 0.5f, 0.35f, 0.45f, 111u),
+                makeMod("Mountain Ranges", TerrainModifierType::RidgedMountains, TerrainModifierBlend::Add, 21.0f, 0.011f, 5, 0.5f, 0.35f, 0.46f, 222u),
+                makeMod("Lowland Plains", TerrainModifierType::FlattenLowlands, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 6.5f, 8.5f, 0.60f, 225u),
+                makeMod("Rolling Detail", TerrainModifierType::BillowHills, TerrainModifierBlend::Add, 4.0f, 0.018f, 3, 0.5f, 0.35f, 0.42f, 226u),
+                makeMod("Coastal Drop", TerrainModifierType::IslandFalloff, TerrainModifierBlend::Subtract, 16.0f, 0.02f, 1, 1.08f, 2.8f, 0.5f, 333u),
+                makeMod("Light Smooth", TerrainModifierType::Smooth, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 1.0f, 1.0f, 0.34f, 334u)
             };
             break;
         }
@@ -1069,9 +1174,11 @@ namespace CrashOut
         {
             settings.baseHeight = 0.0f;
             settings.modifiers = {
-                makeMod("Valley Walls", TerrainModifierType::Valley, TerrainModifierBlend::Add, 36.0f, 0.02f, 1, 0.45f, 18.0f, 0.5f, 121u),
-                makeMod("Side Ridges", TerrainModifierType::RidgedMountains, TerrainModifierBlend::Add, 12.0f, 0.026f, 5, 0.5f, 0.35f, 0.48f, 231u),
-                makeMod("Floor Detail", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 5.0f, 0.045f, 4, 0.5f, 0.35f, 0.5f, 341u)
+                makeMod("Valley Walls", TerrainModifierType::Valley, TerrainModifierBlend::Add, 34.0f, 0.02f, 1, 0.52f, 18.0f, 0.5f, 121u),
+                makeMod("Side Ridges", TerrainModifierType::RidgedMountains, TerrainModifierBlend::Add, 13.0f, 0.013f, 4, 0.5f, 0.35f, 0.45f, 231u),
+                makeMod("Flat Valley Floor", TerrainModifierType::FlattenLowlands, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 2.0f, 6.0f, 0.68f, 340u),
+                makeMod("Floor Detail", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 3.0f, 0.019f, 3, 0.5f, 0.35f, 0.42f, 341u),
+                makeMod("Light Smooth", TerrainModifierType::Smooth, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 1.0f, 1.0f, 0.34f, 342u)
             };
             break;
         }
@@ -1079,8 +1186,10 @@ namespace CrashOut
         {
             settings.baseHeight = 0.0f;
             settings.modifiers = {
-                makeMod("Alpine Peaks", TerrainModifierType::RidgedMountains, TerrainModifierBlend::Add, 46.0f, 0.022f, 6, 0.5f, 0.35f, 0.52f, 401u),
-                makeMod("Foothills", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 16.0f, 0.018f, 5, 0.5f, 0.35f, 0.5f, 402u)
+                makeMod("Alpine Peaks", TerrainModifierType::RidgedMountains, TerrainModifierBlend::Add, 42.0f, 0.011f, 5, 0.5f, 0.35f, 0.48f, 401u),
+                makeMod("Foothills", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 16.0f, 0.009f, 4, 0.5f, 0.35f, 0.45f, 402u),
+                makeMod("Valley Meadows", TerrainModifierType::FlattenLowlands, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 8.0f, 9.0f, 0.42f, 403u),
+                makeMod("Light Smooth", TerrainModifierType::Smooth, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 1.0f, 1.0f, 0.25f, 404u)
             };
             break;
         }
@@ -1088,8 +1197,10 @@ namespace CrashOut
         {
             settings.baseHeight = 2.0f;
             settings.modifiers = {
-                makeMod("Gentle Hills", TerrainModifierType::BillowHills, TerrainModifierBlend::Add, 13.0f, 0.020f, 4, 0.5f, 0.35f, 0.46f, 501u),
-                makeMod("Ground Undulation", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 8.0f, 0.036f, 4, 0.5f, 0.35f, 0.45f, 502u)
+                makeMod("Gentle Hills", TerrainModifierType::BillowHills, TerrainModifierBlend::Add, 11.0f, 0.012f, 4, 0.5f, 0.35f, 0.43f, 501u),
+                makeMod("Ground Undulation", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 6.0f, 0.018f, 3, 0.5f, 0.35f, 0.42f, 502u),
+                makeMod("Meadow Flats", TerrainModifierType::FlattenLowlands, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 2.5f, 6.0f, 0.35f, 503u),
+                makeMod("Light Smooth", TerrainModifierType::Smooth, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 1.0f, 2.0f, 0.44f, 504u)
             };
             break;
         }
@@ -1097,10 +1208,11 @@ namespace CrashOut
         {
             settings.baseHeight = 12.0f;
             settings.modifiers = {
-                makeMod("Mesa Mass", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 24.0f, 0.020f, 4, 0.5f, 0.35f, 0.5f, 601u),
-                makeMod("Rock Strata", TerrainModifierType::Terrace, TerrainModifierBlend::Replace, 28.0f, 0.02f, 1, 5.0f, 0.85f, 0.82f, 602u),
-                makeMod("Central Canyon", TerrainModifierType::Valley, TerrainModifierBlend::Subtract, 26.0f, 0.02f, 1, 0.24f, 32.0f, 0.5f, 603u),
-                makeMod("Cap Plateau", TerrainModifierType::Plateau, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 22.0f, 2.0f, 0.85f, 604u)
+                makeMod("Mesa Mass", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 24.0f, 0.011f, 4, 0.5f, 0.35f, 0.45f, 601u),
+                makeMod("Rock Strata", TerrainModifierType::Terrace, TerrainModifierBlend::Replace, 28.0f, 0.02f, 1, 5.0f, 0.78f, 0.80f, 602u),
+                makeMod("Central Canyon", TerrainModifierType::Valley, TerrainModifierBlend::Subtract, 24.0f, 0.02f, 1, 0.26f, 32.0f, 0.5f, 603u),
+                makeMod("Cap Plateau", TerrainModifierType::Plateau, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 20.0f, 2.5f, 0.85f, 604u),
+                makeMod("Light Smooth", TerrainModifierType::Smooth, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 1.0f, 1.0f, 0.22f, 605u)
             };
             break;
         }
@@ -1108,10 +1220,11 @@ namespace CrashOut
         {
             settings.baseHeight = 0.0f;
             settings.modifiers = {
-                makeMod("Volcano Cone", TerrainModifierType::Caldera, TerrainModifierBlend::Add, 44.0f, 0.02f, 1, 0.44f, 0.78f, 0.5f, 701u),
-                makeMod("Lava Ridges", TerrainModifierType::RidgedMountains, TerrainModifierBlend::Add, 11.0f, 0.038f, 5, 0.5f, 0.35f, 0.48f, 702u),
-                makeMod("Ash Detail", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 5.0f, 0.065f, 4, 0.5f, 0.35f, 0.5f, 703u),
-                makeMod("Base Falloff", TerrainModifierType::IslandFalloff, TerrainModifierBlend::Subtract, 14.0f, 0.02f, 1, 1.02f, 2.0f, 0.5f, 704u)
+                makeMod("Volcano Cone", TerrainModifierType::Caldera, TerrainModifierBlend::Add, 44.0f, 0.02f, 1, 0.46f, 0.78f, 0.5f, 701u),
+                makeMod("Lava Ridges", TerrainModifierType::RidgedMountains, TerrainModifierBlend::Add, 11.0f, 0.017f, 4, 0.5f, 0.35f, 0.44f, 702u),
+                makeMod("Ash Detail", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 3.8f, 0.030f, 3, 0.5f, 0.35f, 0.42f, 703u),
+                makeMod("Base Falloff", TerrainModifierType::IslandFalloff, TerrainModifierBlend::Subtract, 14.0f, 0.02f, 1, 1.04f, 2.2f, 0.5f, 704u),
+                makeMod("Light Smooth", TerrainModifierType::Smooth, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 1.0f, 1.0f, 0.32f, 705u)
             };
             break;
         }
@@ -1119,9 +1232,10 @@ namespace CrashOut
         {
             settings.baseHeight = 1.0f;
             settings.modifiers = {
-                makeMod("Dune Sweeps", TerrainModifierType::RidgedMountains, TerrainModifierBlend::Add, 16.0f, 0.017f, 3, 0.5f, 0.35f, 0.42f, 901u),
-                makeMod("Soft Drifts", TerrainModifierType::BillowHills, TerrainModifierBlend::Add, 7.5f, 0.028f, 3, 0.5f, 0.35f, 0.44f, 902u),
-                makeMod("Wind Ripples", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 1.8f, 0.095f, 3, 0.5f, 0.35f, 0.40f, 903u)
+                makeMod("Soft Drifts", TerrainModifierType::BillowHills, TerrainModifierBlend::Add, 12.0f, 0.010f, 3, 0.5f, 0.35f, 0.40f, 902u),
+                makeMod("Dune Sweeps", TerrainModifierType::RidgedMountains, TerrainModifierBlend::Add, 10.5f, 0.012f, 3, 0.5f, 0.35f, 0.40f, 901u),
+                makeMod("Wind Ripples", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 1.6f, 0.032f, 3, 0.5f, 0.35f, 0.38f, 903u),
+                makeMod("Light Smooth", TerrainModifierType::Smooth, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 2.0f, 1.0f, 0.50f, 904u)
             };
             break;
         }
@@ -1130,8 +1244,9 @@ namespace CrashOut
         {
             settings.baseHeight = 0.0f;
             settings.modifiers = {
-                makeMod("Subtle Rolling", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 3.5f, 0.018f, 3, 0.5f, 0.35f, 0.45f, 801u),
-                makeMod("Meadow Detail", TerrainModifierType::BillowHills, TerrainModifierBlend::Add, 1.5f, 0.045f, 2, 0.5f, 0.35f, 0.40f, 802u)
+                makeMod("Subtle Rolling", TerrainModifierType::FbmNoise, TerrainModifierBlend::Add, 2.8f, 0.010f, 3, 0.5f, 0.35f, 0.41f, 801u),
+                makeMod("Meadow Detail", TerrainModifierType::BillowHills, TerrainModifierBlend::Add, 1.4f, 0.020f, 2, 0.5f, 0.35f, 0.38f, 802u),
+                makeMod("Light Smooth", TerrainModifierType::Smooth, TerrainModifierBlend::Replace, 1.0f, 0.02f, 1, 1.0f, 1.0f, 0.45f, 803u)
             };
             break;
         }
@@ -1152,23 +1267,39 @@ namespace CrashOut
         const float localDepth = LocalDepth();
         const bool separate = SeparateTextureMap();
 
+        const int gridStride = w + 1;
+        std::vector<float> heightGrid(static_cast<size_t>(gridStride) * static_cast<size_t>(d + 1), generator.baseHeight);
+        for(const auto& mod : generator.modifiers)
+        {
+            if(!mod.enabled)
+            {
+                continue;
+            }
+            if(mod.type == TerrainModifierType::Smooth)
+            {
+                ApplySmoothPass(heightGrid, w, d, mod);
+                continue;
+            }
+            for(int z = 0; z <= d; ++z)
+            {
+                const float pz = static_cast<float>(z) * cell;
+                const size_t row = static_cast<size_t>(z * gridStride);
+                for(int x = 0; x <= w; ++x)
+                {
+                    const float px = static_cast<float>(x) * cell;
+                    heightGrid[row + static_cast<size_t>(x)] = EvaluateModifier(
+                        heightGrid[row + static_cast<size_t>(x)], px, pz, localWidth, localDepth, mod, generator.seed);
+                }
+            }
+        }
+
         std::map<int, TerrainSample> nextSamples;
         for(int z = 0; z <= d; ++z)
         {
-            const float pz = static_cast<float>(z) * cell;
+            const size_t row = static_cast<size_t>(z * gridStride);
             for(int x = 0; x <= w; ++x)
             {
-                const float px = static_cast<float>(x) * cell;
-                float height = generator.baseHeight;
-                for(const auto& mod : generator.modifiers)
-                {
-                    if(!mod.enabled)
-                    {
-                        continue;
-                    }
-                    height = EvaluateModifier(height, px, pz, localWidth, localDepth, mod, generator.seed);
-                }
-                height = std::clamp(height * generator.heightScale, -256.0f, 256.0f);
+                const float height = std::clamp(heightGrid[row + static_cast<size_t>(x)] * generator.heightScale, -256.0f, 256.0f);
 
                 const int key = z * stride + x;
                 TerrainSample sample;
@@ -2366,6 +2497,47 @@ namespace CrashOut
             return false;
         }
         generator = BuildTerrainTemplate(aTemplate, generator.seed);
+        const float maxSpan = (std::max)(LocalWidth(), LocalDepth());
+        const float sizeRatio = (std::max)(1.0f, maxSpan / 128.0f);
+        // Sublinear frequency scaling so larger terrains gain more landforms & mountain ranges instead of stretching a small map.
+        const float macroFreqScale = std::clamp(std::pow(sizeRatio, -0.45f), 0.12f, 1.0f);
+        const float detailFreqScale = std::clamp(std::pow(sizeRatio, -0.18f), 0.35f, 1.0f);
+        const int extraOctaves = std::clamp(static_cast<int>(std::floor(std::log2(sizeRatio) + 0.25f)), 0, 3);
+        const float heightBoost = std::clamp(std::pow(sizeRatio, 0.28f), 1.0f, 2.6f);
+        const float maxUsefulFreq = 0.28f / (std::max)(0.1f, HeightCellSize());
+
+        generator.baseHeight = std::clamp(generator.baseHeight * heightBoost, -256.0f, 256.0f);
+        for(auto& mod : generator.modifiers)
+        {
+            if(mod.type == TerrainModifierType::FbmNoise ||
+               mod.type == TerrainModifierType::RidgedMountains ||
+               mod.type == TerrainModifierType::BillowHills)
+            {
+                const float fScale = (mod.type == TerrainModifierType::FbmNoise) ? macroFreqScale : detailFreqScale;
+                mod.frequency = std::clamp(mod.frequency * fScale, 0.0005f, 0.5f);
+                mod.strength = std::clamp(mod.strength * heightBoost, -256.0f, 256.0f);
+                int oct = std::clamp(mod.octaves + extraOctaves, 1, 8);
+                // Cap octaves just below grid Nyquist so coarse large maps never alias into jagged spikes.
+                while(oct > 2 && mod.frequency * std::pow(mod.lacunarity, static_cast<float>(oct - 1)) > maxUsefulFreq)
+                {
+                    --oct;
+                }
+                mod.octaves = oct;
+            }
+            else if(mod.type == TerrainModifierType::IslandFalloff ||
+                    mod.type == TerrainModifierType::Valley ||
+                    mod.type == TerrainModifierType::Caldera ||
+                    mod.type == TerrainModifierType::Terrace)
+            {
+                mod.strength = std::clamp(mod.strength * heightBoost, -256.0f, 256.0f);
+            }
+            else if(mod.type == TerrainModifierType::FlattenLowlands ||
+                    mod.type == TerrainModifierType::Plateau)
+            {
+                mod.parameterA = std::clamp(mod.parameterA * heightBoost, -256.0f, 256.0f);
+                mod.parameterB = std::clamp(mod.parameterB * heightBoost, 0.1f, 64.0f);
+            }
+        }
         autoGenerate = true;
         GenerateTerrain();
         return true;
@@ -2731,6 +2903,7 @@ namespace CrashOut
             std::isfinite(treeDistance)&&treeDistance>=0&&treeDistance<=100000);
         check(wind.IsValid());
         check(water.IsValid());
+        check(fog.IsValid());
         auto path=[&](const std::string& p){check(p.empty() || (p.rfind("Assets/",0)==0 && p.find("..")==std::string::npos && p.find('\\')==std::string::npos && p.find(':')==std::string::npos));};
         for(auto& p:layers) path(p);
         for(auto size:layerTileSizes) check(ValidTile(size));

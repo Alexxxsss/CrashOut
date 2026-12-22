@@ -965,6 +965,19 @@ static void DrawTerrainObject(Entity entity, CrashOut::Scene& scene, Inspector& 
     auto clearFol = PropertyDrawer::DrawField("clearFoliage", obj->clearFoliage);
 
     bool updateTerrain = false;
+    bool clearTerrain = false;
+    bool hasObjectBackup = false;
+    if (const auto* terrainPool = scene.GetRegistry().GetPool<TerrainComponent>())
+    {
+        for (const auto& [tEntity, terrain] : terrainPool->data)
+        {
+            if (!terrain.objectBaseHeights.empty())
+            {
+                hasObjectBackup = true;
+                break;
+            }
+        }
+    }
     ImGui::Spacing();
     if (EditorTheme::IconButton("##UpdateTerrainBtn", EditorTheme::IconKind::Terrain,
             "Update Terrain", false, EditorTheme::Colors::ACCENT, 0, 24.0f,
@@ -972,12 +985,22 @@ static void DrawTerrainObject(Entity entity, CrashOut::Scene& scene, Inspector& 
     {
         updateTerrain = true;
     }
+    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::BeginDisabled(!hasObjectBackup || !obj->applied);
+    if (EditorTheme::IconButton("##ClearTerrainObjectBtn", EditorTheme::IconKind::Cancel,
+            "Clear", false, EditorTheme::Colors::ACCENT, 0, 24.0f,
+            "Revert only this Terrain Object's changes and restore the original ground beneath it."))
+    {
+        clearTerrain = true;
+    }
+    ImGui::EndDisabled();
     ImGui::TextDisabled("Flattens ground under this box and blends smoothly over Blend Radius.");
 
     const bool finished = ext.finished || off.finished || blend.finished ||
         heightOff.finished || clearFol.finished;
-    if (updateTerrain)
+    if (updateTerrain || clearTerrain)
     {
+        obj->applied = updateTerrain;
         struct TerrainJob
         {
             Entity id = 0;
@@ -1008,8 +1031,8 @@ static void DrawTerrainObject(Entity entity, CrashOut::Scene& scene, Inspector& 
             auto* scenePtr = &scene;
             auto* inspectorPtr = &inspector;
             EditorTheme::RunAsyncBusy(
-                "Updating Terrain...",
-                "Flattening object pads and refreshing foliage...",
+                clearTerrain ? "Clearing Terrain Object..." : "Updating Terrain...",
+                clearTerrain ? "Restoring original ground and refreshing foliage..." : "Flattening object pads and refreshing foliage...",
                 [jobs]()
                 {
                     for (auto& job : *jobs)
@@ -1314,11 +1337,39 @@ static void DrawTerrainSpline(Entity entity, CrashOut::Scene& scene, Inspector& 
         changed |= ImGui::Checkbox("Clear Foliage", &sp->clearFoliage);
     }
 
+    bool updateSplines = false;
+    bool clearSplines = false;
+    bool hasSplineBackup = false;
+    if (const auto* terrainPool = scene.GetRegistry().GetPool<TerrainComponent>())
+    {
+        for (const auto& [tEntity, terrain] : terrainPool->data)
+        {
+            if (!terrain.splineBaseHeights.empty() || !terrain.splineBasePaint.empty())
+            {
+                hasSplineBackup = true;
+                break;
+            }
+        }
+    }
     ImGui::Spacing();
     if (EditorTheme::IconButton("##UpdateTerrainSplineBtn", EditorTheme::IconKind::Terrain,
             "Update Terrain", false, EditorTheme::Colors::ACCENT, 0, 24.0f,
             "Restore previous spline changes and re-apply all active Terrain Splines."))
     {
+        updateSplines = true;
+    }
+    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::BeginDisabled(!hasSplineBackup || !sp->applied);
+    if (EditorTheme::IconButton("##ClearTerrainSplineBtn", EditorTheme::IconKind::Cancel,
+            "Clear", false, EditorTheme::Colors::ACCENT, 0, 24.0f,
+            "Revert only this Terrain Spline's changes while keeping all other splines applied."))
+    {
+        clearSplines = true;
+    }
+    ImGui::EndDisabled();
+    if (updateSplines || clearSplines)
+    {
+        sp->applied = updateSplines;
         struct SplineJob
         {
             Entity id = 0;
@@ -1349,8 +1400,8 @@ static void DrawTerrainSpline(Entity entity, CrashOut::Scene& scene, Inspector& 
             auto* scenePtr = &scene;
             auto* inspectorPtr = &inspector;
             EditorTheme::RunAsyncBusy(
-                "Updating Terrain Splines...",
-                "Carving rivers, roads, and mountain ranges...",
+                clearSplines ? "Clearing Terrain Splines..." : "Updating Terrain Splines...",
+                clearSplines ? "Restoring original ground, paint, and foliage..." : "Carving rivers, roads, and mountain ranges...",
                 [jobs]()
                 {
                     for (auto& job : *jobs)
@@ -1622,6 +1673,28 @@ void Component::Update(Entity& entityId, CrashOut::Scene& scene, Inspector& aIns
             removed = registry.RemoveComponent(entityId, myComponentType);
             if (removed)
             {
+                const bool removedSpline = (myComponentType == typeid(TerrainSplineComponent));
+                const bool removedObject = (myComponentType == typeid(TerrainObjectComponent));
+                if (removedSpline && CrashOut::TerrainSystem::ApplyTerrainSplines(registry, 0, true))
+                {
+                    if (auto* terrainPool = registry.GetPool<TerrainComponent>())
+                    {
+                        for (const auto& [tEntity, terrain] : terrainPool->data)
+                        {
+                            aInspector.SaveInspector(scene, tEntity, true);
+                        }
+                    }
+                }
+                if (removedObject && CrashOut::TerrainSystem::ApplyTerrainObjects(registry, 0))
+                {
+                    if (auto* terrainPool = registry.GetPool<TerrainComponent>())
+                    {
+                        for (const auto& [tEntity, terrain] : terrainPool->data)
+                        {
+                            aInspector.SaveInspector(scene, tEntity, true);
+                        }
+                    }
+                }
                 aInspector.SaveInspector(scene, entityId);
             }
         }

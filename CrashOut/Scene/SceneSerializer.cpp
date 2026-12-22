@@ -609,7 +609,8 @@ namespace CrashOut
                         {"blendRadius",o->blendRadius},
                         {"heightOffset",o->heightOffset},
                         {"enabled",o->enabled},
-                        {"clearFoliage",o->clearFoliage}
+                        {"clearFoliage",o->clearFoliage},
+                        {"applied",o->applied}
                     };
                 }
                 if (auto* sp = registry.GetComponent<TerrainSplineComponent>(id))
@@ -624,6 +625,7 @@ namespace CrashOut
                         {"enabled", sp->enabled},
                         {"followTerrain", sp->followTerrain},
                         {"autoUpdateTerrain", sp->autoUpdateTerrain},
+                        {"applied", sp->applied},
                         {"points", std::move(pts)},
                         {"width", sp->width},
                         {"blendWidth", sp->blendWidth},
@@ -752,7 +754,20 @@ namespace CrashOut
             Require(primaryCount <= 1, "Multiple primary cameras");
             return {{"version", Version}, {"scene", scene.GetName()},
                 {"ambient", {{"color", Write3(scene.ambientColor)}, {"intensity", Number(scene.ambientIntensity)}}},
-                {"environment", {{"skybox", scene.skyboxPath}, {"preview_skybox", scene.previewSkybox}}},
+                {"environment", {
+                    {"skybox", scene.skyboxPath},
+                    {"preview_skybox", scene.previewSkybox},
+                    {"fog", {
+                        {"enabled", scene.fog.enabled},
+                        {"mode", scene.fog.mode},
+                        {"color", Write3(scene.fog.color)},
+                        {"density", Number(scene.fog.density)},
+                        {"start_distance", Number(scene.fog.startDistance)},
+                        {"end_distance", Number(scene.fog.endDistance)},
+                        {"max_opacity", Number(scene.fog.maxOpacity)},
+                        {"affect_skybox", scene.fog.affectSkybox}
+                    }}
+                }},
                 {"entities", entities}};
         }
 
@@ -766,6 +781,18 @@ namespace CrashOut
                 const auto& environment=root.at("environment");
                 scene->skyboxPath=environment.value("skybox",std::string{});
                 scene->previewSkybox=environment.value("preview_skybox",true);
+                if (environment.contains("fog") && environment.at("fog").is_object())
+                {
+                    const auto& f = environment.at("fog");
+                    scene->fog.enabled = f.value("enabled", scene->fog.enabled);
+                    scene->fog.mode = f.value("mode", scene->fog.mode);
+                    if (f.contains("color")) scene->fog.color = Read3(f.at("color"));
+                    scene->fog.density = Number(f.value("density", scene->fog.density));
+                    scene->fog.startDistance = Number(f.value("start_distance", scene->fog.startDistance));
+                    scene->fog.endDistance = Number(f.value("end_distance", scene->fog.endDistance));
+                    scene->fog.maxOpacity = Number(f.value("max_opacity", scene->fog.maxOpacity));
+                    scene->fog.affectSkybox = f.value("affect_skybox", scene->fog.affectSkybox);
+                }
             }
             else if (!root.contains("prefab_root"))
             {
@@ -939,6 +966,7 @@ namespace CrashOut
                         o.heightOffset=Number(d.value("heightOffset",o.heightOffset));
                         o.enabled=d.value("enabled",o.enabled);
                         o.clearFoliage=d.value("clearFoliage",o.clearFoliage);
+                        o.applied=d.value("applied",o.applied);
                     }
                     else if (key == "TerrainSpline")
                     {
@@ -947,6 +975,7 @@ namespace CrashOut
                         sp.enabled = d.value("enabled", sp.enabled);
                         sp.followTerrain = d.value("followTerrain", sp.followTerrain);
                         sp.autoUpdateTerrain = d.value("autoUpdateTerrain", sp.autoUpdateTerrain);
+                        sp.applied = d.value("applied", sp.applied);
                         if (d.contains("points") && d.at("points").is_array())
                         {
                             sp.points.clear();

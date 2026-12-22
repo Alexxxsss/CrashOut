@@ -44,7 +44,7 @@ public:
         );
 
         SetScene(CrashOut::SceneSerializer::Load(
-            CrashOut::AssetPath(L"Scenes/StartScene.json"), resources));
+            CrashOut::AssetPath(L"Scenes/CrashScene.json"), resources));
 
         Entity player = GetScene().FindEntityByName("Player");
 
@@ -182,7 +182,7 @@ public:
                     5.0f * fixedDeltaTime;
             }
             auto next = CrashOut::SceneSerializer::Load(
-                "Scenes/EmberCitadel.json", GetResourceManager());
+                "Scenes/CrashScene.json", GetResourceManager());
 
         }
     }

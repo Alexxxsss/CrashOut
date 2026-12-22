@@ -89,11 +89,7 @@ namespace CrashOut
 
     bool SplashPlayer::CanSkipCurrent() const
     {
-        if (!myActive || myInGap || myIndex >= myItems.size())
-        {
-            return false;
-        }
-        return myItems[myIndex].skippable;
+        return false;
     }
 
     ID3D11ShaderResourceView* SplashPlayer::GetTextureSRV() const

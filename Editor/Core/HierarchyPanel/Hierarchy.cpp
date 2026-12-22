@@ -2,6 +2,7 @@
 #include "imgui.h"
 #include "../InspectorPanel/Inspector.h"
 #include "EditorDocument.h"
+#include "Terrain/TerrainSystem.h"
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
@@ -388,7 +389,22 @@ void Hierarchy::DrawDialogs(CrashOut::Scene& scene, Entity& selectedEntity, Insp
         ImGui::BeginDisabled(!allowed);
         if (ImGui::Button("Delete") && allowed && myDocument.PrepareDelete(scene,myDeleteEntity))
         {
+            bool hadSpline = false;
+            bool hadObject = false;
+            for (Entity sub : scene.GetSubtree(myDeleteEntity))
+            {
+                hadSpline |= registry.HasComponent<TerrainSplineComponent>(sub);
+                hadObject |= registry.HasComponent<TerrainObjectComponent>(sub);
+            }
             scene.DestroyEntity(myDeleteEntity);
+            if (hadSpline)
+            {
+                CrashOut::TerrainSystem::ApplyTerrainSplines(registry, 0, true);
+            }
+            if (hadObject)
+            {
+                CrashOut::TerrainSystem::ApplyTerrainObjects(registry, 0);
+            }
             if (!registry.HasEntity(selectedEntity)) selectedEntity = 0;
             SaveHierarchy(scene);
             ImGui::CloseCurrentPopup();
